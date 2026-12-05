@@ -108,6 +108,7 @@ export interface HeartbeatExecutionConfigurationInput {
     pinnedSkillTest?: { key: string; versionId: string } | null;
     /** Restart recovery is reconnecting to this run's live remote Runner. */
     adoptingLiveRunner?: boolean;
+    reattachingLiveRunner?: boolean;
   };
   config: {
     sourceWorkspaceConfig: Record<string, unknown>;
@@ -312,6 +313,7 @@ async function prepareHeartbeatExecutionConfigurationInner(
       responsibleUserId,
       adapterType: agent.adapterType,
       aiBinding,
+      currentRunId: input.task.reattachingLiveRunner ? undefined : run.id,
       pluginWorkerManager: input.services.pluginWorkerManager,
       unsupportedObservability,
       time,
@@ -355,6 +357,7 @@ async function prepareHeartbeatExecutionConfigurationInner(
             binding: aiBinding,
             pluginWorkerManager: input.services.pluginWorkerManager,
             config: { ...cached.resolvedConfig },
+            currentRunId: input.task.reattachingLiveRunner ? undefined : run.id,
           })));
           onManagedAiRuntimeAcquired(managedAiRuntime);
           speculation.transferAiRuntimeOwnership();
@@ -679,6 +682,7 @@ async function prepareHeartbeatExecutionConfigurationInner(
         binding: aiBinding,
         pluginWorkerManager: input.services.pluginWorkerManager,
         config: { ...resolvedConfig },
+        currentRunId: input.task.reattachingLiveRunner ? undefined : run.id,
       })).then(runtime => {
         onManagedAiRuntimeAcquired(runtime);
         return { kind: "managed" as const, runtime };
