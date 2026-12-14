@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type CSSProperties,
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
 } from "react";
@@ -44,7 +45,7 @@ import { useAutoResend } from "@/hooks/useDurableSubmit";
 import { useDraftOwner } from "@/hooks/useDraftOwner";
 import { useRequestOwnerBinding } from "@/hooks/useRequestOwnerBinding";
 import { useSpeechDictation } from "@/hooks/useSpeechDictation";
-import { appendDictatedText } from "@/lib/speech-dictation";
+import { appendDictatedText, dictationPreviewCssContent } from "@/lib/speech-dictation";
 import { PendingSendNotice } from "@/components/PendingSendNotice";
 import {
   ArrowUp,
@@ -960,6 +961,7 @@ export function TaskChatComposer({
     onFinalText: (text) => changeBody(appendDictatedText(bodyRef.current, text)),
   });
   const cancelDictation = dictation.cancel;
+  const dictationPreview = dictation.listening ? dictationPreviewCssContent(body, dictation.interimText) : null;
   useEffect(() => {
     if (editorReadOnly || pauseHidesComposer) cancelDictation();
   }, [cancelDictation, editorReadOnly, pauseHidesComposer]);
@@ -1601,7 +1603,11 @@ export function TaskChatComposer({
               if (image) retryUpload(image);
             }}
           />
-          <div data-testid="task-chat-composer-input" className="min-h-(--sz-48px)">
+          <div
+            data-testid="task-chat-composer-input"
+            className={cn("min-h-(--sz-48px)", dictationPreview && "paperclip-dictation-preview")}
+            style={dictationPreview ? ({ "--dictation-preview": dictationPreview } as CSSProperties) : undefined}
+          >
             <LazyMarkdownEditor
               ref={editorRef}
               deferLoad="idle-or-focus"
@@ -1628,15 +1634,9 @@ export function TaskChatComposer({
             />
           </div>
 
-          {dictation.listening ? (
-            <p
-              className="truncate px-1 text-xs text-muted-foreground"
-              aria-live="polite"
-              data-testid="task-chat-composer-dictation-status"
-            >
-              {dictation.interimText ? <span className="italic">{dictation.interimText}</span> : "Listening…"}
-            </p>
-          ) : dictation.error ? (
+          {/* The preview is drawn with CSS, which assistive technology does not read. */}
+          <p className="sr-only" aria-live="polite">{dictation.listening ? dictation.interimText : ""}</p>
+          {dictation.error ? (
             <div className="flex items-start gap-1 px-1">
               <p className="min-w-0 flex-1 text-xs text-destructive" role="alert" data-testid="task-chat-composer-dictation-error">
                 {dictation.error}
