@@ -71,6 +71,8 @@ const PLATFORM_FAILURE_CODES = new Set<string>([
   "runner_revision_mismatch",
   "storage_unavailable",
   "native_execution_ownership_unverified",
+  "native_portable_task_ownership_unverified",
+  "native_provider_state_incompatible",
   "lease_released_before_terminal",
   "plugin_worker_unavailable",
   "plugin_runner_task_cleanup_pending",
