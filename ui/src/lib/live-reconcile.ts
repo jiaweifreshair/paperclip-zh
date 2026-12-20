@@ -37,9 +37,25 @@ export function startsWithQueryKey(key: QueryKey, prefix: QueryKey) {
   );
 }
 
+function isEventFreeCompanyReadKey(key: QueryKey): boolean {
+  if (key[0] === "status-cards" && key[1] === "detail") return true;
+  if (key[0] !== "tools") return false;
+  if (key.length === 4 && key[1] === "connection" && typeof key[2] === "string" && key[3] === "catalog") {
+    return true;
+  }
+  if (typeof key[1] !== "string") return false;
+  if (key.length === 3 && (key[2] === "profiles" || key[2] === "applications" || key[2] === "connections")) {
+    return true;
+  }
+  return key.length === 4 && key[2] === "profiles" && key[3] === "summary";
+}
+
 /** Whether a socket reconcile should refresh this query. */
 export function isLiveReconciledQuery(query: Pick<Query, "queryKey">) {
-  return !LIVE_EVENT_FREE_QUERY_KEYS.some((prefix) => startsWithQueryKey(query.queryKey, prefix));
+  if (LIVE_EVENT_FREE_QUERY_KEYS.some((prefix) => startsWithQueryKey(query.queryKey, prefix))) {
+    return false;
+  }
+  return !isEventFreeCompanyReadKey(query.queryKey);
 }
 
 /** Gives the event-free reads a longer stale time, so tab focus does not refetch them each time. */

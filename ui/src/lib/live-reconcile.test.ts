@@ -20,6 +20,14 @@ describe("live reconcile scope", () => {
       queryKeys.sidebarPreferences.companyOrder("user-1"),
       queryKeys.sidebarPreferences.projectOrder("company-1", "user-1"),
       ["agent-setup-progress-handoff", "user-1", "company-1", "aws_connection", "conn-1"],
+      queryKeys.tools.profiles("company-1"),
+      [...queryKeys.tools.profiles("company-1"), "summary"],
+      queryKeys.tools.applications("company-1"),
+      queryKeys.tools.connections("company-1"),
+      queryKeys.tools.catalog("conn-1"),
+      queryKeys.statusCards.updates("card-1"),
+      queryKeys.statusCards.summaryRevisions("card-1"),
+      queryKeys.statusCards.dryRun("card-1"),
     ]) {
       expect(isLiveReconciledQuery({ queryKey }), JSON.stringify(queryKey)).toBe(false);
     }
@@ -33,6 +41,9 @@ describe("live reconcile scope", () => {
       queryKeys.agents.list("company-1"),
       ["issues", "comment-inputs", "chat-1", "batch", ["comment-1"]],
       queryKeys.projects.all("company-1"),
+      queryKeys.routines.list("company-1"),
+      queryKeys.tools.actionRequests("company-1", "pending"),
+      ["tools", "company-1", "trust-rules"],
       ["plugins", "company-1"],
       ["instance-admin"],
       // The checklist's progress still reconciles; only its prompt token and URLs do not.

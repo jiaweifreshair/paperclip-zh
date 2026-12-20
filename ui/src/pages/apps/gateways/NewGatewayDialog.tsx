@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ToolMcpGatewayContextScopeType, ToolProfileWithDetails } from "@paperclipai/shared";
 import { toolsApi } from "@/api/tools";
+import { toolProfilesQuery } from "@/lib/tools-queries";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -44,8 +45,7 @@ export function NewGatewayDialog({
   const [profileId, setProfileId] = useState("");
 
   const profilesQuery = useQuery({
-    queryKey: queryKeys.tools.profiles(companyId),
-    queryFn: () => toolsApi.listProfiles(companyId),
+    ...toolProfilesQuery(companyId),
     enabled: open,
   });
   const activeProfiles = (profilesQuery.data?.profiles ?? []).filter(

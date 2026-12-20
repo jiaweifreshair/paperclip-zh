@@ -28,7 +28,7 @@ it("loads the profile summaries and resolver agents without the editor's catalog
     }
   }
   expect(toolsApi.listProfileSummaries).toHaveBeenCalledExactlyOnceWith("company");
-  expect(agentsApi.list).toHaveBeenCalledExactlyOnceWith("company");
+  expect(agentsApi.list).toHaveBeenCalledExactlyOnceWith("company", { signal: undefined });
 });
 
 
