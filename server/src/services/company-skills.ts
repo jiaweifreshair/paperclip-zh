@@ -488,6 +488,10 @@ type CreateVersionOptions = {
   database?: DbOrTransaction;
 };
 
+type RecordFileStateOptions = {
+  afterRecord?: (version: CompanySkillVersion, database: Db) => Promise<void>;
+};
+
 type DbTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type DbOrTransaction = Db | DbTransaction;
 
@@ -2203,6 +2207,21 @@ function serializeVersionFileInventory(
     ...(entry.encoding ? { encoding: entry.encoding } : {}),
     ...(entry.executable ? { executable: true } : {}),
   }));
+}
+
+function sameVersionFileInventory(
+  left: CompanySkillVersionFileInventoryEntry[],
+  right: CompanySkillVersionFileInventoryEntry[],
+): boolean {
+  const comparable = (entries: CompanySkillVersionFileInventoryEntry[]) => entries
+    .map((entry) => ({
+      path: entry.path,
+      content: entry.content,
+      encoding: entry.encoding ?? "utf8",
+      executable: Boolean(entry.executable),
+    }))
+    .sort((first, second) => first.path.localeCompare(second.path));
+  return JSON.stringify(comparable(left)) === JSON.stringify(comparable(right));
 }
 
 function toCompanySkillVersion(row: CompanySkillVersionRow): CompanySkillVersion {
@@ -5352,6 +5371,44 @@ export function companySkillService(db: Db, options: { actor?: AuthorizationActo
     })
       .where(and(eq(companySkills.companyId, skill.companyId), eq(companySkills.id, skill.id)));
     return inventory;
+  }
+
+  async function recordFileStateOutsideVersionHistory(
+    companyId: string,
+    skillId: string,
+    options: RecordFileStateOptions = {},
+  ): Promise<CompanySkillVersion | null> {
+    const skill = await getById(companyId, skillId);
+    if (!skill || skill.sourceType !== "local_path" || !skill.currentVersionId) return null;
+    const recorded = await getVersion(companyId, skillId, skill.currentVersionId);
+    if (!recorded) return null;
+    const folder = await skillFolder(skill, projectRootsOnce(companyId, db));
+    if (!folder) return null;
+    const readDrift = async () => {
+      const onDisk = await collectLocalSkillInventory(folder, inferLocalSkillInventoryMode(skill))
+        .then((inventory) => readSkillInventory(folder, inventory, skill.markdown))
+        .catch(() => null);
+      return !onDisk?.length || sameVersionFileInventory(recorded.fileInventory, onDisk) ? null : onDisk;
+    };
+    if (!await readDrift()) return null;
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`
+        select ${companySkills.id}
+        from ${companySkills}
+        where ${companySkills.id} = ${skillId}
+          and ${companySkills.companyId} = ${companyId}
+        for update
+      `);
+      const locked = await getById(companyId, skillId, tx);
+      if (!locked || locked.currentVersionId !== skill.currentVersionId) return null;
+      const onDisk = await readDrift();
+      if (!onDisk) return null;
+      const version = await createVersion(companyId, skillId, { label: "Edited outside version history" }, null, {
+        database: tx, skill: locked, fileInventory: onDisk, skipInventoryRefresh: true,
+      });
+      await options.afterRecord?.(version, tx as unknown as Db);
+      return version;
+    });
   }
 
   async function updateFile(
@@ -8513,6 +8570,7 @@ export function companySkillService(db: Db, options: { actor?: AuthorizationActo
     updateStatus,
     readFile,
     updateSkill,
+    recordFileStateOutsideVersionHistory,
     updateFile,
     deleteFile,
     createLocalSkill,
