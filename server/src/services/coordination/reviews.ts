@@ -27,6 +27,7 @@ import {
 import { issueService } from "../issues.js";
 import {
   assertDatabasePermission,
+  loadDatabasePermissionRows,
   type DbOrTx,
   type RecordServiceActor,
 } from "../records/common.js";
@@ -69,23 +70,34 @@ export async function requestRecordReview(
     const loadedRecord = await loadCanonicalRecordViewInTx(tx, companyId, recordId);
     if (!loadedRecord) throw notFound("Record not found");
 
-    const database = await resolveDatabaseOrThrow(tx, companyId, loadedRecord.row.databaseId);
-    await assertDatabasePermission(tx, database, actor, "update");
-
-    const allPairs = await tx
-      .select({
-        rr: recordRequirements,
-        req: requirements,
-      })
-      .from(recordRequirements)
-      .innerJoin(requirements, eq(requirements.id, recordRequirements.requirementId))
-      .where(
-        and(
-          eq(recordRequirements.companyId, companyId),
-          eq(recordRequirements.recordId, recordId),
-          isNull(requirements.archivedAt),
-        ),
-      );
+    const [databaseResult, databasePermissionRowsResult, allPairsResult] =
+      await Promise.allSettled([
+        resolveDatabaseOrThrow(tx, companyId, loadedRecord.row.databaseId),
+        loadDatabasePermissionRows(tx, companyId, loadedRecord.row.databaseId),
+        tx
+          .select({
+            rr: recordRequirements,
+            req: requirements,
+          })
+          .from(recordRequirements)
+          .innerJoin(requirements, eq(requirements.id, recordRequirements.requirementId))
+          .where(
+            and(
+              eq(recordRequirements.companyId, companyId),
+              eq(recordRequirements.recordId, recordId),
+              isNull(requirements.archivedAt),
+            ),
+          ),
+      ]);
+    if (databaseResult.status === "rejected") throw databaseResult.reason;
+    if (databasePermissionRowsResult.status === "rejected") {
+      throw databasePermissionRowsResult.reason;
+    }
+    const database = databaseResult.value;
+    const databasePermissionRows = databasePermissionRowsResult.value;
+    await assertDatabasePermission(tx, database, actor, "update", databasePermissionRows);
+    if (allPairsResult.status === "rejected") throw allPairsResult.reason;
+    const allPairs = allPairsResult.value;
 
     const requestedIds = new Set(input.recordRequirementIds ?? []);
     const requestedKeys = new Set(input.requirementKeys ?? []);
@@ -201,11 +213,32 @@ export async function requestRecordReview(
         req.reviewConfig.reviewerAgentId
       ) {
         const reviewerAgentId = req.reviewConfig.reviewerAgentId;
-        const [reviewerAgent] = await tx
-          .select({ id: agents.id, status: agents.status, role: agents.role })
-          .from(agents)
-          .where(and(eq(agents.companyId, companyId), eq(agents.id, reviewerAgentId)))
-          .limit(1);
+        const [reviewerAgentResult, existingOpenReviewIssueResult] = await Promise.allSettled([
+          tx
+            .select({ id: agents.id, status: agents.status, role: agents.role })
+            .from(agents)
+            .where(and(eq(agents.companyId, companyId), eq(agents.id, reviewerAgentId)))
+            .limit(1),
+          tx
+            .select({
+              id: issues.id,
+              status: issues.status,
+              assigneeAgentId: issues.assigneeAgentId,
+            })
+            .from(issues)
+            .where(
+              and(
+                eq(issues.companyId, companyId),
+                eq(issues.originKind, "coordination_peer_review"),
+                eq(issues.originId, rr.id),
+                eq(issues.assigneeAgentId, reviewerAgentId),
+                notInArray(issues.status, ["done", "cancelled"]),
+              ),
+            )
+            .limit(1),
+        ]);
+        if (reviewerAgentResult.status === "rejected") throw reviewerAgentResult.reason;
+        const [reviewerAgent] = reviewerAgentResult.value;
         if (
           reviewerAgent &&
           reviewerAgent.status !== "terminated" &&
@@ -220,7 +253,13 @@ export async function requestRecordReview(
             isInstanceAdmin: false,
             isLocalImplicit: false,
           };
-          await assertDatabasePermission(tx, database, reviewerActor, "read");
+          await assertDatabasePermission(
+            tx,
+            database,
+            reviewerActor,
+            "read",
+            databasePermissionRows,
+          );
           let ownerRespRestricted = false;
           let ownerRespOwnerUserId: string | null = null;
           if (req.ownerResponsibilityId) {
@@ -238,23 +277,10 @@ export async function requestRecordReview(
           const isRestrictedScope =
             database.accessMode === "restricted" || ownerRespRestricted;
 
-          const [existingOpenReviewIssue] = await tx
-            .select({
-              id: issues.id,
-              status: issues.status,
-              assigneeAgentId: issues.assigneeAgentId,
-            })
-            .from(issues)
-            .where(
-              and(
-                eq(issues.companyId, companyId),
-                eq(issues.originKind, "coordination_peer_review"),
-                eq(issues.originId, rr.id),
-                eq(issues.assigneeAgentId, reviewerAgentId),
-                notInArray(issues.status, ["done", "cancelled"]),
-              ),
-            )
-            .limit(1);
+          if (existingOpenReviewIssueResult.status === "rejected") {
+            throw existingOpenReviewIssueResult.reason;
+          }
+          const [existingOpenReviewIssue] = existingOpenReviewIssueResult.value;
 
           if (existingOpenReviewIssue) {
             if (
@@ -326,31 +352,36 @@ export async function requestRecordReview(
               },
               tx as never,
             );
-            await tx
-              .insert(recordIssueLinks)
-              .values({
-                companyId,
-                recordId,
-                issueId: createdReviewIssue.id,
-                relationship: "work",
-                createdByUserId: actor?.userId ?? null,
-                createdByAgentId: actor?.agentId ?? null,
-                createdAt: now,
-              })
-              .onConflictDoNothing({
-                target: [recordIssueLinks.recordId, recordIssueLinks.issueId],
-              });
-            if (req.ownerResponsibilityId) {
-              await tx
-                .insert(responsibilityLinks)
+            const linkInserts: Array<Promise<unknown>> = [
+              tx
+                .insert(recordIssueLinks)
                 .values({
                   companyId,
-                  responsibilityId: req.ownerResponsibilityId,
+                  recordId,
                   issueId: createdReviewIssue.id,
+                  relationship: "work",
+                  createdByUserId: actor?.userId ?? null,
+                  createdByAgentId: actor?.agentId ?? null,
                   createdAt: now,
                 })
-                .onConflictDoNothing();
+                .onConflictDoNothing({
+                  target: [recordIssueLinks.recordId, recordIssueLinks.issueId],
+                }),
+            ];
+            if (req.ownerResponsibilityId) {
+              linkInserts.push(
+                tx
+                  .insert(responsibilityLinks)
+                  .values({
+                    companyId,
+                    responsibilityId: req.ownerResponsibilityId,
+                    issueId: createdReviewIssue.id,
+                    createdAt: now,
+                  })
+                  .onConflictDoNothing(),
+              );
             }
+            await Promise.all(linkInserts);
             peerReviewIssuesToWake.push({
               id: createdReviewIssue.id,
               companyId,
@@ -427,8 +458,22 @@ export async function decideRecordReview(
     const loadedRecord = await loadCanonicalRecordViewInTx(tx, companyId, rr.recordId);
     if (!loadedRecord) throw notFound("Record not found");
 
-    const database = await resolveDatabaseOrThrow(tx, companyId, loadedRecord.row.databaseId);
-    await assertDatabasePermission(tx, database, actor, "read");
+    const [databaseResult, databasePermissionRowsResult] = await Promise.allSettled([
+      resolveDatabaseOrThrow(tx, companyId, loadedRecord.row.databaseId),
+      loadDatabasePermissionRows(tx, companyId, loadedRecord.row.databaseId),
+    ]);
+    if (databaseResult.status === "rejected") throw databaseResult.reason;
+    if (databasePermissionRowsResult.status === "rejected") {
+      throw databasePermissionRowsResult.reason;
+    }
+    const database = databaseResult.value;
+    await assertDatabasePermission(
+      tx,
+      database,
+      actor,
+      "read",
+      databasePermissionRowsResult.value,
+    );
 
     const reviewConfig = req.reviewConfig;
     const isHumanRequired =
@@ -658,11 +703,19 @@ export async function assertCanResolveRecordReviewBoardApproval(params: {
     .limit(1);
   if (!linked) return;
 
-  const actor = await resolveBoardUserRecordActor(db, linked.rr.companyId, userId);
-  const database = await resolveDatabaseOrThrow(db, linked.rr.companyId, linked.databaseId, {
-    includeArchived: true,
-  });
-  await assertDatabasePermission(db, database, actor, "read");
+  const [actorResult, databaseResult, permissionRowsResult] = await Promise.allSettled([
+    resolveBoardUserRecordActor(db, linked.rr.companyId, userId),
+    resolveDatabaseOrThrow(db, linked.rr.companyId, linked.databaseId, {
+      includeArchived: true,
+    }),
+    loadDatabasePermissionRows(db, linked.rr.companyId, linked.databaseId),
+  ]);
+  if (actorResult.status === "rejected") throw actorResult.reason;
+  if (databaseResult.status === "rejected") throw databaseResult.reason;
+  if (permissionRowsResult.status === "rejected") throw permissionRowsResult.reason;
+  const actor = actorResult.value;
+  const database = databaseResult.value;
+  await assertDatabasePermission(db, database, actor, "read", permissionRowsResult.value);
 
   if (
     actor.membershipRole === "viewer" &&
