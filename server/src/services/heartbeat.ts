@@ -1134,6 +1134,7 @@ export function heartbeatService(
     reapOrphanedRuns,
     sweepOrphanedActiveLeases,
     drainRunningRunsForShutdown,
+    drainLocallyOwnedRunsForShutdown,
     handOffNativeRunsForShutdown,
     registerScheduledRetryCancellationWork,
     registerRetainedNativeSessionCleanupWork,
@@ -5052,6 +5053,7 @@ export function heartbeatService(
     // gate on suppression should prefer this over the env-only resolver.
     resolveSchedulingSuppression: getSchedulingSuppression,
     drainRunningRunsForShutdown,
+    drainLocallyOwnedRunsForShutdown,
     handOffNativeRunsForShutdown,
     drainActiveRunExecutions,
     scheduleNativeSessionResumeDispatch,
