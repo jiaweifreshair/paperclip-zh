@@ -1,3 +1,7 @@
+> **[Paperclip 中文工作台 · v2026.1214.0](README.zh-CN.md)**
+>
+> 首次进入默认显示简体中文。Mac 可双击 `Paperclip-zh.command` 启动独立测试实例。查看[安装与浏览器验证说明](README.zh-CN.md)。
+
 <p align="center">
   <img src="doc/assets/banner.jpg" alt="Paperclip is the app people use to manage AI agents for work." width="720" />
 </p>

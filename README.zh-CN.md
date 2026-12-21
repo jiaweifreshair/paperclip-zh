@@ -10,16 +10,27 @@
 
 ## 从源码启动
 
-使用 Node.js 24.11 或更新版本和项目指定的 pnpm 9.15.4。以下命令在终端中运行。首次启动请在独立测试环境完成，不连接生产数据库。
+需要 Node.js 24.11 或更新版本、pnpm 9.15.4 和本仓库的读取权限。请克隆下方指定的分支。直接安装官方 npm 包会加载上游界面。
 
 ```sh
-git clone --single-branch --branch i18n/zh-v2026.1214.0 https://github.com/jiaweifreshair/paperclip.git paperclip-zh
+git clone --single-branch --branch i18n/zh-v2026.1214.0 https://github.com/jiaweifreshair/paperclip-zh.git
 cd paperclip-zh
-pnpm install --frozen-lockfile
-pnpm dev
+bash Paperclip-zh.command
 ```
 
-打开终端显示的本地地址，通常是 [localhost:3100](http://localhost:3100)。使用源码 ZIP 时，解压并进入项目根目录，然后从安装依赖开始。请用这个分支构建前端，直接运行官方 npm 发布包会加载官方界面。
+在 Mac 上也可双击项目根目录的 `Paperclip-zh.command`。初次运行会联网安装锁定依赖、检查词表、运行测试并构建前端。脚本使用 `.paperclip-local/zh-1214` 作为独立数据目录，只监听本机。检查接口和前端入口后，Mac 会打开 [127.0.0.1:3310](http://127.0.0.1:3310)。保留终端窗口，按 Control-C 停止。使用干净的源码目录，避免放入生产环境配置。此模式仅适合本机验证。
+
+## 独立浏览器验收
+
+项目已包含 Playwright。安装锁定依赖后，使用以下命令运行，或在已装 Google Chrome 时使用 `PAPERCLIP_PLAYWRIGHT_CHANNEL=chrome bash scripts/workbench-zh.sh smoke`。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
+bash scripts/workbench-zh.sh smoke
+```
+
+[验收用例](tests/e2e/workbench-zh.spec.ts) 通过项目自带的测试服务启动临时 PostgreSQL，检查健康接口，在新组织中创建一条标题为 `Save` 的任务。浏览器从简体中文切换到英文，刷新后再切回中文，并从 API 检查标题和状态。验收结束后，测试服务随 Playwright 退出。全程无需模型密钥。
 
 ## 维护词表
 
