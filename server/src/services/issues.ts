@@ -53,7 +53,7 @@ import {
   resolveEffectiveStorageProjectId,
 } from "./task-assignee-storage-compatibility.js";
 import { type AuthorizationActor, canActorReadIssuePrivacy, executionWorkspaceReadSqlCondition, projectReadSqlCondition } from "./authorization.js";
-import { assertExecutionWorkspaceRecordAccess, assertTaskWorkspaceSourceProjectAccess } from "./task-workspace-access.js";
+import { assertAssigneeCanAccessTaskProject, assertExecutionWorkspaceRecordAccess, assertTaskWorkspaceSourceProjectAccess } from "./task-workspace-access.js";
 import { type TaskWorkspaceSelection, type TaskWorkspaceIntent } from "@paperclipai/shared";
 import {
   executionWorkspaceService,
@@ -12829,6 +12829,7 @@ export function issueService(db: Db) {
           }),
         );
 
+        await assertAssigneeCanAccessTaskProject(tx, values as Parameters<typeof assertAssigneeCanAccessTaskProject>[1], workspaceSelectionActor);
         if (values.parentId || values.executionWorkspaceId || values.status === "done" || values.status === "cancelled") {
           await notifyTerminalWorkspaceWork(tx, values.executionWorkspaceId ? `workspace:${values.executionWorkspaceId}`
             : values.parentId ? `issue:${values.parentId}` : undefined);
@@ -13890,6 +13891,14 @@ export function issueService(db: Db) {
               tx,
             ),
           );
+        }
+        const nextAssignment = { ...receiptExisting, ...patch } as typeof issues.$inferSelect;
+        if (nextAssignment.assigneeAgentId && (nextAssignment.assigneeAgentId !== receiptExisting.assigneeAgentId
+          || nextAssignment.projectId !== receiptExisting.projectId
+          || nextAssignment.projectWorkspaceId !== receiptExisting.projectWorkspaceId
+          || nextAssignment.executionWorkspaceId !== receiptExisting.executionWorkspaceId
+          || nextAssignment.workspaceSelection?.selection.kind !== receiptExisting.workspaceSelection?.selection.kind)) {
+          await assertAssigneeCanAccessTaskProject(tx, nextAssignment, workspaceSelectionActor);
         }
         if (actorAgentId && actorRunId) {
           // Recheck under a run lock: a request admitted before Stop must not
