@@ -1,5 +1,7 @@
 import path from "path";
 import { defineConfig } from "vite";
+import { workbenchI18n } from "./workbench-i18n/plugin.mjs";
+import { catalogs } from "./src/i18n/workbench/catalogs";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { createUiDevWatchOptions } from "./src/lib/vite-watch";
@@ -9,6 +11,7 @@ import { readBrowserBuildCommit } from "./src/lib/vite-build-commit";
 import { preloadIssueDetail } from "./src/lib/vite-issue-detail-preload";
 
 const apiProxy = createApiProxy();
+const workbenchMessages = Object.assign({}, ...Object.values(catalogs));
 
 export default defineConfig(({ mode }) => ({
   define: {
@@ -16,7 +19,7 @@ export default defineConfig(({ mode }) => ({
       readBrowserBuildCommit(__dirname),
     ),
   },
-  plugins: [react(), tailwindcss(), serviceWorkerBuildIdPlugin(), preloadIssueDetail()],
+  plugins: [workbenchI18n(__dirname, workbenchMessages), react(), tailwindcss(), serviceWorkerBuildIdPlugin(), preloadIssueDetail()],
   build: {
     minify: "esbuild",
     rolldownOptions: {

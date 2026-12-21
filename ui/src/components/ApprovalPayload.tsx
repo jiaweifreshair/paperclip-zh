@@ -1,3 +1,4 @@
+import { uiText } from "../i18n/workbench";
 import { UserPlus, Lightbulb, ShieldAlert, ShieldCheck } from "lucide-react";
 import { MarkdownBody } from "./MarkdownBody";
 import { formatCents } from "../lib/utils";
@@ -31,7 +32,7 @@ export function approvalSubject(payload?: Record<string, unknown> | null): strin
 
 /** Build a contextual label for an approval, e.g. "Hire Agent: Designer" */
 export function approvalLabel(type: string, payload?: Record<string, unknown> | null): string {
-  const base = typeLabel[type] ?? type;
+  const base = typeLabel[type] ? uiText(typeLabel[type]) : type;
   const subject = approvalSubject(payload);
   if (subject) {
     return `${base}: ${subject}`;

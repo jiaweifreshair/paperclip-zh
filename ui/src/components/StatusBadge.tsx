@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { resolveTaskStatusPresentation, type TaskStatusPresentationInput } from "../lib/task-status-presentation";
+import { uiText } from "../i18n/workbench";
 import { cn } from "../lib/utils";
 import {
   statusBadge,
@@ -37,7 +38,7 @@ export function StatusBadge({ status, label, className }: { status: string; labe
         className
       )}
     >
-      {label ?? status.replace(/[_-]/g, " ")}
+      {label ?? uiText(status.replace(/[_-]/g, " "))}
     </span>
   );
 }
@@ -55,7 +56,7 @@ export function AgentStatusBadge({ status }: { status: string }) {
       className="status-chip inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium leading-none whitespace-nowrap shrink-0"
       style={scStyle(cssVar)}
     >
-      {label.replace(/_/g, " ")}
+      {uiText(label.replace(/_/g, " "))}
     </span>
   );
 }
