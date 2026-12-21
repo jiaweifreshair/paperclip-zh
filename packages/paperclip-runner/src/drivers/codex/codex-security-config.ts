@@ -154,11 +154,30 @@ export const CODEX_PLANNING_PERMISSION_PROFILE =
 export const CODEX_EXTERNAL_SANDBOX_PERMISSION_PROFILE =
   "paperclip-runner-external-sandbox";
 
+export function trustedRuntimeReadOnlyRoots(
+  environment: NodeJS.ProcessEnv | undefined,
+): string[] {
+  const path = environment?.PATH ?? "";
+  const roots = new Set<string>();
+  for (const entry of path.split(process.platform === "win32" ? ";" : ":")) {
+    if (entry === "/opt/homebrew" || entry.startsWith("/opt/homebrew/")) {
+      roots.add("/opt/homebrew");
+    } else if (entry === "/usr/local" || entry.startsWith("/usr/local/")) {
+      roots.add("/usr/local");
+    } else if (entry === "/opt/local" || entry.startsWith("/opt/local/")) {
+      roots.add("/opt/local");
+    } else if (entry === "/nix/store" || entry.startsWith("/nix/store/")) {
+      roots.add("/nix/store");
+    }
+  }
+  return [...roots];
+}
+
 export function codexNetworkAccess(source: NodeJS.ProcessEnv = process.env): boolean {
   return source.PAPERCLIP_RUNNER_NETWORK_ACCESS === "enabled";
 }
 
-function gitFilesystemRoots(source: NodeJS.ProcessEnv): { read: string[]; write: string[] } {
+export function gitFilesystemRoots(source: NodeJS.ProcessEnv): { read: string[]; write: string[] } {
   const read: string[] = [];
   const write: string[] = [];
   try {
