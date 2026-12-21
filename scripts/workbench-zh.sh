@@ -26,6 +26,10 @@ if [[ "$(pnpm --version)" != "9.15.4" ]]; then
   exit 1
 fi
 if [[ "$mode" != build ]]; then pnpm install --frozen-lockfile --prefer-offline; fi
+# The server imports @paperclipai/plugin-sdk from dist, not from TypeScript.
+node scripts/ensure-workspace-package-links.mjs
+node scripts/ensure-plugin-build-deps.mjs
+test -s packages/plugins/sdk/dist/index.js
 node --test ui/workbench-i18n/transform.test.mjs
 node ui/workbench-i18n/audit.mjs
 pnpm --filter @paperclipai/ui exec vitest run src/i18n/workbench.test.ts src/i18n/locale-validation.test.ts
