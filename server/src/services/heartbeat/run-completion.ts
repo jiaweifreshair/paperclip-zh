@@ -1,3 +1,4 @@
+import { isInputSizeCode } from "@paperclipai/adapter-utils/prompt-limit";
 import { preserveAcceptedRunUsageProjectionSql } from "../usage-receipts.js";
 import { isContextCompactionRun } from "../context-compaction.js";
 import { providerFailureFromError } from "../../vendor/paperclip-runner/index.js";
@@ -661,13 +662,14 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
             );
     const recordedResponsibleUserDenialCode =
       normalizeResponsibleUserDenialCode(latestRun?.errorCode);
+    const adapterErrorCode = isInputSizeCode(adapterResult.errorCode) ? "provider_input_too_large" : adapterResult.errorCode;
     const runErrorCode =
       outcome === "timed_out"
         ? "timeout"
         : outcome === "cancelled"
           ? (latestRun?.errorCode ?? "cancelled")
           : outcome === "failed"
-            ? (adapterResult.errorCode ??
+            ? (adapterErrorCode ??
               recordedResponsibleUserDenialCode ??
               "adapter_failed")
             : null;
@@ -705,6 +707,9 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
           expectedRunId: finalizedRun.id,
         });
       } else {
+        const rejectedBeforeDelivery = runErrorCode === "provider_input_too_large"
+          && (adapterResult.inputRejectedBeforeWork === true || adapterResult.executionRecovery?.kind === "bootstrap");
+        if (rejectedBeforeDelivery) return;
         await upsertTaskSession({
           companyId: agent.companyId,
           agentId: agent.id,
