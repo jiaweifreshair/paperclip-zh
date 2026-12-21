@@ -5,6 +5,7 @@ import { createCopilotToolEvidence } from "./copilot-tool-evidence.js";
 import { readNativeSemanticReceipt, type SemanticToolResult } from "../semantic-tool-receipt.js";
 import { validateAcpxRichEvent } from "./profile-extensions.js";
 import type { CanonicalProviderEvent } from "../../provider-events.js";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -268,6 +269,23 @@ describe("ACPX runtime host", () => {
       expect(openRuntime).toHaveBeenCalledOnce();
       expect(openRuntime.mock.calls[0]![0].systemInstructions).toBe(systemInstructions);
     } finally { await host.close({ reason: "instructions admitted" }); }
+  });
+  it.runIf(process.platform === "linux" && existsSync("/usr/bin/bwrap"))("runs Claude in bubblewrap by default, but not other agents or a Runner inside an external sandbox", async () => {
+    const launch = async (agent: "claude" | "codex", model: string, environment: NodeJS.ProcessEnv) => {
+      const fixture = await hostFixture();
+      const openRuntime = vi.fn(async (_options: { command: VerifiedAcpxCommandLease }) => runtimePort({ getStatus: async () => ({ models: { currentModelId: model } }) }));
+      const host = await AcpxRuntimeHost.open({ ...fixture.options, agent, model, permissionMode: "approve-all",
+        providerPolicy: { readOnly: false }, environment }, fixture.dependencies({ openRuntime }));
+      try {
+        expect(() => openRuntime.mock.calls[0]![0].command.spawn()).toThrow("test command is not spawnable");
+      } finally { await host.close({ reason: "sandbox checked" }); }
+      expect(fixture.commandClose).toHaveBeenCalledOnce();
+      return fixture.commandSpawn.mock.calls[0]![3]?.command;
+    };
+    expect(await launch("claude", "claude-sonnet-5", {})).toBe("/usr/bin/bwrap");
+    expect(await launch("claude", "claude-sonnet-5", { PAPERCLIP_RUNNER_HOME_MODE: "preconfigured", HOME: tmpdir() })).toBe("/usr/bin/bwrap");
+    expect(await launch("claude", "claude-sonnet-5", { PAPERCLIP_RUNNER_EXTERNAL_SANDBOX: "1" })).toBeUndefined();
+    expect(await launch("codex", "gpt-5.6-sol", { OPENAI_API_KEY: "synthetic-test-key" })).toBeUndefined();
   });
   it.each([
     { agent: "pi" as const, model: "anthropic/claude-sonnet-5", bytes: 32 * 1024 + 1, extra: { piThinkingLevel: "low" as const } },
@@ -2875,15 +2893,17 @@ async function hostFixture() {
   const workingDirectory = join(root, "workspace");
   await Promise.all([mkdir(runtimeDirectory), mkdir(workingDirectory)]);
   const commandClose = vi.fn(async () => undefined);
+  const commandSpawn = vi.fn((..._args: Parameters<VerifiedAcpxCommandLease["spawn"]>): never => {
+    throw new Error("test command is not spawnable");
+  });
   const command: VerifiedAcpxCommandLease = {
-    spawn: () => {
-      throw new Error("test command is not spawnable");
-    },
+    spawn: commandSpawn,
     close: commandClose,
   };
   return {
     root,
     commandClose,
+    commandSpawn,
     options: {
       runtimeDirectory,
       normalizedSessionId: "normalized-session-1",
