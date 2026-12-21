@@ -108,6 +108,7 @@ import {
   persistHeartbeatRunProcessMetadata,
   retryTransientRunWrite,
 } from "./heartbeat/run-lifecycle.js";
+import { HEARTBEAT_RUN_TERMINAL_STATUSES } from "./heartbeat/terminal-status.js";
 export {
   redactDetectedSuccessfulRunProgressSummaryForBoard,
   redactSuccessfulRunHandoffEvidence,
@@ -385,6 +386,7 @@ import {
   and,
   eq,
   exists,
+  gt,
   inArray,
   isNull,
   notInArray,
@@ -4828,7 +4830,6 @@ export function heartbeatService(
 
   async function agentInvocationStopBlocker(agentIds: string[], reason: string, options: StopInvocationOptions = {}) {
     await cancelInvocationsForAgentsInternal(agentIds, reason, options);
-    const runs = await db.select().from(heartbeatRuns).where(inArray(heartbeatRuns.agentId, agentIds));
     const leasesToRelease = await db.select({ runId: environmentLeases.heartbeatRunId }).from(environmentLeases)
       .innerJoin(heartbeatRuns, eq(heartbeatRuns.id, environmentLeases.heartbeatRunId))
       .where(and(inArray(heartbeatRuns.agentId, agentIds),
@@ -4837,7 +4838,29 @@ export function heartbeatService(
         sql`not (coalesce((${environmentLeases.metadata}->'releaseDeferral'->>'retryAt')::timestamptz > now(), false)
           and (${options.trigger ?? null}::text is null
             or coalesce(${environmentLeases.metadata}->'releaseDeferral'->'triggers', '[]'::jsonb) ? ${options.trigger ?? ""}::text))`));
-    const needsRelease = new Set(leasesToRelease.map(lease => lease.runId));
+    const needsRelease = new Set(leasesToRelease.flatMap(lease => lease.runId ? [lease.runId] : []));
+    const locallyExecutingRunIds = [...new Set([
+      ...activeRunExecutions,
+      ...runningProcesses.keys(),
+      ...adapterExecutionControls.keys(),
+      ...processRunCancellationSettlements.keys(),
+    ])];
+    const now = new Date();
+    const runs = await db.select({
+      id: heartbeatRuns.id,
+      companyId: heartbeatRuns.companyId,
+      agentId: heartbeatRuns.agentId,
+      status: heartbeatRuns.status,
+      controllerLeaseExpiresAt: heartbeatRuns.controllerLeaseExpiresAt,
+    }).from(heartbeatRuns).where(and(
+      inArray(heartbeatRuns.agentId, agentIds),
+      or(
+        notInArray(heartbeatRuns.status, [...HEARTBEAT_RUN_TERMINAL_STATUSES]),
+        gt(heartbeatRuns.controllerLeaseExpiresAt, now),
+        ...(locallyExecutingRunIds.length ? [inArray(heartbeatRuns.id, locallyExecutingRunIds)] : []),
+        ...(needsRelease.size ? [inArray(heartbeatRuns.id, [...needsRelease])] : []),
+      ),
+    ));
     let blocker: string | null = null;
     for (const run of runs) {
       const runBlocker = !isHeartbeatRunTerminalStatus(run.status) ? "run_not_terminal"
