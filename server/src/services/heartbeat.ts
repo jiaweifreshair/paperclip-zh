@@ -3172,6 +3172,8 @@ export function heartbeatService(
         restartRecovery: runOptions.nativeRestartRecovery,
         leaseOwner: runOptions.nativeLeaseOwner,
       });
+      const reattachingLiveRunner = runOptions.nativeRestartRecovery?.kind === "reattach_existing_runner"
+        || runOptions.nativeRestartRecovery?.kind === "reattach_remote_runner";
       let prefetchedWarm: WarmPrepareSpeculation | null = null;
       const selectWorkspaceWithWarmPrefetch = async () => {
         const selection = await selectWorkspace();
@@ -3189,6 +3191,7 @@ export function heartbeatService(
             taskProjectContext,
             routineEnvContext,
             adoptingLiveRunner,
+            reattachingLiveRunner,
             sourceWorkspaceConfig: selection.sourceWorkspaceConfig,
             aiBinding,
             policy: {
@@ -3230,7 +3233,7 @@ export function heartbeatService(
         executionConfiguration = await timePreparation("execution_configuration", () => prepareHeartbeatExecutionConfiguration(db, {
           run, agent,
           task: { issueId, context, responsibleUserId, acceptedPlanContinuationWake, acceptedPlanWakeRoutingDecision, taskProjectContext, routineEnvContext, pinnedSkillTest: preparedTaskAndEnvironment.taskContext.pinnedSkillTest,
-            adoptingLiveRunner },
+            adoptingLiveRunner, reattachingLiveRunner },
           config: { sourceWorkspaceConfig: workspaceSelection.sourceWorkspaceConfig, aiBinding },
           policy: { trustPreset, useIsolatedTaskDirectory: workspaceSelection.useIsolatedTaskDirectory,
             explicitTaskDirectory: workspaceSelection.explicitTaskDirectory, requestedExecutionWorkspaceMode },
