@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import {
   ArrowRight, BookOpen, Calculator, CheckCircle2, ChevronDown, CircleCheck,
   FilePenLine, FileText, GitPullRequest, Loader2, Pause, Play, Plus,
@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import type { Agent } from "@paperclipai/shared";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import { useCompany } from "../context/CompanyContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { Button } from "../components/ui/button";
@@ -34,6 +34,7 @@ import {
   togglePluginFlow,
   type PluginFlowCase,
   type PluginFlowDefinition,
+  type PluginFlowsData,
 } from "../lib/zhimai-plugin-org";
 
 const modes = {
@@ -203,13 +204,19 @@ function RegistryPage({ companyId }: { companyId: string }) {
   );
 }
 
+function isAccessDenied(error: unknown) {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+}
+
 function CaseDetailPanel({
   companyId,
   caseId,
+  readOnly,
   onMutated,
 }: {
   companyId: string;
   caseId: string;
+  readOnly: boolean;
   onMutated: () => void;
 }) {
   const client = useQueryClient();
@@ -265,11 +272,13 @@ function CaseDetailPanel({
   if (detailQuery.isPending) {
     return <p className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />正在读取案卷详情…</p>;
   }
-  if (detailQuery.isError || !detail || !item) {
+  if (!detail || !item || isAccessDenied(detailQuery.error) ||
+    (detailQuery.error instanceof ApiError && detailQuery.error.status === 404)) {
     return <p className="py-3 text-sm text-destructive">读取案卷详情失败：{formatPluginOrgError(detailQuery.error)}</p>;
   }
 
   const badge = caseStateBadge(item);
+  const actionsDisabled = readOnly || detailQuery.isRefetchError || runAction.isPending;
   const stepOptions = currentStep?.options?.length ? currentStep.options : ["approve", "reject"];
   const isActive = item.state === "need" || item.state === "review" || item.state === "draft_pending";
 
@@ -290,7 +299,7 @@ function CaseDetailPanel({
           </Button>
           {isActive && (
             !confirmStop ? (
-              <Button size="sm" variant="outline" disabled={runAction.isPending} onClick={() => setConfirmStop(true)}>
+              <Button size="sm" variant="outline" disabled={actionsDisabled} onClick={() => setConfirmStop(true)}>
                 <StopCircle className="size-3.5" />中止案卷
               </Button>
             ) : (
@@ -298,7 +307,7 @@ function CaseDetailPanel({
                 <Button
                   size="sm"
                   variant="destructive"
-                  disabled={runAction.isPending}
+                  disabled={actionsDisabled}
                   onClick={() =>
                     runAction.mutate(async () => {
                       await stopPluginFlow(companyId, {
@@ -319,6 +328,9 @@ function CaseDetailPanel({
         </div>
       </div>
 
+      {detailQuery.isRefetchError && (
+        <p role="status" className="text-sm text-muted-foreground">详情刷新失败，当前显示上次读取的案卷。请刷新详情后再操作。</p>
+      )}
       {currentStep && (
         <div className="rounded-md bg-muted/40 p-3 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -367,7 +379,7 @@ function CaseDetailPanel({
           />
           <Button
             size="sm"
-            disabled={runAction.isPending || !supplyText.trim()}
+            disabled={actionsDisabled || !supplyText.trim()}
             onClick={() =>
               runAction.mutate(async () => {
                 await supplyPluginFlow(companyId, {
@@ -392,7 +404,7 @@ function CaseDetailPanel({
             <Button
               size="sm"
               variant="outline"
-              disabled={runAction.isPending}
+              disabled={actionsDisabled}
               onClick={() =>
                 runAction.mutate(async () => {
                   const res = await reorchestratePluginFlow(companyId, item.id);
@@ -424,7 +436,7 @@ function CaseDetailPanel({
           />
           <Button
             size="sm"
-            disabled={runAction.isPending || proof.trim().length < 5}
+            disabled={actionsDisabled || proof.trim().length < 5}
             onClick={() =>
               runAction.mutate(async () => {
                 await confirmPluginFlow(companyId, {
@@ -450,7 +462,7 @@ function CaseDetailPanel({
             <Button
               size="sm"
               variant="outline"
-              disabled={runAction.isPending}
+              disabled={actionsDisabled}
               onClick={() =>
                 runAction.mutate(async () => {
                   const res = await reorchestratePluginFlow(companyId, item.id);
@@ -470,7 +482,7 @@ function CaseDetailPanel({
           />
           <Button
             size="sm"
-            disabled={runAction.isPending || !draftText.trim()}
+            disabled={actionsDisabled || !draftText.trim()}
             onClick={() =>
               runAction.mutate(async () => {
                 await draftPluginFlow(companyId, {
@@ -508,7 +520,7 @@ function CaseDetailPanel({
           />
           <Button
             size="sm"
-            disabled={runAction.isPending || proof.trim().length < 5}
+            disabled={actionsDisabled || proof.trim().length < 5}
             onClick={() =>
               runAction.mutate(async () => {
                 await deliverPluginFlow(companyId, {
@@ -557,7 +569,10 @@ function CaseDetailPanel({
   );
 }
 
-function PluginOrgConsole({ companyId }: { companyId: string }) {
+function PluginOrgConsole({ companyId, flowsQuery }: {
+  companyId: string;
+  flowsQuery: UseQueryResult<PluginFlowsData>;
+}) {
   const client = useQueryClient();
   const [search, setSearch] = useSearchParams();
   const initialScene = search.get("scene") ?? "";
@@ -578,11 +593,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
   const [memQuery, setMemQuery] = useState("");
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  const flowsQuery = useQuery({
-    queryKey: ["zhimai-plugin-org", "flows", companyId],
-    queryFn: () => fetchPluginFlows(companyId, { limit: 100 }),
-    refetchInterval: 20000,
-  });
+  const readOnly = flowsQuery.isRefetchError;
   const govQuery = useQuery({
     queryKey: ["zhimai-plugin-org", "governance", companyId],
     queryFn: () => fetchPluginGovernance(companyId),
@@ -601,7 +612,8 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
 
   const definitions = flowsQuery.data?.definitions ?? [];
   const cases = flowsQuery.data?.cases ?? [];
-  const governance = govQuery.data;
+  const governance = isAccessDenied(govQuery.error) ? undefined : govQuery.data;
+  const governanceDisabled = readOnly || !governance || govQuery.isRefetchError;
 
   const filteredCases = useMemo(() => {
     return cases.filter((c) => {
@@ -684,7 +696,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={() => { setTab("cases"); setShowStartForm((v) => !v); }}>
+          <Button size="sm" disabled={readOnly} onClick={() => { setTab("cases"); setShowStartForm((v) => !v); }}>
             <Plus className="size-4" />发起新流程
           </Button>
           <Button variant="outline" size="sm" disabled={flowsQuery.isFetching} onClick={invalidateAll}>
@@ -693,6 +705,9 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
         </div>
       </header>
 
+      {readOnly && (
+        <p role="status" className="mt-3 text-sm text-muted-foreground">流程刷新失败，当前显示上次读取的案卷。请刷新后再操作。</p>
+      )}
       <nav className="mt-4 flex flex-wrap gap-2 border-b pb-3" aria-label="业务流程视图切换">
         {([
           ["cases", `在途案卷 (${cases.length})`, Workflow],
@@ -777,7 +792,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
             value={startInput}
             onChange={(e) => setStartInput(e.target.value)}
           />
-          <Button size="sm" disabled={startMutation.isPending || !startScene} onClick={() => startMutation.mutate()}>
+          <Button size="sm" disabled={readOnly || startMutation.isPending || !startScene} onClick={() => startMutation.mutate()}>
             {startMutation.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
             确认发起
           </Button>
@@ -846,8 +861,10 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
               <div className="min-w-0">
                 {activeCase && (
                   <CaseDetailPanel
+                    key={activeCase.id}
                     companyId={companyId}
                     caseId={activeCase.id}
+                    readOnly={readOnly}
                     onMutated={invalidateAll}
                   />
                 )}
@@ -881,7 +898,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
                     <Button
                       size="sm"
                       variant={def.enabled ? "outline" : "default"}
-                      disabled={toggleMutation.isPending}
+                      disabled={readOnly || toggleMutation.isPending}
                       onClick={() => toggleMutation.mutate({ def, field: "enabled" })}
                     >
                       {def.enabled ? <><Pause className="size-3.5" />暂停派单</> : <><Play className="size-3.5" />恢复派单</>}
@@ -889,7 +906,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
                     <Button
                       size="sm"
                       variant={def.requireSource ? "secondary" : "outline"}
-                      disabled={toggleMutation.isPending}
+                      disabled={readOnly || toggleMutation.isPending}
                       onClick={() => toggleMutation.mutate({ def, field: "requireSource" })}
                     >
                       <FileText className="size-3.5" />必须引用资料 · {def.requireSource ? "开" : "关"}
@@ -897,7 +914,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={!def.enabled}
+                      disabled={readOnly || !def.enabled}
                       onClick={() => {
                         setStartScene(def.scene);
                         setShowStartForm(true);
@@ -934,7 +951,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={govActionMutation.isPending}
+                      disabled={governanceDisabled || govActionMutation.isPending}
                       onClick={() =>
                         govActionMutation.mutate(async () => {
                           await managePluginIdentity(companyId, {
@@ -951,7 +968,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={govActionMutation.isPending}
+                        disabled={governanceDisabled || govActionMutation.isPending}
                         onClick={() =>
                           govActionMutation.mutate(async () => {
                             await managePluginIdentity(companyId, { roleKey: id.roleKey, action: "unbind" });
@@ -977,7 +994,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
                     </select>
                     <Button
                       size="sm"
-                      disabled={govActionMutation.isPending || !handoverAgent[id.roleKey]}
+                      disabled={governanceDisabled || govActionMutation.isPending || !handoverAgent[id.roleKey]}
                       onClick={() =>
                         govActionMutation.mutate(async () => {
                           await managePluginIdentity(companyId, {
@@ -1020,7 +1037,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
               />
               <Button
                 size="sm"
-                disabled={govActionMutation.isPending || !roleUserId.trim() || !roleKeyInput.trim()}
+                disabled={governanceDisabled || govActionMutation.isPending || !roleUserId.trim() || !roleKeyInput.trim()}
                 onClick={() =>
                   govActionMutation.mutate(async () => {
                     await setPluginMemberRole(companyId, {
@@ -1046,7 +1063,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={govActionMutation.isPending}
+                    disabled={governanceDisabled || govActionMutation.isPending}
                     onClick={() =>
                       govActionMutation.mutate(async () => {
                         await setPluginMemberRole(companyId, {
@@ -1076,7 +1093,7 @@ function PluginOrgConsole({ companyId }: { companyId: string }) {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={govActionMutation.isPending}
+                disabled={governanceDisabled || govActionMutation.isPending}
                 onClick={() =>
                   govActionMutation.mutate(async () => {
                     const res = await syncPluginFeishuDue(companyId);
@@ -1160,12 +1177,10 @@ function UnifiedBusinessFlows({ companyId }: { companyId: string }) {
   const probe = useQuery({
     queryKey: ["zhimai-plugin-org", "flows", companyId],
     queryFn: () => fetchPluginFlows(companyId, { limit: 100 }),
-    retry: (count, error) => !isPluginOrgUnavailable(error) && count < 1,
+    retry: (count, error) => !isAccessDenied(error) && !isPluginOrgUnavailable(error) && count < 1,
+    refetchInterval: (query) => query.state.data === undefined ? false : 20000,
   });
 
-  if (probe.isError && isPluginOrgUnavailable(probe.error)) {
-    return <RegistryPage key={`legacy-${companyId}`} companyId={companyId} />;
-  }
   if (probe.isPending) {
     return (
       <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
@@ -1175,10 +1190,18 @@ function UnifiedBusinessFlows({ companyId }: { companyId: string }) {
       </main>
     );
   }
-  if (probe.isError) {
-    return <RegistryPage key={`fallback-${companyId}`} companyId={companyId} />;
+  if (isAccessDenied(probe.error)) {
+    return (
+      <main className="mx-auto max-w-6xl space-y-3 px-4 py-6">
+        <p role="alert">当前账号无法读取该组织的业务流程。请确认登录状态和访问权限。</p>
+        <Button variant="outline" disabled={probe.isFetching} onClick={() => void probe.refetch()}>重新读取</Button>
+      </main>
+    );
   }
-  return <PluginOrgConsole key={`plugin-${companyId}`} companyId={companyId} />;
+  if (probe.isLoadingError) {
+    return <RegistryPage key={`legacy-${companyId}`} companyId={companyId} />;
+  }
+  return <PluginOrgConsole key={`plugin-${companyId}`} companyId={companyId} flowsQuery={probe} />;
 }
 
 export function BusinessFlows() {
