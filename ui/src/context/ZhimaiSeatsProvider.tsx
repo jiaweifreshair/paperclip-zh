@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import { agentsApi } from "../api/agents";
@@ -52,7 +52,7 @@ export function ZhimaiSeatsProvider({ children }: { children: ReactNode }) {
     queryFn: ({ signal }) => api.get<WorkSnapshot>(base + "/activity", { signal, cache: "no-store", timeoutMs: 9000 }),
     retry: false, staleTime: 0, gcTime: 0,
     refetchInterval: query => !enabled ? false : query.state.status === "error" ? recoveryInterval(query.state.error) :
-      query.state.data?.items.some(row => row.state === "processing") ? 4500 : 15000,
+      query.state.data?.items.some(row => row.state === "processing") ? 450 : 1500,
   });
   // Some receipts are persisted just after the heartbeat completes. Coalesce a
   // burst of events into a trailing read, scoped to this company's visible tab.
@@ -74,7 +74,7 @@ export function ZhimaiSeatsProvider({ children }: { children: ReactNode }) {
     refreshTimer.current = window.setTimeout(() => {
       refreshTimer.current = undefined;
       void client.invalidateQueries({ queryKey: ["zhimai-activity", id] }, { cancelRefetch: false });
-    }, 600);
+    }, 120);
   });
 
   const snapshot = enabled && activity.isSuccess && activity.data?.companyId === id && activity.isFetchedAfterMount && !activity.isPaused ? activity.data : undefined;
@@ -95,14 +95,17 @@ export function ZhimaiSeatsProvider({ children }: { children: ReactNode }) {
     }
     return map;
   }, [connected, records, seats]);
+  const [refreshing, setRefreshing] = useState(false);
   const board: Board | null = !configured ? null : {
     id, seats, records, connected: connected && visible, asOf: snapshot?.asOf,
-    refreshing: activity.isFetching, pending: activity.isPending && !activity.isPaused, unavailable: activity.isPaused || activity.isError || agents.isError || (activity.isSuccess && !snapshot),
+    refreshing, pending: activity.isPending && !activity.isPaused, unavailable: activity.isPaused || activity.isError || agents.isError || (activity.isSuccess && !snapshot),
     refresh() {
-      if (!enabled) return;
-      for (const queryKey of [["business-flows", id], ["zhimai-activity", id], queryKeys.liveRuns(id), queryKeys.agents.list(id)]) {
-        void client.invalidateQueries({ queryKey });
-      }
+      if (!enabled || refreshing) return;
+      // Only spin for a user request, never for the frequent background reads.
+      setRefreshing(true);
+      const keys = [["business-flows", id], ["zhimai-activity", id], queryKeys.liveRuns(id), queryKeys.agents.list(id)];
+      void Promise.all(keys.map(queryKey => client.invalidateQueries({ queryKey })))
+        .finally(() => setRefreshing(false));
     },
   };
   return <SeatContext.Provider value={byId}><WorkContext.Provider value={board}>{children}</WorkContext.Provider></SeatContext.Provider>;

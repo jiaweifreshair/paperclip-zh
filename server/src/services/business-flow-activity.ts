@@ -16,6 +16,7 @@ const item = z.strictObject({
   id, planId: id, scene: z.string().regex(/^[a-z][a-z-]{0,39}$/),
   preflight: z.boolean(), state: z.enum(["processing", "need", "review", "done", "failed"]),
   updated: z.string().datetime(), code: code.optional(), agentId: id.optional(), activeRunId: id.optional(),
+  activeIncoming: id.optional(),
   approval: z.enum(["submitting", "pending", "rejected", "blocked", "approved", "cancelled"]).optional(),
   delivery: z.enum(["accept", "return"]).optional(),
   steps: z.array(step).max(250),
@@ -36,7 +37,7 @@ export function verifiedActivity(
     scene: p.scene, agents: new Map(p.steps.map(s => [s.code, s.agentId])),
   }]));
   const items = [];
-  for (const { planId, activeRunId, ...entry } of data.items) {
+  for (const { planId, activeRunId, activeIncoming, ...entry } of data.items) {
     const plan = positions.get(planId);
     if (!plan || plan.scene !== entry.scene) continue;
     if (entry.state === "done" ? entry.code || entry.agentId :
@@ -56,7 +57,14 @@ export function verifiedActivity(
     const active = activeRunId && receipts.get(activeRunId);
     const confirmed = entry.state === "processing" && active && active.agentId === entry.agentId &&
       active.status === "running" && !agentRunWritesRevoked(active);
-    items.push(confirmed ? { ...entry, activeRunId } : entry);
+    if (!activeRunId || !confirmed || seen.has(activeRunId)) {
+      items.push(entry);
+      continue;
+    }
+    const upstream = entry.steps.at(-1);
+    const received = entry.preflight && activeIncoming && upstream?.runId === activeIncoming &&
+      upstream.agentId !== entry.agentId;
+    items.push({ ...entry, activeRunId, ...(received ? { activeIncoming } : {}) });
   }
   return { companyId: data.companyId, asOf: new Date().toISOString(), items };
 }

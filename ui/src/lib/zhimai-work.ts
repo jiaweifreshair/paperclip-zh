@@ -45,6 +45,7 @@ export interface WorkCase {
   code?: string;
   agentId?: string;
   activeRunId?: string;
+  activeIncoming?: string;
   approval?: "pending" | "submitting" | "rejected" | "blocked" | "approved" | "cancelled";
   delivery?: "accept" | "return";
   steps: Receipt[];
@@ -111,6 +112,15 @@ export function recordsFor(plans: BusinessPlan[], items: WorkCase[]): SceneRecor
   return records.sort((a, b) => b.item.updated.localeCompare(a.item.updated));
 }
 
+// Only the recipient can acknowledge the immediately preceding release.
+export function currentHandoff({ item, current, trail }: SceneRecord) {
+  if (!item.preflight || item.state !== "processing" || !item.activeRunId ||
+      !item.activeIncoming || !current || current.agentId !== item.agentId) return;
+  const last = trail.at(-1);
+  return last?.kind === "evidence" && last.runId === item.activeIncoming &&
+    last.agentId !== current.agentId && last.runId !== item.activeRunId ? last.step : undefined;
+}
+
 export function caseStatus(item: WorkCase) {
   if (item.state === "need") return "待补资料";
   if (item.state === "failed") return "执行异常";
@@ -161,7 +171,9 @@ export function describeSeats(seats: Seat[], records: SceneRecord[], issues: Com
       : issue ? (taskLabel[issue.status] ?? "待处理")
       : connected ? "就绪" : "待同步");
     const activeTask = working && seat.run?.issueId ? issueById.get(seat.run.issueId) : undefined;
-    const detail = activeTask?.title ?? (working && !record?.item.activeRunId ? "岗位运行中"
+    const detail = working && record?.item.activeRunId && record.current
+      ? record.current.code + " " + record.current.name
+      : activeTask?.title ?? (working ? "岗位运行中"
       : record?.current?.name ?? issue?.title ?? (last ? "最近 · " + last.record.plan.name : "暂无工作记录"));
     return { ...seat, working, waiting, status, detail, record, last, issue: activeTask ?? issue };
   });

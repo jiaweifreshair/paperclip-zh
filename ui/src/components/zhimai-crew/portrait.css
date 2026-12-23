@@ -1,112 +1,40 @@
-/* Match the square frames and step timing in the desktop workbench. The
-   enclosing agent card may be rectangular, especially in the org chart. */
+/* Keep the illustration square in rectangular org-chart and header slots.
+   Each source SVG owns its gesture and receives a motion fragment. */
 .zm-portrait {
   container: zm-portrait / size;
-  --zm-paper: var(--organization-mark-ink);
-  --zm-ink: var(--agent-3a);
   --zm-tone: var(--organization-mark-accent);
-  --zm-offset: 0s;
-  --zm-rest-frame: 0%;
-  --zm-rest-cycle: 7.8s;
-  --zm-wait-cycle: 10s;
-  --zm-work-cycle: 1.45s;
 }
-.dark .zm-portrait { --zm-paper: color-mix(in oklab, var(--card) 45%, var(--organization-mark-ink)); }
-.zm-portrait[data-seat="risk"] { --zm-tone: var(--agent-7a); --zm-offset: -2s; }
-.zm-portrait[data-seat="finance"] { --zm-tone: var(--agent-8a); --zm-offset: -4s; }
-.zm-portrait[data-seat="product"] { --zm-tone: var(--agent-9a); --zm-offset: -6s; }
-.zm-portrait[data-seat="creative"] { --zm-tone: var(--agent-4b); --zm-offset: -5s; }
-.zm-portrait[data-seat="live"] { --zm-tone: var(--agent-2b); --zm-offset: -1s; }
-.zm-portrait[data-seat="media"] { --zm-tone: var(--agent-2a); --zm-offset: -3s; }
-.zm-portrait[data-seat="care"] { --zm-tone: var(--agent-10b); --zm-offset: -7s; }
-.zm-portrait[data-seat="logistics"] { --zm-tone: var(--agent-7a); --zm-offset: -1.5s; }
-.zm-portrait:is([data-seat="live"], [data-seat="media"], [data-seat="care"]) {
-  --zm-rest-frame: calc(-200% / 3);
-}
+.zm-portrait[data-seat="risk"] { --zm-tone: var(--agent-7a); }
+.zm-portrait[data-seat="finance"] { --zm-tone: var(--agent-8a); }
+.zm-portrait[data-seat="product"] { --zm-tone: var(--agent-9a); }
+.zm-portrait[data-seat="creative"] { --zm-tone: var(--agent-4b); }
+.zm-portrait[data-seat="live"] { --zm-tone: var(--agent-2b); }
+.zm-portrait[data-seat="media"] { --zm-tone: var(--agent-2a); }
+.zm-portrait[data-seat="care"] { --zm-tone: var(--agent-10b); }
+.zm-portrait[data-seat="logistics"] { --zm-tone: var(--agent-7a); }
 .zm-portrait[data-muted] { filter: grayscale(0.85); }
 .zm-portrait-frame {
-  position: relative;
   display: grid;
   place-items: center;
   width: min(100cqw, 100cqh);
   aspect-ratio: 1;
 }
-.zm-portrait-cutout {
-  position: absolute;
-  inset: 2%;
-  border-radius: 50%;
-  overflow: hidden;
-  background: color-mix(in oklab, var(--zm-tone) 38%, var(--zm-paper));
-}
-.zm-portrait:is([data-seat="care"], [data-seat="product"], [data-seat="media"], [data-seat="logistics"]) .zm-portrait-cutout {
-  transform: scaleX(-1);
-}
-.zm-portrait-cutout .zm-portrait-strip {
-  position: absolute;
-  top: -5%;
-  left: -8%;
-  width: 348%;
-  height: 116%;
-  max-width: none;
-  max-height: none;
+.zm-portrait-frame .zm-portrait-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   user-select: none;
   pointer-events: none;
-  transform: translateX(var(--zm-rest-frame));
 }
 .zm-portrait-badge {
-  position: absolute;
   display: grid;
   place-items: center;
-  right: 0;
-  bottom: 0;
-  width: 36%;
-  padding: 6%;
-  aspect-ratio: 1;
-  color: var(--zm-ink);
-  background: var(--zm-tone);
-  border-radius: 50%;
-  box-shadow: 0 0 0 min(2.5cqw, 2.5cqh) var(--card);
-}
-.zm-portrait-badge > svg { width: 100%; height: 100%; }
-.zm-portrait-frame[data-fallback] .zm-portrait-badge {
-  position: static;
   width: 96%;
   padding: 21%;
-  box-shadow: none;
+  aspect-ratio: 1;
+  color: var(--agent-3a);
+  background: var(--zm-tone);
+  border-radius: 50%;
 }
-@container zm-portrait (width < 2.5rem) or (height < 2.5rem) {
-  .zm-portrait-frame:not([data-fallback]) .zm-portrait-badge { display: none; }
-}
-
-/* Only the live execution state plays a repeating working gesture. A neutral
-   blink or a single reaction to a pointer is independent of task progress. */
-@keyframes zm-portrait-work {
-  0%, 84%, 100% { transform: translateX(0); }
-  15%, 72% { transform: translateX(calc(-100% / 3)); }
-  29% { transform: translateX(calc(-200% / 3)); }
-}
-@keyframes zm-portrait-blink {
-  0%, 9%, 100% { transform: translateX(var(--zm-rest-frame)); }
-  7% { transform: translateX(calc(-100% / 3)); }
-}
-@keyframes zm-portrait-hello {
-  0%, 70%, 100% { transform: translateX(var(--zm-rest-frame)); }
-  20% { transform: translateX(calc(-100% / 3)); }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .zm-portrait[data-motion="auto"][data-activity="working"] .zm-portrait-strip {
-    animation: zm-portrait-work var(--zm-work-cycle) steps(1, end) var(--zm-offset) infinite;
-  }
-  @container zm-portrait (min-width: 2.5rem) and (min-height: 2.5rem) {
-    .zm-portrait[data-motion="auto"]:not([data-activity="working"]) .zm-portrait-strip {
-      animation: zm-portrait-blink var(--zm-rest-cycle) steps(1, end) var(--zm-offset) infinite;
-    }
-    .zm-portrait[data-motion="auto"][data-activity="waiting"] .zm-portrait-strip {
-      animation-duration: var(--zm-wait-cycle);
-    }
-    .zm-portrait[data-motion="auto"]:not([data-activity="working"]):hover .zm-portrait-strip {
-      animation: zm-portrait-hello var(--onboarding-motion-preview) steps(1, end);
-    }
-  }
-}
-[data-crew-motion="off"] .zm-portrait .zm-portrait-strip { animation: none !important; }
+.zm-portrait-badge > svg { width: 100%; height: 100%; }

@@ -133,3 +133,53 @@
   .zm-seat-filter { gap: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .zm-person { transition: none; } }
+
+.zm-person[data-busy=true] {
+  background: color-mix(in srgb, var(--c-green) 8%, var(--c-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-green) 30%, transparent);
+}
+.zm-in-flight {
+  display: grid;
+  gap: var(--gap);
+  margin-top: var(--gap);
+  padding: calc(2.5 * var(--unit));
+  border-radius: var(--radius);
+  color: var(--c-ink);
+  background: color-mix(in srgb, var(--c-green) 8%, var(--c-surface));
+}
+.zm-in-flight > span {
+  display: flex;
+  align-items: center;
+  gap: calc(1.5 * var(--unit));
+  flex-wrap: wrap;
+}
+.zm-live-pair { font-weight: var(--font-weight-semibold); }
+.zm-live-pair > svg, .zm-live-pair > span:last-child { color: var(--c-green); }
+.zm-live-pair > span:last-child, .zm-in-flight > span:last-child svg { margin-inline-start: auto; }
+.zm-in-flight > span:last-child { font-size: var(--text-xs); }
+
+/* Receipt writes may land one read after the previous heartbeat finishes. */
+.zm-live-slot {
+  display: grid;
+  min-height: calc(20 * var(--unit));
+}
+.zm-waiting {
+  display: flex;
+  align-items: center;
+  padding-inline: var(--gap);
+  color: var(--c-sub);
+  font-size: var(--text-xs);
+}
+.zm-history {
+  height: 26rem;
+  min-height: 100%;
+  overflow-y: auto;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+}
+.zm-history > .zm-receipts {
+  flex: 1 1 auto;
+  min-height: calc(10 * var(--unit));
+  scrollbar-gutter: stable;
+}
+.zm-history > :not(.zm-receipts) { flex: none; }

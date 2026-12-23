@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { Agent, CompactIssue } from "@paperclipai/shared";
 import type { LiveRunForIssue } from "../api/heartbeats";
-import { describeSeats, recordsFor, seatsFor, caseStatus, type BusinessPlan, type WorkCase } from "./zhimai-work";
+import { currentHandoff, describeSeats, recordsFor, seatsFor, caseStatus, type BusinessPlan, type WorkCase } from "./zhimai-work";
 
 const steps = [
   { agentId: "one", role: "ops", roleName: "运营总助", code: "E03", name: "测算" },
@@ -54,6 +54,19 @@ it("processing requires a verified live run for its exact step", () => {
   const pending = {...item, state:"processing" as const, agentId:"one", code:"E03", steps:[]};
   const rows = recordsFor([plan],[{...pending,activeRunId:"r"}]);
   expect(describeSeats(idle,recordsFor([plan],[pending]),[],true)[0]?.working).toBe(false);
-  expect(describeSeats(idle,rows,[],true)[0]).toMatchObject({working:true,detail:"测算"});
+  expect(describeSeats(idle,rows,[],true)[0]).toMatchObject({working:true,detail:"E03 测算"});
   expect(describeSeats(idle,rows,[],false)[0]).toMatchObject({working:false,status:"待同步"});
+});
+
+it("requires the actual receiver to acknowledge the immediately preceding receipt while running", () => {
+  const active: WorkCase = { ...item, state: "processing", steps: item.steps.slice(0, 1), code: "F13",
+    agentId: "two", activeRunId: "run2", activeIncoming: "one" };
+  const check = (other: Partial<WorkCase>) => currentHandoff(recordsFor([plan], [{ ...active, ...other }])[0]!);
+  expect(check({})).toBe(steps[0]);
+  expect(check({ activeIncoming: undefined })).toBeUndefined();
+  expect(check({ activeIncoming: "different" })).toBeUndefined();
+  expect(check({ state: "done" })).toBeUndefined();
+  expect(check({ activeRunId: "one" })).toBeUndefined();
+  expect(check({ activeRunId: undefined })).toBeUndefined();
+  expect(check({ preflight: false })).toBeUndefined();
 });

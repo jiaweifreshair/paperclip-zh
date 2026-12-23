@@ -108,6 +108,21 @@ describe("company flow activity", () => {
     expect(await read()).toEqual([]);
   });
 
+  it("only relays a live handoff when both the received receipt and the running successor agree", async () => {
+    const { read, data, item, runs } = fixture();
+    runs[1].status = "running";
+    const current = { ...item, state: "processing", steps: item.steps.slice(0, 1), code: "A02",
+      agentId: runs[1].agentId, activeRunId: runs[1].id, activeIncoming: randomUUID() };
+    const snapshot = async () => (await read({ ...data, items: [current] }))[0];
+    expect(await snapshot()).not.toHaveProperty("activeIncoming");
+    current.activeIncoming = runs[0].id;
+    expect(await snapshot()).toMatchObject({ activeIncoming: runs[0].id, activeRunId: runs[1].id });
+    runs[1].status = "succeeded";
+    expect(await snapshot()).not.toHaveProperty("activeIncoming");
+    runs[0].status = "cancelled";
+    expect(await snapshot()).toBeUndefined();
+  });
+
   it("only confirms a running, non-cancelled job matching the active role", async () => {
     const {read,data,item,runs} = fixture();
     const current = {...item, state:"processing", steps:[], code:"A01", agentId:runs[0].agentId,

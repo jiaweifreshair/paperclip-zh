@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUpRight, Check, ChevronDown, ChevronRight, History, Pause, Play, RefreshCw, RotateCcw, Square, Workflow } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, History, Pause, Play, RefreshCw, RotateCcw, Square, Workflow } from "lucide-react";
 import type { CompactIssue } from "@paperclipai/shared";
 import { useZhimaiWork } from "../context/ZhimaiSeats";
 import { Link } from "../lib/router";
 import { agentUrl } from "../lib/utils";
-import { caseStatus, describeSeats, type Colleague, type SceneRecord, type TrailStep } from "../lib/zhimai-work";
+import { caseStatus, currentHandoff, describeSeats, type Colleague, type SceneRecord, type TrailStep } from "../lib/zhimai-work";
 import { AgentAvatar } from "./AgentAvatar";
 import "./zhimai-crew/board.css";
 
@@ -26,7 +26,7 @@ function ReceiptLine({ step, index, active, selected }: { step: TrailStep; index
     </>
   );
   return (
-    <li data-highlight={active || selected === step.agentId} data-transfer={!!step.from}>
+    <li data-highlight={active || selected === step.agentId} data-transfer={!!step.from} data-receipt={step.runId} data-incoming={step.from && step.incoming}>
       <span className="zm-trail-node" aria-hidden>{step.from ? <ArrowDown size={13} /> : index === 0 ? <Play size={10} /> : <Check size={11} />}</span>
       {step.runId ? (
         <Link to={`/agents/${step.agentId}/runs/${step.runId}`} className="zm-row-link"
@@ -57,7 +57,7 @@ function Trail({ record, selected, still, onReplay }: {
     <>
       <div className="zm-trail-meta">
         <span>{date(item.updated)} · {count ? `${count} 次交接` : caseStatus(item)} · {clock(item.updated)}</span>
-        {count > 0 && !still && (
+        {count > 0 && item.state !== "processing" && !still && (
           <button type="button" onClick={() => seek(playing ? null : 0)}>
             {playing ? <Square size={12} /> : <RotateCcw size={13} />}{playing ? "停止回放" : "回放交接"}
           </button>
@@ -68,7 +68,7 @@ function Trail({ record, selected, still, onReplay }: {
         <ol className="zm-receipts" aria-label={title(record) + "运行记录"}>
           {trail.map((s, i) => <ReceiptLine key={s.runId ?? i} step={s} index={i} active={position === i} selected={playing ? undefined : selected} />)}
         </ol>
-      ) : <p className="zm-no-data">暂时没有可查看的运行记录</p>}
+      ) : <p className="zm-no-data">{item.state === "processing" ? "等待首个岗位提交回执" : "暂时没有可查看的运行记录"}</p>}
     </>
   );
 }
@@ -79,6 +79,27 @@ function chooseRecord(records: SceneRecord[], scene?: string) {
     candidates.find(r => r.trail.length) ?? candidates[0];
 }
 
+function LiveTransfer({ record }: { record: SceneRecord }) {
+  const { current, item } = record;
+  if (!current || !item.activeRunId) return null;
+  const from = currentHandoff(record);
+  return (
+    <Link className="zm-in-flight" data-live-run={item.activeRunId} data-receiving={from && item.activeIncoming}
+      to={`/agents/${current.agentId}/runs/${item.activeRunId}`} title="查看当前运行">
+      <span className="zm-live-pair">
+        {from && <>
+          <AgentAvatar agent={{ id: from.agentId, name: from.roleName }} size={24} />
+          {from.roleName}<ArrowRight size={16} aria-label="交给" />
+        </>}
+        <AgentAvatar agent={{ id: current.agentId, name: current.roleName }} size={24} />
+        {current.roleName}
+        <span>{from ? "已接收" : "执行中"}</span>
+      </span>
+      <span>{current.code} {current.name}<ArrowUpRight size={13} /></span>
+    </Link>
+  );
+}
+
 function HistoryPane({ board, person, still, onReplay, reset }: {
   board: Board; person?: Colleague; still: boolean; onReplay: (id?: string) => void; reset: () => void;
 }) {
@@ -87,13 +108,16 @@ function HistoryPane({ board, person, still, onReplay, reset }: {
   const scene = person?.record?.item.scene ?? person?.last?.record.item.scene;
   const choices = person ? records.filter(r => r.current?.agentId === person.agentId ||
     r.trail.some(s => s.agentId === person.agentId)) : records;
-  const record = choices.find(r => r.item.id === picked) ?? chooseRecord(choices, scene);
+  const active = board.connected ? choices.filter(r => r.item.activeRunId && r.item.state === "processing") : [];
+  const record = choices.find(r => r.item.id === picked) ?? active[0] ??
+    choices.find(r => r.item.state === "processing") ?? chooseRecord(choices, scene);
   const relevant = records.filter(r => r.item.scene === record?.item.scene);
   const ongoing = relevant.find(r => !r.item.preflight && r.item.state !== "done");
   return (
-    <section className="zm-history" aria-label="协作记录">
+    <section className="zm-history" aria-label="协作记录" data-case={record?.item.id}>
       <div className="zm-history-heading">
-        <h3><History size={16} />协作记录</h3>
+        <h3><History size={16} />协作动态</h3>
+        {picked && active.length > 0 && <button className="zm-clear" onClick={() => pick("")}>跟随执行</button>}
         {person && <button className="zm-clear" onClick={reset}>查看全部</button>}
       </div>
       {person && <div className="zm-seat-summary">
@@ -108,11 +132,18 @@ function HistoryPane({ board, person, still, onReplay, reset }: {
         <label className="zm-trail-select">
           <select aria-label="选择流程记录" value={record.item.id} onChange={e => pick(e.target.value)}>
             {choices.map(r =>
-              <option value={r.item.id} key={r.item.id}>{title(r)} · #{short(r.item.id)}</option>)}
+              <option value={r.item.id} key={r.item.id}>{r.item.state === "processing" ? "进行中 · " : ""}{title(r)} · #{short(r.item.id)}</option>)}
           </select>
           <ChevronDown aria-hidden size={15} />
         </label>
-        <Trail key={record.item.id} record={record} still={still} selected={person?.agentId} onReplay={onReplay} />
+        {record.item.state === "processing" && (
+          <div className="zm-live-slot" aria-live="polite">
+            {active.includes(record) && record.current ? <LiveTransfer record={record} /> : (
+              <span className="zm-waiting">{board.connected ? "正在核对岗位运行状态" : "等待重新连接"}</span>
+            )}
+          </div>
+        )}
+        <Trail key={record.item.id} record={record} still={still || !!active.length} selected={person?.agentId} onReplay={onReplay} />
         <Link className="zm-plan-link" to={"/business-flows?scene=" + encodeURIComponent(record.item.scene)}>
           <Workflow size={15} />
           <span>{ongoing ? "正式流程 · " + ongoing.current?.code + " " + caseStatus(ongoing.item) : "查看流程配置"}</span>
@@ -181,7 +212,7 @@ function Crew({ board, issues }: { board: Board; issues: CompactIssue[] }) {
           </div>
           <div className="zm-seats">
             {filtered.map(m => <button type="button" className="zm-person" key={m.agentId}
-              data-busy={m.working} data-waiting={m.waiting} data-highlight={replaying === m.agentId}
+              data-role={m.role} data-busy={m.working} data-waiting={m.waiting} data-highlight={replaying === m.agentId}
               aria-pressed={m === selected} onClick={() => choose(m === selected ? undefined : m.agentId)}
               title={m.agent.name + " · " + m.status + " · " + m.detail}>
               <AgentAvatar agent={m.agent} size={64} motion={still ? "still" : "auto"}/>
@@ -219,6 +250,7 @@ export function ProcedureActivity({ scene }: { scene: string }) {
         <p key={item.id} className="zm-step-state"><span>{item.preflight ? "资料会审" : "正式流程"} · #{short(item.id)}</span>
           <span>{current && current.roleName + " · " + current.code} {caseStatus(item)}</span>
         </p>)}
+      {board.connected && records.filter(r => r.item.activeRunId).map(r => <LiveTransfer key={r.item.id} record={r} />)}
       {check && <details><summary>最近资料会审 · {check.trail.filter(s => s.from).length} 次交接</summary>
         <Trail record={check} still />
       </details>}
