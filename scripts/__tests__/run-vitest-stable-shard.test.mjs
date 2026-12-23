@@ -34,6 +34,7 @@ function workflowEnv(envOverrides = {}) {
   const env = { ...process.env, ...envOverrides };
   for (const key of [
     "GITHUB_WORKFLOW",
+    "GITHUB_EVENT_NAME",
     "PAPERCLIP_CI_FULL",
     "PAPERCLIP_CI_EXCLUDE_NIGHTLY",
     "PAPERCLIP_CI_NIGHTLY_SUITES_FILE",
@@ -570,6 +571,27 @@ function wrapperPlan(args, envOverrides = {}) {
   assert.equal(result.status, 0, `expected wrapper dry run to succeed for ${args.join(" ")}: ${result.stderr}`);
   return JSON.parse(result.stdout);
 }
+
+test("manual full CI covers each server suite once across the hosted server, chat and native jobs", () => {
+  const workflow = readFileSync(path.join(repoRoot, ".github/workflows/pr-trusted.yml"), "utf8");
+  assert.match(workflow, /^name: Trusted PR CI$/m);
+  assert.match(workflow, /"command":"test:typescript:vitest --native-server","release_crate":true/);
+  const env = { GITHUB_WORKFLOW: "Trusted PR CI", GITHUB_EVENT_NAME: "workflow_dispatch", PAPERCLIP_CI_FULL: "1" };
+  const plan = (group, index = 0, count = 1) => dryRunJson([
+    "--mode", "general", "--group", group, "--shard-index", String(index), "--shard-count", String(count),
+  ], env);
+  const expected = plan("general-server").selectedGeneralServerSuites;
+  const general = Array.from({ length: 8 }, (_, index) =>
+    plan("general-server-without-chat", index, 8).selectedGeneralServerSuites).flat();
+  const native = plan("general-server-native-runner").selectedGeneralServerSuites;
+  const chat = plan("general-chat").selectedChatSuites;
+  assert.equal(wrapperPlan(["--native-server"], env).runNativeRunnerGroup, true);
+  assert.ok(native.includes(dotRunnerSuitePath));
+  assert.ok(!general.includes(dotRunnerSuitePath), "Dot Runner must have a single owner in full CI");
+  const combined = [...general, ...native, ...chat];
+  assert.equal(new Set(combined).size, combined.length);
+  assert.deepEqual(combined.sort(), expected.sort());
+});
 
 test("the PR lanes separate complete package and native workloads without changing local shards", () => {
   for (const [args, envOverrides, packageArgs, native] of [
