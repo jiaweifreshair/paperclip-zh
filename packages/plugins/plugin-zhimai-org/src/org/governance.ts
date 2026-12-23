@@ -33,6 +33,15 @@ export type OrgIdentityRow = {
   ownedByCompany: boolean;
 };
 
+export type OrgMemberRoleRow = {
+  companyId: string;
+  userId: string;
+  roleKey: string;
+  status: "active" | "revoked";
+  grantedBy: string;
+  updatedAt: string;
+};
+
 export type AdminCallerContext = {
   callerUserId?: string;
   callerIsAdmin?: boolean;
@@ -248,5 +257,270 @@ export class OrgGovernanceService {
       [companyId, cleanAgent],
     );
     return rows.map((r) => String(r.role_key)).filter(Boolean);
+  }
+
+  /**
+   * Resolve active business role keys explicitly granted to a human member (`userId`).
+   * Enables non-admin employees to start/supply/confirm flows scoped to their business role.
+   */
+  async resolveUserRoles(companyId: string, userId: string): Promise<string[]> {
+    const cleanUser = userId.trim();
+    if (!cleanUser) return [];
+    const rows = await this.ctx.db.query<{ role_key: string }>(
+      `SELECT role_key FROM ${tbl(this.ctx, "org_member_roles")}
+       WHERE company_id = $1 AND user_id = $2 AND status = 'active'`,
+      [companyId, cleanUser],
+    );
+    return rows.map((r) => String(r.role_key)).filter(Boolean);
+  }
+
+  async grantMemberRole(
+    companyId: string,
+    userId: string,
+    roleKey: string,
+    grantedBy: string,
+  ): Promise<OrgMemberRoleRow> {
+    const cleanUser = userId.trim();
+    const cleanRole = roleKey.trim();
+    if (!cleanUser) throw new Error("userId is required");
+    if (!/^[a-z0-9_-]{1,48}$/i.test(cleanRole)) {
+      throw new Error(`Invalid roleKey: ${cleanRole}`);
+    }
+    await this.ctx.db.execute(
+      `INSERT INTO ${tbl(this.ctx, "org_member_roles")}
+       (company_id, user_id, role_key, status, granted_by)
+       VALUES ($1, $2, $3, 'active', $4)
+       ON CONFLICT (company_id, user_id, role_key) DO UPDATE SET
+         status = 'active',
+         granted_by = EXCLUDED.granted_by,
+         updated_at = now()`,
+      [companyId, cleanUser, cleanRole, grantedBy.trim()],
+    );
+    await this.ctx.activity.log({
+      companyId,
+      message: `Granted business role ${cleanRole} to member ${cleanUser}`,
+      entityType: "plugin_org_member_role",
+      metadata: { userId: cleanUser, roleKey: cleanRole, grantedBy: grantedBy.trim() },
+    });
+    return {
+      companyId,
+      userId: cleanUser,
+      roleKey: cleanRole,
+      status: "active",
+      grantedBy: grantedBy.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  async revokeMemberRole(
+    companyId: string,
+    userId: string,
+    roleKey: string,
+  ): Promise<{ companyId: string; userId: string; roleKey: string; revoked: boolean }> {
+    const cleanUser = userId.trim();
+    const cleanRole = roleKey.trim();
+    if (!cleanUser || !cleanRole) throw new Error("userId and roleKey are required");
+    const updated = await this.ctx.db.execute(
+      `UPDATE ${tbl(this.ctx, "org_member_roles")}
+       SET status = 'revoked', updated_at = now()
+       WHERE company_id = $1 AND user_id = $2 AND role_key = $3 AND status = 'active'`,
+      [companyId, cleanUser, cleanRole],
+    );
+    if (updated.rowCount > 0) {
+      await this.ctx.activity.log({
+        companyId,
+        message: `Revoked business role ${cleanRole} from member ${cleanUser}`,
+        entityType: "plugin_org_member_role",
+        metadata: { userId: cleanUser, roleKey: cleanRole },
+      });
+    }
+    return { companyId, userId: cleanUser, roleKey: cleanRole, revoked: updated.rowCount > 0 };
+  }
+
+  async listMemberRoles(companyId: string, userId?: string): Promise<OrgMemberRoleRow[]> {
+    const cleanUser = userId?.trim();
+    const rows = cleanUser
+      ? await this.ctx.db.query<Record<string, unknown>>(
+          `SELECT company_id, user_id, role_key, status, granted_by, updated_at
+           FROM ${tbl(this.ctx, "org_member_roles")}
+           WHERE company_id = $1 AND user_id = $2
+           ORDER BY role_key ASC`,
+          [companyId, cleanUser],
+        )
+      : await this.ctx.db.query<Record<string, unknown>>(
+          `SELECT company_id, user_id, role_key, status, granted_by, updated_at
+           FROM ${tbl(this.ctx, "org_member_roles")}
+           WHERE company_id = $1
+           ORDER BY user_id ASC, role_key ASC`,
+          [companyId],
+        );
+    return rows.map((r) => ({
+      companyId: String(r.company_id),
+      userId: String(r.user_id),
+      roleKey: String(r.role_key),
+      status: String(r.status) as "active" | "revoked",
+      grantedBy: String(r.granted_by ?? ""),
+      updatedAt: String(r.updated_at ?? ""),
+    }));
+  }
+
+  async listAdmins(companyId: string): Promise<OrgAdminRow[]> {
+    const rows = await this.ctx.db.query<Record<string, unknown>>(
+      `SELECT company_id, user_id, role, status, handed_over_to
+       FROM ${tbl(this.ctx, "org_admins")}
+       WHERE company_id = $1
+       ORDER BY status ASC, user_id ASC`,
+      [companyId],
+    );
+    return rows.map((r) => ({
+      companyId: String(r.company_id),
+      userId: String(r.user_id),
+      role: String(r.role ?? "admin"),
+      status: String(r.status ?? "active") as "active" | "disabled",
+      handedOverTo: r.handed_over_to ? String(r.handed_over_to) : null,
+    }));
+  }
+
+  async setIdentityStatus(
+    companyId: string,
+    roleKey: string,
+    status: "active" | "paused",
+  ): Promise<OrgIdentityRow> {
+    const cleanRole = roleKey.trim();
+    const existing = await this.ctx.db.query<Record<string, unknown>>(
+      `SELECT id, company_id, role_key, display_name, agent_id, status, owned_by_company
+       FROM ${tbl(this.ctx, "org_identities")}
+       WHERE company_id = $1 AND role_key = $2`,
+      [companyId, cleanRole],
+    );
+    if (!existing[0]) throw new Error(`Org identity "${cleanRole}" not found`);
+    if (status === "active" && !existing[0].agent_id) {
+      throw new Error(`Cannot activate vacant position "${cleanRole}" without a bound agentId.`);
+    }
+    await this.ctx.db.execute(
+      `UPDATE ${tbl(this.ctx, "org_identities")}
+       SET status = $1, updated_at = now()
+       WHERE company_id = $2 AND role_key = $3`,
+      [status, companyId, cleanRole],
+    );
+    return {
+      id: String(existing[0].id),
+      companyId,
+      roleKey: cleanRole,
+      displayName: String(existing[0].display_name ?? cleanRole),
+      agentId: existing[0].agent_id ? String(existing[0].agent_id) : null,
+      status,
+      ownedByCompany: Boolean(existing[0].owned_by_company),
+    };
+  }
+
+  async unbindIdentity(companyId: string, roleKey: string): Promise<OrgIdentityRow> {
+    const cleanRole = roleKey.trim();
+    const existing = await this.ctx.db.query<Record<string, unknown>>(
+      `SELECT id, company_id, role_key, display_name, agent_id, status, owned_by_company
+       FROM ${tbl(this.ctx, "org_identities")}
+       WHERE company_id = $1 AND role_key = $2`,
+      [companyId, cleanRole],
+    );
+    if (!existing[0]) throw new Error(`Org identity "${cleanRole}" not found`);
+    const previousAgentId = existing[0].agent_id ? String(existing[0].agent_id) : null;
+    await this.ctx.db.execute(
+      `UPDATE ${tbl(this.ctx, "org_identities")}
+       SET agent_id = NULL, status = 'paused', updated_at = now()
+       WHERE company_id = $1 AND role_key = $2`,
+      [companyId, cleanRole],
+    );
+    await this.ctx.activity.log({
+      companyId,
+      message: `Unbound agent from position ${cleanRole} (position paused, history preserved)`,
+      entityType: "plugin_org_identity_unbind",
+      metadata: { roleKey: cleanRole, previousAgentId },
+    });
+    return {
+      id: String(existing[0].id),
+      companyId,
+      roleKey: cleanRole,
+      displayName: String(existing[0].display_name ?? cleanRole),
+      agentId: null,
+      status: "paused",
+      ownedByCompany: true,
+    };
+  }
+
+  async handoverIdentity(
+    companyId: string,
+    roleKey: string,
+    toAgentId: string,
+  ): Promise<{ identity: OrgIdentityRow; reassignedIssueIds: string[] }> {
+    const cleanRole = roleKey.trim();
+    const cleanAgent = toAgentId.trim();
+    if (!cleanRole || !cleanAgent) throw new Error("roleKey and toAgentId are required");
+
+    const existing = await this.ctx.db.query<Record<string, unknown>>(
+      `SELECT id, company_id, role_key, display_name, agent_id, status, owned_by_company
+       FROM ${tbl(this.ctx, "org_identities")}
+       WHERE company_id = $1 AND role_key = $2`,
+      [companyId, cleanRole],
+    );
+    if (!existing[0]) throw new Error(`Org identity "${cleanRole}" not found`);
+
+    const identity = await this.registerIdentity(companyId, {
+      roleKey: cleanRole,
+      displayName: String(existing[0].display_name ?? cleanRole),
+      agentId: cleanAgent,
+    });
+
+    // Reassign open draft_pending tracking issues whose current step belongs to `cleanRole`.
+    const reassignedIssueIds: string[] = [];
+    if (typeof this.ctx.issues?.update === "function") {
+      const openCases = await this.ctx.db.query<{
+        id: string;
+        definition_id: string;
+        next_index: number;
+        linked_issue_id: string | null;
+        rev: number;
+      }>(
+        `SELECT id, definition_id, next_index, linked_issue_id, rev
+         FROM ${tbl(this.ctx, "flow_cases")}
+         WHERE company_id = $1 AND state = 'draft_pending' AND linked_issue_id IS NOT NULL`,
+        [companyId],
+      );
+      for (const c of openCases) {
+        if (!c.linked_issue_id) continue;
+        const defRows = await this.ctx.db.query<{ spec: unknown }>(
+          `SELECT spec FROM ${tbl(this.ctx, "flow_definitions")} WHERE company_id = $1 AND id = $2`,
+          [companyId, c.definition_id],
+        );
+        const rawSpec = defRows[0]?.spec;
+        const spec =
+          typeof rawSpec === "string"
+            ? (JSON.parse(rawSpec) as { steps?: Array<{ role?: string; code?: string }> })
+            : (rawSpec as { steps?: Array<{ role?: string; code?: string }> } | undefined);
+        const step = spec?.steps?.[Number(c.next_index)];
+        if (step?.role !== cleanRole) continue;
+        try {
+          await this.ctx.issues.update(c.linked_issue_id, { assigneeAgentId: cleanAgent }, companyId);
+          if (typeof this.ctx.issues?.requestWakeup === "function") {
+            await this.ctx.issues.requestWakeup(c.linked_issue_id, companyId, {
+              reason: "flow_position_handover",
+              contextSource: this.ctx.manifest.id,
+              idempotencyKey: `handover:${c.id}:${step.code ?? c.next_index}:${cleanAgent}:${c.rev}`,
+            });
+          }
+          reassignedIssueIds.push(c.linked_issue_id);
+        } catch {
+          // Continue reassigning remaining open issues cleanly.
+        }
+      }
+    }
+
+    await this.ctx.activity.log({
+      companyId,
+      message: `Handed over position ${cleanRole} to agent ${cleanAgent} (${reassignedIssueIds.length} open flow issues reassigned)`,
+      entityType: "plugin_org_identity_handover",
+      metadata: { roleKey: cleanRole, toAgentId: cleanAgent, reassignedIssueIds },
+    });
+
+    return { identity, reassignedIssueIds };
   }
 }

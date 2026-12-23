@@ -11,6 +11,7 @@ import {
 } from "./client.js";
 import type { BusinessEntityStore } from "../entities/store.js";
 import type { CompanyEventStream } from "../events/stream.js";
+import type { DecisionMemoryStore } from "../memory/decisions.js";
 import { detectSensitiveLeak } from "../flows/engine.js";
 
 const SYNC_PERIOD_MS = 5 * 60_000;
@@ -94,6 +95,7 @@ export class FeishuSyncService {
   private readonly fetchFn: FetchLike;
   private readonly now: () => number;
   private readonly entities?: BusinessEntityStore;
+  private readonly memories?: DecisionMemoryStore;
   private readonly events?: CompanyEventStream;
 
   constructor(
@@ -102,12 +104,14 @@ export class FeishuSyncService {
       fetchFn?: FetchLike;
       now?: () => number;
       entities?: BusinessEntityStore;
+      memories?: DecisionMemoryStore;
       events?: CompanyEventStream;
     } = {},
   ) {
     this.fetchFn = deps.fetchFn ?? ((url, init) => ctx.http.fetch(url, init));
     this.now = deps.now ?? (() => Date.now());
     this.entities = deps.entities;
+    this.memories = deps.memories;
     this.events = deps.events;
   }
 
@@ -215,6 +219,9 @@ export class FeishuSyncService {
           id,
         ],
       );
+      // Immediately propagate narrowed/updated ACL grants to indexed entities BEFORE network sync
+      // so transient Feishu outages or review_required states never leave stale entity grants open!
+      await this.entities?.updateGrantsBySource(companyId, id, grants);
       if (!syncToWiki || grants.length > 0) {
         await this.revokePaperclipWikiDocument(companyId, id);
       }
@@ -423,13 +430,15 @@ export class FeishuSyncService {
            WHERE company_id = $3 AND id = $4 AND rev = $5`,
           [now + MAX_BACKOFF_MS, apiErr.message, companyId, sourceId, current.rev],
         );
-        // Immediately revoke indexed business entities AND any synced Paperclip wiki document!
+        // Immediately revoke indexed business entities, derived decision memories, AND synced wiki doc!
         await this.entities?.revokeBySource(companyId, sourceId);
+        await this.memories?.revokeBySource(companyId, sourceId);
         if (current.syncToWiki) {
           await this.revokePaperclipWikiDocument(companyId, sourceId);
         }
         await this.events?.emit(companyId, "feishu.revoked", "feishu_source", sourceId, {
-          error: apiErr.message,
+          errorKind: apiErr.kind,
+          status: apiErr.status ?? null,
         });
         return {
           status: "revoked" as const,
@@ -535,6 +544,30 @@ export class FeishuSyncService {
     };
   }
 
+  async listSourcesMetadata(companyId: string) {
+    const rows = await this.ctx.db.query<Record<string, unknown>>(
+      `SELECT id, company_id, source_key, source_type, title, content_hash, rev,
+              lease_until_ms, last_verified_ms, review_required, sync_to_wiki, grants
+       FROM ${table(this.ctx)}
+       WHERE company_id = $1
+       ORDER BY updated_at DESC`,
+      [companyId],
+    );
+    return rows.map((r) => ({
+      id: String(r.id),
+      sourceKey: String(r.source_key),
+      sourceType: String(r.source_type) as FeishuSourceType,
+      title: String(r.title ?? ""),
+      contentHash: String(r.content_hash ?? ""),
+      rev: Number(r.rev ?? 1),
+      leaseUntilMs: Number(r.lease_until_ms ?? 0),
+      lastVerifiedMs: Number(r.last_verified_ms ?? 0),
+      reviewRequired: Boolean(r.review_required),
+      syncToWiki: Boolean(r.sync_to_wiki),
+      grants: asJson<string[]>(r.grants, []),
+    }));
+  }
+
   async syncDue(companyId?: string) {
     const now = this.now();
     const rows = companyId
@@ -582,6 +615,19 @@ export class FeishuSyncService {
         includePluginOperations: true,
         limit: 1,
       });
+      let wikiProjectId: string | undefined;
+      if (typeof this.ctx.config?.get === "function") {
+        try {
+          const cfg = (await this.ctx.config.get(companyId)) as {
+            feishu?: { wikiProjectId?: unknown };
+          };
+          if (typeof cfg?.feishu?.wikiProjectId === "string" && cfg.feishu.wikiProjectId.trim()) {
+            wikiProjectId = cfg.feishu.wikiProjectId.trim();
+          }
+        } catch {
+          // Optional config lookup
+        }
+      }
       let issueId = existing[0]?.id ?? null;
       if (!issueId) {
         const created = await this.ctx.issues.create({
@@ -590,6 +636,7 @@ export class FeishuSyncService {
           description: `由 @zhimai/plugin-org 托管的飞书知识同步源（sourceKey=${sourceKey}, sourceId=${sourceId}）。最新核验版本已写入附件文档供 LLM Wiki 自动蒸馏。`,
           status: "todo",
           priority: "low",
+          ...(wikiProjectId ? { projectId: wikiProjectId } : {}),
           originKind,
           originId: sourceId,
         });

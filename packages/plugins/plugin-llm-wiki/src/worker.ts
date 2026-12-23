@@ -93,6 +93,7 @@ const PAPERCLIP_EVENT_INGESTION_EVENTS = [
   "issue.comment.created",
   "issue.document.created",
   "issue.document.updated",
+  "issue.document.deleted",
 ] as const;
 
 type ManagedRoutineDefaultDrift = {

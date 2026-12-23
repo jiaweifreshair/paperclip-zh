@@ -236,17 +236,19 @@ export function buildPgEnvFromUrl(pgUrl) {
 }
 
 async function runPgDumpSafe(pgUrl, pgDumpBin = "pg_dump") {
+  const dumpPath = path.join(os.tmpdir(), `zm-pgdump-${randomBytes(8).toString("hex")}.dump`);
   try {
     const env = buildPgEnvFromUrl(pgUrl);
-    const { stdout } = await execFileAsync(pgDumpBin, ["-Fc", "--no-acl", "--no-owner"], {
+    await execFileAsync(pgDumpBin, ["-Fc", "--no-acl", "--no-owner", "-f", dumpPath], {
       env,
-      encoding: "buffer",
-      maxBuffer: 512 * 1024 * 1024,
+      maxBuffer: 16 * 1024 * 1024,
     });
-    return stdout;
+    return await readFile(dumpPath);
   } catch (err) {
     const code = err && typeof err === "object" && "code" in err ? err.code : "unknown";
     throw new Error(`pg_dump failed (code=${String(code)}; credentials redacted)`);
+  } finally {
+    await unlink(dumpPath).catch(() => {});
   }
 }
 
@@ -278,18 +280,38 @@ async function runPgRestoreSafe(pgUrl, dumpPath, pgRestoreBin = "pg_restore") {
 
 async function runMongoDumpSafe(mongoUri) {
   const cfgPath = path.join(os.tmpdir(), `zm-mongodump-${randomBytes(8).toString("hex")}.yaml`);
+  const dumpPath = path.join(os.tmpdir(), `zm-mongodump-${randomBytes(8).toString("hex")}.archive.gz`);
   const safeYaml = `uri: ${JSON.stringify(mongoUri)}\n`;
   await writeFile(cfgPath, safeYaml, { mode: 0o600, flag: "wx" });
   try {
-    const { stdout } = await execFileAsync(
+    await execFileAsync(
       "mongodump",
-      ["--quiet", `--config=${cfgPath}`, "--archive", "--gzip"],
-      { encoding: "buffer", maxBuffer: 512 * 1024 * 1024 },
+      ["--quiet", `--config=${cfgPath}`, `--archive=${dumpPath}`, "--gzip"],
+      { maxBuffer: 16 * 1024 * 1024 },
     );
-    return stdout;
+    return await readFile(dumpPath);
   } catch (err) {
     const code = err && typeof err === "object" && "code" in err ? err.code : "unknown";
     throw new Error(`mongodump failed (code=${String(code)}; credentials redacted)`);
+  } finally {
+    await unlink(cfgPath).catch(() => {});
+    await unlink(dumpPath).catch(() => {});
+  }
+}
+
+async function runMongoRestoreSafe(mongoUri, archivePath, mongoRestoreBin = "mongorestore") {
+  const cfgPath = path.join(os.tmpdir(), `zm-mongorestore-${randomBytes(8).toString("hex")}.yaml`);
+  const safeYaml = `uri: ${JSON.stringify(mongoUri)}\n`;
+  await writeFile(cfgPath, safeYaml, { mode: 0o600, flag: "wx" });
+  try {
+    await execFileAsync(
+      mongoRestoreBin,
+      ["--quiet", `--config=${cfgPath}`, `--archive=${path.resolve(archivePath)}`, "--gzip", "--drop"],
+      { maxBuffer: 32 * 1024 * 1024 },
+    );
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? err.code : "unknown";
+    throw new Error(`mongorestore failed (code=${String(code)}; credentials redacted)`);
   } finally {
     await unlink(cfgPath).catch(() => {});
   }
@@ -465,7 +487,9 @@ export async function createEncryptedSnapshot({
 
   const digests = {
     postgres: pgBytes ? sha256Buffer(pgBytes) : null,
+    postgresBytes: pgBytes ? pgBytes.byteLength : null,
     mongo: mongoBytes ? sha256Buffer(mongoBytes) : null,
+    mongoBytes: mongoBytes ? mongoBytes.byteLength : null,
     assetCount: assets.length,
     assetsTreeSha256: sha256Buffer(
       Buffer.from(JSON.stringify(assets.map((a) => [a.rel, a.sha256]))),
@@ -524,6 +548,8 @@ export async function restoreToBlankHost({
   paperclipTargetDir,
   applyPgUrl,
   pgRestoreBin,
+  applyMongoUri,
+  mongoRestoreBin,
 }) {
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   if (!["zhimai-org-backup/v1", "zhimai-org-backup/v2"].includes(manifest.schema)) {
@@ -601,11 +627,18 @@ export async function restoreToBlankHost({
     pgApplied = true;
   }
 
+  let mongoApplied = false;
+  if (applyMongoUri && restoredMongoPath) {
+    await runMongoRestoreSafe(applyMongoUri, restoredMongoPath, mongoRestoreBin);
+    mongoApplied = true;
+  }
+
   const summary = {
     snapshotId: manifest.snapshotId,
     restoredPgPath,
     pgApplied,
     restoredMongoPath,
+    mongoApplied,
     restoredAssetsCount: restoredAssetsTree.length,
     restoredPaperclipDir,
     restoredPaperclipCount,
@@ -644,6 +677,7 @@ if (isCliEntry) {
         "key-file": { type: "string" },
         key: { type: "string" },
         "apply-pg": { type: "boolean", default: false },
+        "apply-mongo": { type: "boolean", default: false },
       },
     });
   } catch (err) {
@@ -680,6 +714,8 @@ if (isCliEntry) {
         snapshotId: res.snapshotId,
         manifest: res.manifestPath,
         offsite: res.offsiteManifestPath,
+        postgresBytes: res.manifest.digests.postgresBytes ?? null,
+        mongoBytes: res.manifest.digests.mongoBytes ?? null,
         hasSecretsMasterKey: res.manifest.digests.hasSecretsMasterKey,
         paperclipDataCount: res.manifest.digests.paperclipDataCount,
       }),
@@ -689,7 +725,7 @@ if (isCliEntry) {
     const targetDir = vals.target;
     if (!manifestPath || !targetDir) {
       console.error(
-        "Usage: ZHIMAI_BACKUP_KEY=... backup-restore.mjs restore --manifest <path> --target <dir> [--paperclip-target <dir>] [--apply-pg]",
+        "Usage: ZHIMAI_BACKUP_KEY=... backup-restore.mjs restore --manifest <path> --target <dir> [--paperclip-target <dir>] [--apply-pg] [--apply-mongo]",
       );
       process.exit(1);
     }
@@ -700,12 +736,20 @@ if (isCliEntry) {
       console.error("--apply-pg requires DATABASE_URL env var (or --pg-url).");
       process.exit(1);
     }
+    const applyMongoUri = vals["apply-mongo"]
+      ? (process.env.MONGODB_URI ?? vals["mongo-uri"])
+      : undefined;
+    if (vals["apply-mongo"] && !applyMongoUri) {
+      console.error("--apply-mongo requires MONGODB_URI env var (or --mongo-uri).");
+      process.exit(1);
+    }
     const res = await restoreToBlankHost({
       manifestPath,
       targetDir,
       masterKey,
       paperclipTargetDir: vals["paperclip-target"],
       applyPgUrl,
+      applyMongoUri,
     });
     console.log(JSON.stringify({ ok: true, ...res }));
   } else {

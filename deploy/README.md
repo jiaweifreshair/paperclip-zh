@@ -31,9 +31,45 @@ docker compose --profile feishu-mcp up -d
 
 > **安全提醒**：`feishu-mcp` 默认仅绑定 `127.0.0.1:3101` 并使用 `FEISHU_MCP_TOOLS=preset.light` 与环境变量传参（不进入进程 `argv`）。若需跨机访问，必须置于带鉴权（如 Bearer Token / OAuth 网关）的 HTTPS 反向代理之后，切勿裸露公网端口。
 
-启动后在 Paperclip Web（`${PAPERCLIP_PUBLIC_URL}`）完成管理员注册与组织创建，并安装两个独立插件：
-1. `packages/plugins/plugin-llm-wiki`（企业自进化知识库）
-2. `packages/plugins/plugin-zhimai-org`（多租户业务流程 + 企业级飞书治理同步，在插件配置页绑定公司级 `feishu.appId` / `feishu.appSecret` 密钥）
+启动后在 Paperclip Web（`${PAPERCLIP_PUBLIC_URL}`）完成管理员注册与组织创建，并运行一键初始化脚本（自动安装/启用 `plugin-llm-wiki` 与 `zhimai.plugin-org`、初始化公司治理管理员，并为公司全部 Agent 授予这两个插件的隐式连接器工具权限）：
+
+```bash
+PAPERCLIP_URL=https://org.example.com \
+PAPERCLIP_COMPANY_ID=<company-uuid> \
+PAPERCLIP_TOKEN=<pcp_board_...> \
+node deploy/bootstrap-org.mjs \
+  --wiki-path /app/packages/plugins/plugin-llm-wiki \
+  --org-path /app/packages/plugins/plugin-zhimai-org \
+  --enable-wiki-distillation
+```
+
+如需迁移「三尾鱼/皓湖」存量资产（5 条标准流程 / 76 个步骤、9 个岗位身份、人类成员角色授权、飞书源 ACL 与脱敏基线记忆），先 `--dry-run` 预演核对，再 `--apply` 幂等迁移并对账：
+
+```bash
+# 预演与校验（不写入）
+node deploy/migrate-legacy-haohu.mjs --catalog ../皓湖电商运营/catalog.json --dry-run
+
+# 执行迁移并输出对账回执
+PAPERCLIP_URL=https://org.example.com \
+PAPERCLIP_COMPANY_ID=<company-uuid> \
+PAPERCLIP_TOKEN=<pcp_board_...> \
+node deploy/migrate-legacy-haohu.mjs \
+  --catalog ../皓湖电商运营/catalog.json \
+  --manifest ./haohu-org-manifest.json \
+  --apply
+```
+
+## 1.5 智脉桌面端自托管打包与更新隔离
+
+在 `nuphos/apps/desktop` 中使用独立配置 `electron-builder.zhimai.json5` 构建智脉品牌安装包（默认禁止从上游 `nuphos.ai` 拉取覆盖包；签名证书与私服更新源均通过环境变量注入，严禁写入仓库）：
+
+```bash
+cd nuphos/apps/desktop
+npm run electron:build:zhimai
+# 生产运行时配置私有 HTTPS 更新源（未配置时自动禁用上游更新）：
+# ZHIMAI_UPDATE_FEED_URL=https://releases.example.com/desktop
+# ZHIMAI_DOWNLOAD_URL=https://releases.example.com/download
+```
 
 ---
 

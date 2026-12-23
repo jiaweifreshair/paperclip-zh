@@ -185,7 +185,7 @@ export const haohuCalculatorPack: CalculatorPack = {
         case "C16": {
           const delta =
             n("期初分") + n("充值分") - n("消耗分") + n("净调整分") - n("转出分") - n("期末分");
-          if (delta !== 0) return need(`账实相差 ${delta} 分，需核查流水。`);
+          if (delta !== 0) return need("账实存在差额，需核查流水（原始差额保留于本地账本）。");
           return ok(
             `${val("截止时点")} ${val("币种")} 账实差额 0 分。`,
             `C16 账实核平（币种 ${val("币种")}，差额为零）。`,

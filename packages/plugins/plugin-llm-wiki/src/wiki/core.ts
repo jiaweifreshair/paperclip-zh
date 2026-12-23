@@ -3764,11 +3764,16 @@ export async function handlePaperclipEventIngestion(ctx: PluginContext, event: P
     });
   }
 
-  if (event.eventType === "issue.document.created" || event.eventType === "issue.document.updated") {
+  if (
+    event.eventType === "issue.document.created" ||
+    event.eventType === "issue.document.updated" ||
+    event.eventType === "issue.document.deleted"
+  ) {
     const documentKey = stringField(payload.key) ?? stringField(payload.documentKey);
     if (!documentKey) return { status: "skipped", reason: "missing_document" };
     const revision = stringField(payload.revisionId) ?? stringField(payload.latestRevisionId) ?? stringField(payload.revisionNumber) ?? event.eventId;
-    const sourceId = `document:${issue.id}:${documentKey}:revision:${revision}`;
+    const suffix = event.eventType === "issue.document.deleted" ? "deleted" : `revision:${revision}`;
+    const sourceId = `document:${issue.id}:${documentKey}:${suffix}`;
     return routePaperclipCursorObservation(ctx, {
       companyId,
       sourceKind: "documents",

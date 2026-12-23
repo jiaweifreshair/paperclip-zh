@@ -118,7 +118,7 @@ export class DecisionMemoryStore {
 
   async recall(
     companyId: string,
-    filter: { scene?: string; query?: string; limit?: number } = {},
+    filter: { scene?: string; query?: string; roleKey?: string; limit?: number } = {},
   ): Promise<DecisionMemoryRow[]> {
     const limit = clampInt(filter.limit, 20, 1, 100);
     const clauses = ["company_id = $1", "status = 'active'"];
@@ -127,6 +127,10 @@ export class DecisionMemoryStore {
     if (filter.scene?.trim()) {
       params.push(filter.scene.trim());
       clauses.push(`scene = $${params.length}`);
+    }
+    if (filter.roleKey?.trim()) {
+      params.push(filter.roleKey.trim());
+      clauses.push(`role_key = $${params.length}`);
     }
     if (filter.query?.trim()) {
       params.push(`%${escapeIlike(filter.query.trim())}%`);
@@ -144,5 +148,28 @@ export class DecisionMemoryStore {
       params,
     );
     return rows.map(mapRow);
+  }
+
+  /** Supersede all decision memories derived from a revoked Feishu knowledge source. */
+  async revokeBySource(companyId: string, sourceId: string): Promise<number> {
+    const cleanSource = sourceId.trim();
+    if (!cleanSource) return 0;
+    const res = await this.ctx.db.execute(
+      `UPDATE ${tbl(this.ctx)}
+       SET status = 'superseded'
+       WHERE company_id = $1 AND status = 'active' AND source_revs ? $2`,
+      [companyId, cleanSource],
+    );
+    return res.rowCount;
+  }
+
+  async supersede(companyId: string, memoryId: string): Promise<boolean> {
+    const res = await this.ctx.db.execute(
+      `UPDATE ${tbl(this.ctx)}
+       SET status = 'superseded'
+       WHERE company_id = $1 AND id = $2 AND status = 'active'`,
+      [companyId, memoryId.trim()],
+    );
+    return res.rowCount > 0;
   }
 }

@@ -170,6 +170,7 @@ export type SanitizedCaseView = {
 const SCENE_RE = /^[a-z][a-z0-9_-]{0,47}$/;
 const STEP_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
 const VERSION_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PENDING_LOCK_TTL_MS = 5 * 60_000;
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
@@ -198,14 +199,19 @@ export function detectSensitiveLeak(text: string): string | null {
   )
     return "pii_or_account";
   if (/\b\d{16,19}\b/.test(value)) return "bank_card_or_id";
+  if (/(?<![0-9A-Za-z])1[3-9]\d{9}(?![0-9A-Za-z])/.test(value)) return "phone_number";
+  if (/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/.test(value)) return "email";
   if (/[¥￥$€£]\s*\d|(?:RMB|USD|CNY)\s*\d/i.test(value)) return "raw_currency";
   if (/[分元]\s*[:=：＝]\s*[-+]?\d/.test(value)) return "raw_amount_field";
+  if (/(?:实付|退款|毛利|金额|余额|费用|消耗|成交额|账实相差|差额)\s*[:=：＝]?\s*-?\d+(?:\.\d+)?\s*(?:分|元|万|千)?/.test(value))
+    return "raw_amount_text";
   return null;
 }
 
 export type FlowCallerContext = {
   userId?: string;
   agentId?: string;
+  runId?: string;
   roleKey?: string;
   roleKeys?: string[];
   isAdmin?: boolean;
@@ -332,7 +338,13 @@ function validatePlan(raw: FlowDefinitionSpec): FlowDefinitionSpec {
   }
   for (const step of raw.steps) {
     if (!step.branches) continue;
+    const allowedOptions = step.options && step.options.length > 0 ? new Set(step.options) : null;
     for (const [decision, target] of Object.entries(step.branches)) {
+      if (allowedOptions && !allowedOptions.has(decision)) {
+        throw new Error(
+          `Step ${step.code} branch "${decision}" is not listed in step.options in scene ${raw.scene}`,
+        );
+      }
       if (target === "$end" || target === "$manual") continue;
       if (!seenCodes.has(target)) {
         throw new Error(
@@ -678,6 +690,54 @@ export class FlowEngine {
     return { installed };
   }
 
+  async toggleDefinition(
+    companyId: string,
+    definitionId: string,
+    patch: { enabled?: boolean; requireSource?: boolean },
+  ): Promise<{ id: string; scene: string; version: string; enabled: boolean; requireSource: boolean; rev: number }> {
+    const rows = await this.ctx.db.query<{
+      id: string;
+      scene: string;
+      version: string;
+      enabled: boolean;
+      require_source: boolean;
+      rev: number;
+    }>(
+      `SELECT id, scene, version, enabled, require_source, rev
+       FROM ${table(this.ctx, "flow_definitions")}
+       WHERE company_id = $1 AND id = $2`,
+      [companyId, definitionId],
+    );
+    const current = rows[0];
+    if (!current) throw new Error(`Flow definition ${definitionId} not found`);
+    const nextEnabled = typeof patch.enabled === "boolean" ? patch.enabled : Boolean(current.enabled);
+    const nextRequireSource =
+      typeof patch.requireSource === "boolean" ? patch.requireSource : Boolean(current.require_source);
+    const updated = await this.ctx.db.execute(
+      `UPDATE ${table(this.ctx, "flow_definitions")}
+       SET enabled = $1, require_source = $2, rev = rev + 1, updated_at = now()
+       WHERE company_id = $3 AND id = $4 AND rev = $5`,
+      [nextEnabled, nextRequireSource, companyId, definitionId, current.rev],
+    );
+    if (updated.rowCount !== 1) {
+      throw new Error(`Concurrent update on flow definition ${definitionId}; retry.`);
+    }
+    await this.events?.emit(companyId, "flow.definition_updated", "flow_definition", definitionId, {
+      scene: current.scene,
+      version: current.version,
+      enabled: nextEnabled,
+      requireSource: nextRequireSource,
+    });
+    return {
+      id: current.id,
+      scene: current.scene,
+      version: current.version,
+      enabled: nextEnabled,
+      requireSource: nextRequireSource,
+      rev: Number(current.rev) + 1,
+    };
+  }
+
   async listFlows(
     companyId: string,
     filter: { scene?: string; state?: string; limit?: number } = {},
@@ -979,20 +1039,37 @@ export class FlowEngine {
     }
   }
 
-  async readCase(companyId: string, caseId: string) {
+  async readCase(companyId: string, caseId: string, caller?: FlowCallerContext) {
     const row = await this.loadCaseRow(companyId, caseId);
     const spec = await this.loadDefinitionSpec(companyId, row.definitionId);
     const steps = await this.loadSteps(companyId, caseId);
-    return this.caseView(row, spec, steps);
+    let stripDraftMaterials = false;
+    let sourceBlockedMessage: string | null = null;
+    if (row.state === "draft_pending") {
+      try {
+        await this.assertBoundSourcesStillValid(companyId, row, caller);
+      } catch {
+        // Fail CLOSED: never return previously copied Feishu materials when source was revoked/expired/unauthorized.
+        stripDraftMaterials = true;
+        sourceBlockedMessage = "关联飞书资料已失效、变更或无读取权限，已阻断起草材料暴露，请重新同步核验。";
+      }
+    }
+    const safeRow = sourceBlockedMessage ? { ...row, message: sourceBlockedMessage } : row;
+    return this.caseView(safeRow, spec, steps, { stripDraftMaterials });
   }
 
-  private caseView(row: FlowCaseRecord, spec: FlowDefinitionSpec, steps: FlowStepLog[]) {
+  private caseView(
+    row: FlowCaseRecord,
+    spec: FlowDefinitionSpec,
+    steps: FlowStepLog[],
+    opts: { stripDraftMaterials?: boolean } = {},
+  ) {
     const currentStep =
       row.state === "done" || row.state === "stopped" ? null : spec.steps[row.nextIndex] ?? null;
 
     const draftContext =
       currentStep && currentStep.mode === "draft"
-        ? buildSanitizedDraftContext(currentStep, row.materials, steps)
+        ? buildSanitizedDraftContext(currentStep, opts.stripDraftMaterials ? {} : row.materials, steps)
         : null;
 
     const latestHandoff =
@@ -1076,7 +1153,18 @@ export class FlowEngine {
       const nowIso = new Date(this.now()).toISOString();
 
       if (input.action === "stop") {
-        this.stageCase(change, { state: "stopped", message: "已停止流程派发。" });
+        const activeStep = spec.steps[row.nextIndex];
+        if (
+          input.caller &&
+          !input.caller.isAdmin &&
+          activeStep?.role &&
+          !callerHasRole(input.caller, activeStep.role)
+        ) {
+          throw new Error(
+            `Caller is not authorized to stop case at step ${activeStep.code} owned by role "${activeStep.role}".`,
+          );
+        }
+        this.stageCase(change, { state: "stopped", activeApprovalId: null, message: "已停止流程派发。" });
         const view = await this.commitChange(change, spec, reservation, { advance: false });
         committedMutation = true;
         await this.events?.emit(companyId, "flow.stopped", "flow_case", row.id, { scene: row.scene });
@@ -1181,6 +1269,9 @@ export class FlowEngine {
             throw new Error(`Branch target "${branchTarget}" not found in flow definition`);
           }
           nextIndex = targetIdx;
+          if (targetIdx <= row.nextIndex) {
+            returnedForRework = true;
+          }
         } else if (decision === "退回") {
           // Stage 3/5 fix: Gate rejection MUST rewind for rework instead of advancing forward!
           nextIndex = findRewindIndex(spec, row.nextIndex);
@@ -1290,6 +1381,10 @@ export class FlowEngine {
           verifiedAt: nowIso,
         };
 
+        const validRunId =
+          input.caller?.runId && UUID_RE.test(input.caller.runId.trim())
+            ? input.caller.runId.trim()
+            : null;
         this.stageCase(change, {
           nextIndex,
           materials: nextMaterials,
@@ -1302,9 +1397,17 @@ export class FlowEngine {
           roleKey: currentStep.role,
           kind: "draft",
           summary: draftText,
-          structuredOutput: { draftSummary: draftText.slice(0, 600), handoff },
+          structuredOutput: {
+            draftSummary: draftText.slice(0, 600),
+            handoff,
+            executionProof: {
+              agentId: input.caller?.agentId ?? null,
+              runId: validRunId,
+              skill: currentStep.skill ?? null,
+            },
+          },
           approvalId: null,
-          runId: null,
+          runId: validRunId,
         });
 
         const view = await this.commitChange(change, spec, reservation, { advance: nextIndex < spec.steps.length });
@@ -1371,6 +1474,16 @@ export class FlowEngine {
 
       const steps = await this.loadSteps(companyId, row.id);
       const lastStep = steps.at(-1);
+      if (
+        input.caller &&
+        !input.caller.isAdmin &&
+        lastStep?.roleKey &&
+        !callerHasRole(input.caller, lastStep.roleKey)
+      ) {
+        throw new Error(
+          `Caller is not authorized to decide delivery owned by role "${lastStep.roleKey}".`,
+        );
+      }
       if (row.manualTransfer || lastStep?.structuredOutput.manualTransfer === true) {
         throw new Error("Manual-transfer branches cannot be accepted as automated flow delivery.");
       }
@@ -1483,6 +1596,19 @@ export class FlowEngine {
         const sourceRevs: Record<string, number> = {};
         if (row.referenceSourceId && row.referenceRev != null) {
           sourceRevs[row.referenceSourceId] = row.referenceRev;
+        }
+        const rawBound = row.materials.__bound_sources?.value;
+        if (rawBound) {
+          try {
+            const parsed = JSON.parse(rawBound) as Record<string, unknown>;
+            for (const [srcId, rev] of Object.entries(parsed)) {
+              if (typeof srcId === "string" && srcId.trim() && typeof rev === "number") {
+                sourceRevs[srcId] = rev;
+              }
+            }
+          } catch {
+            // Ignore malformed metadata
+          }
         }
         const memory = this.memories.prepareRecord(companyId, {
           id: memoryId,
@@ -1669,14 +1795,15 @@ export class FlowEngine {
       throw new Error("Approval ID does not match this gate.");
     }
 
-    // Only decisions expressed by the native card can be attributed to it.
-    // A custom branch or manual handoff must never override a resolved card.
+    // Map native 2-button confirmation card cleanly across BOTH standard ("通过"/"退回"/"转人工")
+    // and custom multi-option gates (e.g. O02 "仅退款"/"退货退款"/"转人工", Q09 "涉及投放"/"不涉及投放"/"转人工"):
+    // - Primary approval option (`choices[0]`, unless it is "退回" or "转人工") -> `accept`.
+    // - Any alternative/rejection/manual-handoff option -> `reject` (with explicit `[decision]` reason),
+    //   preventing orphan pending cards AND preventing permanent deadlock when rejected in Paperclip Web UI!
     const choices = step.options ?? ["通过", "退回", "转人工"];
-    const action = decision === "退回" ? "reject" : decision === choices[0] && decision !== "转人工" ? "accept" : null;
-    if (!action) {
-      if (card.status !== "pending") throw new Error("Decision conflicts with a resolved confirmation.");
-      return null;
-    }
+    const acceptChoice =
+      choices[0] && choices[0] !== "退回" && choices[0] !== "转人工" ? choices[0] : null;
+    const action: "accept" | "reject" = decision === acceptChoice ? "accept" : "reject";
     const expected = action === "accept" ? "accepted" : "rejected";
     if (card.status === expected) return cardId;
     if (card.status !== "pending") throw new Error("Decision conflicts with the native confirmation.");
@@ -1684,10 +1811,14 @@ export class FlowEngine {
     if (!actorUserId || caller?.agentId) {
       throw new Error("A pending human confirmation requires a verified board user.");
     }
+    const rejectReason = decision === "退回" ? proof : `[${decision}] ${proof}`;
     // The host rechecks active membership and serializes conflicting decisions.
     // On retry after a lost reply the matching final state above is sufficient.
     const { interaction } = await this.ctx.issues.respondInteraction(
-      issueId, cardId, { action, actorUserId, ...(action === "reject" ? { reason: proof } : {}) }, companyId,
+      issueId,
+      cardId,
+      { action, actorUserId, ...(action === "reject" ? { reason: rejectReason } : {}) },
+      companyId,
     );
     if (interaction.id !== cardId || interaction.companyId !== companyId ||
         interaction.issueId !== issueId || interaction.kind !== "request_confirmation" ||
@@ -1695,6 +1826,137 @@ export class FlowEngine {
       throw new Error("Decision conflicts with the native confirmation.");
     }
     return cardId;
+  }
+
+  /**
+   * Bidirectional approval reconciliation: invoked when a board user resolves a native
+   * Paperclip confirmation card directly in Paperclip Web UI (`approval.decided` event).
+   * Advances unambiguous gates atomically using deterministic idempotency key `native-card:<id>`.
+   */
+  async reconcileNativeConfirmation(
+    companyId: string,
+    input: {
+      issueId: string;
+      interactionId: string;
+      status: "accepted" | "rejected";
+      actorUserId: string;
+      reason?: string | null;
+      caller?: FlowCallerContext;
+    },
+  ): Promise<{ reconciled: boolean; reason?: string; caseId?: string }> {
+    const cleanIssue = input.issueId.trim();
+    const cleanCard = input.interactionId.trim();
+    const cleanActor = input.actorUserId.trim();
+    if (!cleanIssue || !cleanCard || !cleanActor) {
+      return { reconciled: false, reason: "invalid_event_fields" };
+    }
+    const candidates = await this.ctx.db.query<Record<string, unknown>>(
+      `SELECT * FROM ${table(this.ctx, "flow_cases")}
+       WHERE company_id = $1 AND linked_issue_id = $2 AND state = 'review'`,
+      [companyId, cleanIssue],
+    );
+    const matching = candidates.map(mapCaseRow).find(
+      (c) => !c.activeApprovalId || c.activeApprovalId === cleanCard,
+    );
+    if (!matching) {
+      return { reconciled: false, reason: "no_pending_review_case" };
+    }
+    const spec = await this.loadDefinitionSpec(companyId, matching.definitionId);
+    const step = spec.steps[matching.nextIndex];
+    if (!step || step.mode !== "gate") {
+      return { reconciled: false, reason: "not_on_gate_step" };
+    }
+
+    const choices = step.options ?? ["通过", "退回", "转人工"];
+    const acceptChoice =
+      choices[0] && choices[0] !== "退回" && choices[0] !== "转人工" ? choices[0] : null;
+    let resolvedDecision: string | null = null;
+    if (input.status === "accepted") {
+      resolvedDecision = acceptChoice;
+    } else if (choices.includes("退回")) {
+      resolvedDecision = "退回";
+    } else if (choices.length === 2) {
+      resolvedDecision = choices[1]!;
+    } else {
+      // Custom 3+ option gate without "退回" (e.g., O02): native Reject is ambiguous across non-first options.
+      await this.events?.emit(companyId, "flow.confirmation_needs_disambiguation", "flow_case", matching.id, {
+        stepCode: step.code,
+        interactionId: cleanCard,
+        options: choices.filter((c) => c !== acceptChoice),
+      });
+      return { reconciled: false, reason: "ambiguous_custom_rejection", caseId: matching.id };
+    }
+    if (!resolvedDecision) {
+      return { reconciled: false, reason: "no_mappable_decision", caseId: matching.id };
+    }
+
+    const rawReason = (input.reason ?? "").trim();
+    const fallbackProof =
+      input.status === "accepted"
+        ? `Paperclip 原生确认卡已通过（${step.code}）`
+        : `Paperclip 原生确认卡已退回（${step.code}）`;
+    const safeProof =
+      rawReason.length >= 5 && rawReason.length <= 1800 && !detectSensitiveLeak(rawReason)
+        ? rawReason
+        : fallbackProof;
+
+    await this.submitStep(companyId, {
+      caseId: matching.id,
+      expectedRev: matching.rev,
+      action: "confirm",
+      decision: resolvedDecision,
+      proof: safeProof,
+      approvalId: cleanCard,
+      idempotencyKey: `native-card:${cleanCard}`,
+      caller: input.caller ?? { userId: cleanActor, isAdmin: false },
+    });
+    return { reconciled: true, caseId: matching.id };
+  }
+
+  private async recordOutbox(
+    companyId: string,
+    caseId: string,
+    caseRev: number,
+    stepCode: string,
+    kind: "wakeup" | "confirmation",
+    status: "completed" | "failed",
+    lastError: string | null = null,
+  ): Promise<void> {
+    try {
+      await this.ctx.db.execute(
+        `INSERT INTO ${table(this.ctx, "flow_orchestration_outbox")}
+         (id, company_id, case_id, case_rev, step_code, kind, status, attempts, last_error)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8)
+         ON CONFLICT (company_id, case_id, case_rev, step_code, kind) DO UPDATE SET
+           status = EXCLUDED.status,
+           attempts = ${table(this.ctx, "flow_orchestration_outbox")}.attempts + 1,
+           last_error = EXCLUDED.last_error,
+           updated_at = now()`,
+        [randomUUID(), companyId, caseId, caseRev, stepCode, kind, status, lastError?.slice(0, 240) ?? null],
+      );
+    } catch {
+      // Non-fatal in minimal test stubs without outbox table.
+    }
+  }
+
+  async reorchestrateCase(
+    companyId: string,
+    caseId: string,
+  ): Promise<{ orchestrated: boolean; state: FlowCaseState; stepCode: string | null }> {
+    const row = await this.loadCaseRow(companyId, caseId);
+    const spec = await this.loadDefinitionSpec(companyId, row.definitionId);
+    const step = spec.steps[row.nextIndex];
+    if (!step) return { orchestrated: false, state: row.state, stepCode: null };
+    if (row.state === "draft_pending" && step.mode === "draft") {
+      await this.orchestrateDraftWakeup(companyId, row.id, step);
+      return { orchestrated: true, state: row.state, stepCode: step.code };
+    }
+    if (row.state === "review" && step.mode === "gate") {
+      const prompt = [step.output, step.check].filter(Boolean).join(" · ") || step.name;
+      await this.orchestrateGateConfirmation(companyId, row.id, step, prompt);
+      return { orchestrated: true, state: row.state, stepCode: step.code };
+    }
+    return { orchestrated: false, state: row.state, stepCode: step.code };
   }
 
   private async ensureTrackingIssue(
@@ -1744,7 +2006,16 @@ export class FlowEngine {
   ): Promise<void> {
     const agentId = await this.resolveRoleAgentId(companyId, step.role);
     const row = await this.loadCaseRow(companyId, caseId);
-    if (!agentId && !row.linkedIssueId) return;
+    if (!agentId && !row.linkedIssueId) {
+      await this.recordOutbox(companyId, row.id, row.rev, step.code, "wakeup", "failed", "vacant_role");
+      await this.events?.emit(companyId, "flow.orchestration_failed", "flow_case", row.id, {
+        stepCode: step.code,
+        roleKey: step.role,
+        kind: "wakeup",
+        reason: "vacant_role",
+      });
+      return;
+    }
     const issueId = await this.ensureTrackingIssue(companyId, row, agentId);
     if (!issueId) return;
 
@@ -1762,8 +2033,12 @@ export class FlowEngine {
         const safeKeys = Object.keys(safeCtx.allowedMaterials);
         const comment = [
           `[自动派发] 案例 \`${row.id}\`（rev=${row.rev}）已进入起草节点 **${step.code} ${step.name}**（责任岗位：${step.roleName} / \`${step.role}\`）。`,
+          ...(step.skill ? [`指定技能：\`${step.skill}\``] : []),
+          ...(step.output ? [`预期交付物：${step.output.slice(0, 240)}`] : []),
+          ...(step.check ? [`验收标准：${step.check.slice(0, 240)}`] : []),
+          ...(step.fail ? [`失败/退回条件：${step.fail.slice(0, 240)}`] : []),
           `可用脱敏字段：${safeKeys.length > 0 ? safeKeys.join("、") : "（见 zhimai_flow_read）"}`,
-          `请调用 \`zhimai_flow_read\` 获取脱敏上下文，完成后调用 \`zhimai_flow_submit\`（\`action="draft"\`, \`expectedRev=${row.rev}\`）。`,
+          `请先调用 \`zhimai_flow_read(caseId="${row.id}")\` 获取脱敏上下文，完成后调用 \`zhimai_flow_submit(caseId="${row.id}", expectedRev=${row.rev}, action="draft", draftText="...")\`。`,
         ].join("\n");
         await this.ctx.issues.createComment(issueId, comment, companyId);
       }
@@ -1773,15 +2048,24 @@ export class FlowEngine {
           contextSource: this.ctx.manifest.id,
           idempotencyKey: `wake:${row.id}:${step.code}:${row.rev}`,
         });
+        await this.recordOutbox(companyId, row.id, row.rev, step.code, "wakeup", "completed", null);
         await this.events?.emit(companyId, "flow.agent_woken", "flow_case", row.id, {
           stepCode: step.code,
           roleKey: step.role,
           agentId,
           issueId,
+          ...(step.skill ? { skill: step.skill } : {}),
         });
       }
-    } catch {
-      // Best-effort orchestration: persisted flow state remains authoritative.
+    } catch (err) {
+      const reason = err instanceof Error ? err.name || "wakeup_error" : "wakeup_error";
+      await this.recordOutbox(companyId, row.id, row.rev, step.code, "wakeup", "failed", reason);
+      await this.events?.emit(companyId, "flow.orchestration_failed", "flow_case", row.id, {
+        stepCode: step.code,
+        roleKey: step.role,
+        kind: "wakeup",
+        reason,
+      });
     }
   }
 
@@ -1833,6 +2117,7 @@ export class FlowEngine {
             [card.id, companyId, row.id, row.rev],
           );
           if (updated.rowCount === 1) {
+            await this.recordOutbox(companyId, row.id, row.rev, step.code, "confirmation", "completed", null);
             await this.events?.emit(companyId, "flow.confirmation_requested", "flow_case", row.id, {
               stepCode: step.code,
               issueId,
@@ -1841,8 +2126,15 @@ export class FlowEngine {
           }
         }
       }
-    } catch {
-      // Best-effort confirmation card creation.
+    } catch (err) {
+      const reason = err instanceof Error ? err.name || "confirmation_error" : "confirmation_error";
+      await this.recordOutbox(companyId, row.id, row.rev, step.code, "confirmation", "failed", reason);
+      await this.events?.emit(companyId, "flow.orchestration_failed", "flow_case", row.id, {
+        stepCode: step.code,
+        roleKey: step.role,
+        kind: "confirmation",
+        reason,
+      });
     }
   }
 

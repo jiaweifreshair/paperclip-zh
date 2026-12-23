@@ -30,6 +30,7 @@ const manifest: PaperclipPluginManifestV1 = {
     "issue.documents.write",
     "approvals.read",
     "events.emit",
+    "events.subscribe",
     "secrets.read-ref",
     "http.outbound",
     "jobs.schedule",
@@ -69,6 +70,11 @@ const manifest: PaperclipPluginManifestV1 = {
             type: "string",
             format: "secret-ref",
             description: "Paperclip company secret reference for Feishu App Secret.",
+          },
+          wikiProjectId: {
+            type: "string",
+            description:
+              "Optional Paperclip project UUID attached to Feishu wiki sync issues so plugin-llm-wiki active/selected project distillation discovers them automatically.",
           },
         },
       },
@@ -358,6 +364,95 @@ const manifest: PaperclipPluginManifestV1 = {
           afterSeq: { type: "number" },
           limit: { type: "number" },
         },
+      },
+    },
+    {
+      name: "zhimai_member_role_grant",
+      displayName: "Grant Business Role to Member",
+      description:
+        "Admin-only: bind a human company member (userId) to a business roleKey so they can run/confirm flows and read role-scoped sources without full admin rights.",
+      parametersSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          userId: { type: "string" },
+          roleKey: { type: "string" },
+        },
+        required: ["userId", "roleKey"],
+      },
+    },
+    {
+      name: "zhimai_member_role_revoke",
+      displayName: "Revoke Business Role from Member",
+      description:
+        "Admin-only: revoke a business roleKey from a human company member immediately.",
+      parametersSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          userId: { type: "string" },
+          roleKey: { type: "string" },
+        },
+        required: ["userId", "roleKey"],
+      },
+    },
+    {
+      name: "zhimai_member_role_list",
+      displayName: "List Member Business Roles",
+      description:
+        "List human member business-role bindings in the authorized company.",
+      parametersSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          userId: { type: "string" },
+        },
+      },
+    },
+    {
+      name: "zhimai_org_identity_manage",
+      displayName: "Manage Company AI Position Lifecycle",
+      description:
+        "Admin-only: pause, resume, unbind (vacate), or hand over an org AI position to a replacement Paperclip agent while reassigning open flow tracking issues.",
+      parametersSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          roleKey: { type: "string" },
+          action: { type: "string", enum: ["pause", "resume", "unbind", "handover"] },
+          toAgentId: { type: "string" },
+        },
+        required: ["roleKey", "action"],
+      },
+    },
+    {
+      name: "zhimai_flow_toggle",
+      displayName: "Configure Flow Definition Policy",
+      description:
+        "Admin-only: enable/disable a published flow definition version or toggle requireSource.",
+      parametersSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          definitionId: { type: "string" },
+          enabled: { type: "boolean" },
+          requireSource: { type: "boolean" },
+        },
+        required: ["definitionId"],
+      },
+    },
+    {
+      name: "zhimai_flow_reorchestrate",
+      displayName: "Retry Flow Wakeup or Confirmation Card",
+      description:
+        "Retry agent wakeup or native confirmation card orchestration for an active flow case after transient host errors or position handover.",
+      parametersSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          caseId: { type: "string" },
+        },
+        required: ["caseId"],
       },
     },
   ],

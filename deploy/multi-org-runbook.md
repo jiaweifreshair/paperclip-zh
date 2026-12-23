@@ -33,8 +33,9 @@ curl -fsS http://127.0.0.1:3100/api/health
 
 在 Paperclip 控制台创建 Company A（如 `皓湖电商`）与 Company B（如 `星云科技`）后，各自使用对应公司的 OAuth 2.1（含 `paperclip:read paperclip:write paperclip:configure offline_access`）执行初始化：
 
-1. **管理员初始化与交接演练**（每家公司独立）：
-   - `zhimai_admin_bootstrap`：以公司 `owner` 身份初始化首位治理管理员。
+1. **一键初始化插件、管理员与 Agent 工具授权**（每家公司独立）：
+   - 运行 `node ./bootstrap-org.mjs --url https://org.example.com --company-id <company-uuid> --token <pcp_board_...> --wiki-path /app/packages/plugins/plugin-llm-wiki --org-path /app/packages/plugins/plugin-zhimai-org --enable-wiki-distillation`，自动完成插件启用、首位治理管理员初始化（`admin-bootstrap`），并将 `zhimai.plugin-org` 与 `paperclipai.plugin-llm-wiki` 的隐式连接器授权给 `all_agents`（解决新装插件默认无 Agent 工具权限的问题）。
+   - 如迁移存量「三尾鱼/皓湖」9 岗位与 5 流程/76 步骤，先运行 `node ./migrate-legacy-haohu.mjs --catalog ../../皓湖电商运营/catalog.json --dry-run` 预演，再用 `--apply` 幂等迁移并对账。
    - `zhimai_org_identity_register`：绑定公司级 AI 岗位（`roleKey` → 公司内 `public.agents.id`），岗位归属公司，不绑定员工个人账号。
    - `zhimai_admin_handover`：管理员离职交接时，由现任管理员发起原子交接，停用原管理员后组织 AI 岗位与在途流程不受任何影响。
 2. **飞书双轨接入**：

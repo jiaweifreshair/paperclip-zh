@@ -25,6 +25,24 @@ const HAOHU_REQUIRED_FIELDS: Record<string, string[]> = {
   N10: ["关联包裹", "出库时间", "服务时限", "最新轨迹", "收货反馈"],
 };
 
+const SENSITIVE_DRAFT_FIELD_RE =
+  /(?:金额|实付|退款分|毛利|余额|费用|消耗|成交额|账户|银行|卡号|流水|回执|回单|凭证|支付单号|退款号|请求单号|手机号|电话|身份证|密码|密钥|令牌|token|secret)/i;
+
+function deriveSafeDraftAllowedFields(unit: CatalogUnit, required?: string[]): string[] {
+  const fields = new Set<string>();
+  const addSafe = (raw: string) => {
+    const clean = raw.trim().replace(/^[-*·\s]+|[。；;.,\s]+$/g, "");
+    if (!clean || clean.length > 32) return;
+    if (SENSITIVE_DRAFT_FIELD_RE.test(clean)) return;
+    fields.add(clean);
+  };
+  for (const field of required ?? []) addSafe(field);
+  for (const token of (unit.input ?? "").split(/[、，,/；;\n]+/)) {
+    addSafe(token);
+  }
+  return [...fields].slice(0, 16);
+}
+
 /**
  * Convert a tenant catalog JSON file (e.g. `皓湖电商运营/catalog.json`) into
  * portable, tenant-agnostic `FlowDefinitionSpec[]` for `zhimai_flow_install`.
@@ -44,6 +62,9 @@ export function loadHaohuCatalogPack(catalogPath: string): {
       const unit = raw.units[code];
       if (!unit) throw new Error(`Catalog unit ${code} missing in scene ${scene.id}`);
       const roleName = raw.roles[unit.role]?.name ?? unit.role;
+      const requiredFields = HAOHU_REQUIRED_FIELDS[code];
+      const draftAllowedFields =
+        unit.mode === "draft" ? deriveSafeDraftAllowedFields(unit, requiredFields) : undefined;
       const step: FlowStepSpec = {
         code,
         name: unit.name,
@@ -56,7 +77,8 @@ export function loadHaohuCatalogPack(catalogPath: string): {
         check: unit.check,
         fail: unit.fail,
         ...(unit.mode === "compute" ? { calculatorPack: "haohu-ecommerce-v1" } : {}),
-        ...(HAOHU_REQUIRED_FIELDS[code] ? { requiredFields: HAOHU_REQUIRED_FIELDS[code] } : {}),
+        ...(requiredFields ? { requiredFields } : {}),
+        ...(draftAllowedFields && draftAllowedFields.length > 0 ? { draftAllowedFields } : {}),
       };
 
       // Declarative tenant branch rules (previously hardcoded inside Nuphos flow.ts + flow-delivery.ts).

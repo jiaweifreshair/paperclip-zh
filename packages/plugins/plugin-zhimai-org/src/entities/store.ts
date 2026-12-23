@@ -153,6 +153,22 @@ export class BusinessEntityStore {
     return res.rowCount;
   }
 
+  /** Immediately propagate narrowed/updated Feishu source grants to indexed business entities. */
+  async updateGrantsBySource(
+    companyId: string,
+    sourceId: string,
+    grants: string[],
+  ): Promise<number> {
+    const cleanGrants = [...new Set(grants.map((g) => g.trim()).filter(Boolean))];
+    const res = await this.ctx.db.execute(
+      `UPDATE ${tbl(this.ctx)}
+       SET grants = $1::jsonb, updated_at = now()
+       WHERE company_id = $2 AND source_id = $3`,
+      [JSON.stringify(cleanGrants), companyId, sourceId],
+    );
+    return res.rowCount;
+  }
+
   /**
    * Automatically extract & index structured customer/order/product/session entities
    * from a synced Feishu source body, propagating source `grants` and safely skipping

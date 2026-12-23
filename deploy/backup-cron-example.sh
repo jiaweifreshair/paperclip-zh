@@ -49,11 +49,19 @@ assert_private_file() {
 ENV_FILE="${ZHIMAI_BACKUP_ENV:-/etc/zhimai/backup.env}"
 if [[ -e "${ENV_FILE}" || -L "${ENV_FILE}" ]]; then
   assert_private_file "${ENV_FILE}" "ZHIMAI_BACKUP_ENV"
+  # Export all sourced variables so child `node` process always receives DATABASE_URL / MONGODB_URI
+  # even when backup.env uses standard `KEY=value` syntax without `export`.
+  set -a
   # shellcheck disable=SC1090
   source "${ENV_FILE}"
+  set +a
 fi
 
 : "${DATABASE_URL:?Set DATABASE_URL}"
+export DATABASE_URL
+if [[ -n "${MONGODB_URI:-}" ]]; then
+  export MONGODB_URI
+fi
 : "${ZHIMAI_BACKUP_KEY_FILE:?Set ZHIMAI_BACKUP_KEY_FILE (mode 0600)}"
 : "${PAPERCLIP_DATA_DIR:?Set PAPERCLIP_DATA_DIR}"
 : "${BACKUP_LOCAL_DIR:?Set BACKUP_LOCAL_DIR}"
@@ -145,6 +153,9 @@ if (res.ok !== true || typeof res.snapshotId !== "string" || !res.snapshotId) {
 const allowMissing = process.env.ALLOW_MISSING_MASTER_KEY === "1" || Boolean(process.env.PAPERCLIP_SECRETS_MASTER_KEY);
 if (!allowMissing && res.hasSecretsMasterKey !== true) {
   throw new Error("Snapshot missing secrets/master.key (refusing to continue or prune old backups)");
+}
+if (!Number.isFinite(res.postgresBytes) || res.postgresBytes <= 0) {
+  throw new Error("Snapshot missing non-empty PostgreSQL dump (postgresBytes=" + String(res.postgresBytes) + ")");
 }
 for (const dir of [process.argv[2], process.argv[3]]) {
   for (const suffix of [".enc", ".manifest.json"]) {

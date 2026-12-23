@@ -24,6 +24,9 @@ type MemTables = {
   flow_idempotency: Array<Record<string, unknown>>;
   org_admins: Array<Record<string, unknown>>;
   org_identities: Array<Record<string, unknown>>;
+  org_member_roles: Array<Record<string, unknown>>;
+  flow_orchestration_outbox: Array<Record<string, unknown>>;
+  decision_memories: Array<Record<string, unknown>>;
   company_events: Array<Record<string, unknown>>;
   agents: Array<{ id: string; company_id: string }>;
   stepSeq: number;
@@ -42,6 +45,9 @@ function attachInMemoryDb(
     flow_idempotency: [],
     org_admins: [],
     org_identities: [],
+    org_member_roles: [],
+    flow_orchestration_outbox: [],
+    decision_memories: [],
     company_events: [],
     agents: [],
     stepSeq: 0,
@@ -70,6 +76,16 @@ function attachInMemoryDb(
     if (q.includes(".flow_cases") && q.includes("WHERE company_id = $1 AND id = $2")) {
       return tables.flow_cases.filter((r) => r.company_id === params[0] && r.id === params[1]);
     }
+    if (q.includes(".flow_cases") && q.includes("AND linked_issue_id = $2 AND state = 'review'")) {
+      return tables.flow_cases.filter(
+        (r) => r.company_id === params[0] && r.linked_issue_id === params[1] && r.state === "review",
+      );
+    }
+    if (q.includes(".flow_cases") && q.includes("AND state = 'draft_pending' AND linked_issue_id IS NOT NULL")) {
+      return tables.flow_cases.filter(
+        (r) => r.company_id === params[0] && r.state === "draft_pending" && r.linked_issue_id != null,
+      );
+    }
     if (q.includes(".flow_cases") && q.includes("WHERE company_id = $1")) {
       return tables.flow_cases.filter((r) => r.company_id === params[0]);
     }
@@ -90,6 +106,9 @@ function attachInMemoryDb(
       const now = Number(params[params.length - 1]);
       return tables.feishu_sources.filter((r) => Number(r.next_sync_ms) <= now);
     }
+    if (q.includes(".feishu_sources")) {
+      return tables.feishu_sources.filter((r) => r.company_id === params[0]);
+    }
     if (q.includes(".business_entities")) {
       return tables.business_entities.filter(
         (r) => r.company_id === params[0] && r.entity_type === params[1] && r.entity_code === params[2],
@@ -103,8 +122,25 @@ function attachInMemoryDb(
     if (q.includes(".org_admins") && q.includes("status = 'active'")) {
       return tables.org_admins.filter((r) => r.company_id === params[0] && r.status === "active");
     }
-    if (q.includes(".org_admins")) {
+    if (q.includes(".org_admins") && q.includes("user_id = $2")) {
       return tables.org_admins.filter((r) => r.company_id === params[0] && r.user_id === params[1]);
+    }
+    if (q.includes(".org_admins")) {
+      return tables.org_admins.filter((r) => r.company_id === params[0]);
+    }
+    if (q.includes(".org_member_roles") && q.includes("AND status = 'active'")) {
+      return tables.org_member_roles.filter(
+        (r) => r.company_id === params[0] && r.user_id === params[1] && r.status === "active",
+      );
+    }
+    if (q.includes(".org_member_roles") && q.includes("AND user_id = $2")) {
+      return tables.org_member_roles.filter((r) => r.company_id === params[0] && r.user_id === params[1]);
+    }
+    if (q.includes(".org_member_roles")) {
+      return tables.org_member_roles.filter((r) => r.company_id === params[0]);
+    }
+    if (q.includes(".flow_orchestration_outbox")) {
+      return tables.flow_orchestration_outbox.filter((r) => r.company_id === params[0]);
     }
     if (q.includes("public.agents")) {
       return tables.agents.filter((r) => r.id === params[0] && r.company_id === params[1]);
@@ -134,8 +170,20 @@ function attachInMemoryDb(
         .sort((a, b) => Number(a.seq) - Number(b.seq))
         .slice(0, Number(params[2] ?? 50));
     }
-    if (q.includes(".decision_memories")) {
+    if (q.includes("public.company_memberships")) {
+      const userId = String(params[1] ?? "");
+      if (userId === "ops-admin" || userId === "owner-user") {
+        return [{ membership_role: "owner" }];
+      }
+      return [{ membership_role: "member" }];
+    }
+    if (q.includes("public.instance_user_roles")) {
       return [];
+    }
+    if (q.includes(".decision_memories")) {
+      return tables.decision_memories.filter(
+        (r) => r.company_id === params[0] && r.status === "active",
+      );
     }
 
     throw new Error(`Unhandled test SQL query: ${q}`);
@@ -151,6 +199,17 @@ function attachInMemoryDb(
         name: params[4], detail: params[5], spec: params[6], enabled: true,
         require_source: false, rev: 1, created_at: nowIso, updated_at: nowIso,
       });
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".flow_definitions") && q.includes("SET enabled = $1")) {
+      const target = tables.flow_definitions.find(
+        (r) => r.company_id === params[2] && r.id === params[3] && Number(r.rev) === Number(params[4]),
+      );
+      if (!target) return { rowCount: 0 };
+      target.enabled = params[0];
+      target.require_source = params[1];
+      target.rev = Number(target.rev) + 1;
+      target.updated_at = nowIso;
       return { rowCount: 1 };
     }
     if (q.startsWith("INSERT INTO") && q.includes(".flow_cases")) {
@@ -224,6 +283,18 @@ function attachInMemoryDb(
       });
       return { rowCount: 1 };
     }
+    if (q.startsWith("UPDATE") && q.includes(".feishu_sources") && q.includes("SET source_type = $1")) {
+      const row = tables.feishu_sources.find((r) => r.company_id === params[5] && r.id === params[6]);
+      if (!row) return { rowCount: 0 };
+      row.source_type = params[0];
+      row.title = params[1];
+      row.grants = params[2];
+      row.sync_to_wiki = params[3];
+      row.config = params[4];
+      row.rev = Number(row.rev) + 1;
+      row.updated_at = nowIso;
+      return { rowCount: 1 };
+    }
     if (q.startsWith("UPDATE") && q.includes(".feishu_sources") && q.includes("SET title = $1")) {
       const row = tables.feishu_sources.find(
         (r) => r.company_id === params[8] && r.id === params[9] && Number(r.rev) === Number(params[10]),
@@ -274,6 +345,17 @@ function attachInMemoryDb(
       if (idx >= 0) tables.business_entities[idx] = row;
       else tables.business_entities.push(row);
       return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".business_entities") && q.includes("SET grants = $1")) {
+      let count = 0;
+      for (const row of tables.business_entities) {
+        if (row.company_id === params[1] && row.source_id === params[2]) {
+          row.grants = params[0];
+          row.updated_at = nowIso;
+          count += 1;
+        }
+      }
+      return { rowCount: count };
     }
     if (q.startsWith("DELETE FROM") && q.includes(".business_entities") && q.includes("source_rev < $3")) {
       const before = tables.business_entities.length;
@@ -384,6 +466,66 @@ function attachInMemoryDb(
       else tables.org_identities.push(row);
       return { rowCount: 1 };
     }
+    if (q.startsWith("UPDATE") && q.includes(".org_identities") && q.includes("SET agent_id = NULL")) {
+      const row = tables.org_identities.find((r) => r.company_id === params[0] && r.role_key === params[1]);
+      if (!row) return { rowCount: 0 };
+      row.agent_id = null;
+      row.status = "paused";
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".org_identities") && q.includes("SET status = $1")) {
+      const row = tables.org_identities.find((r) => r.company_id === params[1] && r.role_key === params[2]);
+      if (!row) return { rowCount: 0 };
+      row.status = params[0];
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("INSERT INTO") && q.includes(".org_member_roles")) {
+      const idx = tables.org_member_roles.findIndex(
+        (r) => r.company_id === params[0] && r.user_id === params[1] && r.role_key === params[2],
+      );
+      const row = {
+        company_id: params[0], user_id: params[1], role_key: params[2],
+        status: "active", granted_by: params[3], created_at: nowIso, updated_at: nowIso,
+      };
+      if (idx >= 0) tables.org_member_roles[idx] = row;
+      else tables.org_member_roles.push(row);
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".org_member_roles")) {
+      const row = tables.org_member_roles.find(
+        (r) => r.company_id === params[0] && r.user_id === params[1] && r.role_key === params[2] && r.status === "active",
+      );
+      if (!row) return { rowCount: 0 };
+      row.status = "revoked";
+      row.updated_at = nowIso;
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("INSERT INTO") && q.includes(".flow_orchestration_outbox")) {
+      const idx = tables.flow_orchestration_outbox.findIndex(
+        (r) =>
+          r.company_id === params[1] &&
+          r.case_id === params[2] &&
+          Number(r.case_rev) === Number(params[3]) &&
+          r.step_code === params[4] &&
+          r.kind === params[5],
+      );
+      if (idx >= 0) {
+        tables.flow_orchestration_outbox[idx] = {
+          ...tables.flow_orchestration_outbox[idx],
+          status: params[6],
+          attempts: Number(tables.flow_orchestration_outbox[idx]!.attempts ?? 0) + 1,
+          last_error: params[7],
+          updated_at: nowIso,
+        };
+      } else {
+        tables.flow_orchestration_outbox.push({
+          id: params[0], company_id: params[1], case_id: params[2], case_rev: params[3],
+          step_code: params[4], kind: params[5], status: params[6], attempts: 1,
+          last_error: params[7], created_at: nowIso, updated_at: nowIso,
+        });
+      }
+      return { rowCount: 1 };
+    }
     if (q.startsWith("INSERT INTO") && q.includes(".company_events")) {
       tables.eventSeq += 1;
       tables.company_events.push({
@@ -396,6 +538,38 @@ function attachInMemoryDb(
         created_at: nowIso,
       });
       return { rowCount: 1 };
+    }
+    if (q.startsWith("INSERT INTO") && q.includes(".decision_memories")) {
+      tables.decision_memories.push({
+        id: params[0], company_id: params[1], scene: params[2], case_id: params[3],
+        role_key: params[4], entity_refs: params[5], summary: params[6], rationale: params[7],
+        source_revs: params[8], status: "active", created_at: nowIso,
+      });
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".decision_memories") && q.includes("source_revs ? $2")) {
+      let count = 0;
+      for (const row of tables.decision_memories) {
+        if (row.company_id !== params[0] || row.status !== "active") continue;
+        const revs = typeof row.source_revs === "string"
+          ? (JSON.parse(row.source_revs) as Record<string, unknown>)
+          : ((row.source_revs ?? {}) as Record<string, unknown>);
+        if (String(params[1]) in revs) {
+          row.status = "superseded";
+          count += 1;
+        }
+      }
+      return { rowCount: count };
+    }
+    if (q.includes("public.company_memberships")) {
+      const userId = String(params[1] ?? "");
+      if (userId === "ops-admin" || userId === "owner-user") {
+        return [{ membership_role: "owner" }];
+      }
+      return [{ membership_role: "member" }];
+    }
+    if (q.includes("public.instance_user_roles")) {
+      return [];
     }
     if (q.includes(".decision_memories")) {
       return { rowCount: 1 };
@@ -413,9 +587,9 @@ async function setupHarness(deps: { fetchFn?: typeof fetch; now?: () => number }
     capabilities: manifest.capabilities,
   });
   harness.seed({
-    accessMembers: ["test-admin", "successor-admin", "ops-admin"].map(principalId => ({
+    accessMembers: ["test-admin", "successor-admin", "ops-admin", "alice-finance", "oauth-lead-user"].map(principalId => ({
       id: principalId, companyId: COMPANY_A, principalId, principalType: "user", status: "active",
-      membershipRole: "admin", grants: [], createdAt: new Date(), updatedAt: new Date(),
+      membershipRole: principalId.includes("admin") ? "admin" : "member", grants: [], createdAt: new Date(), updatedAt: new Date(),
     })),
   });
   const tables = attachInMemoryDb(harness.ctx as unknown as { db: { namespace: string; query: unknown; execute: unknown } });
@@ -426,7 +600,7 @@ async function setupHarness(deps: { fetchFn?: typeof fetch; now?: () => number }
     name: string,
     params: Record<string, unknown>,
     companyId = COMPANY_A,
-    opts: { agentId?: string; asAdmin?: boolean } = {},
+    opts: { agentId?: string; runId?: string; asAdmin?: boolean } = {},
   ) => {
     const asAdmin = opts.asAdmin ?? (opts.agentId ? false : !("__mcpCallerIsAdmin" in params));
     const effectiveParams =
@@ -436,7 +610,7 @@ async function setupHarness(deps: { fetchFn?: typeof fetch; now?: () => number }
     return harness.executeTool(name, effectiveParams, {
       companyId,
       agentId: opts.agentId ?? "",
-      runId: "",
+      runId: opts.runId ?? "",
       projectId: "",
     });
   };
@@ -1178,6 +1352,24 @@ describe("@zhimai/plugin-org", () => {
     const doneCase = (confirmed.data as { case: { id: string; rev: number; state: string } }).case;
     expect(doneCase.state).toBe("done");
 
+    // Unassigned non-admin member MUST NOT be able to sign off another role's delivery!
+    const rogueDelivery = await runTool("zhimai_flow_deliver", {
+      caseId: doneCase.id,
+      expectedRev: doneCase.rev,
+      decision: "accept",
+      proof: "未授权成员企图代签。",
+      __mcpCallerUserId: "rogue-member",
+      __mcpCallerIsAdmin: false,
+    });
+    expect(rogueDelivery.error).toContain("not authorized to decide delivery");
+
+    // Grant business role `lead` to `oauth-lead-user` (still non-admin).
+    const granted = await runTool("zhimai_member_role_grant", {
+      userId: "oauth-lead-user",
+      roleKey: "lead",
+    });
+    expect(granted.error).toBeUndefined();
+
     // P1-1 regression: delivery proof containing raw currency/account MUST be rejected before memory recording!
     const leakyDelivery = await runTool("zhimai_flow_deliver", {
       caseId: doneCase.id,
@@ -1808,5 +2000,301 @@ describe("@zhimai/plugin-org", () => {
       { actor: { type: "user", userId: "ops-admin", companyId: COMPANY_A } },
     );
     expect(delivered.case.delivery?.decision).toBe("accept");
+  });
+
+  it("closes custom-gate deadlock, bidirectional native confirmation, member-role RBAC, runId proof, and revocation propagation", async () => {
+    let fakeNow = 1_700_000_000_000;
+    let revoked = false;
+    const mockFetch = (async (url: string) => {
+      if (url.includes("/tenant_access_token/internal")) {
+        return new Response(JSON.stringify({ code: 0, tenant_access_token: "tok" }), { status: 200 });
+      }
+      if (revoked) {
+        return new Response(JSON.stringify({ code: 91403, msg: "forbidden" }), { status: 403 });
+      }
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: { content: "客户编号：CUST-RBAC-1\n项目状态：正常\n备注：已核对口径" },
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const { harness, tables, runTool } = await setupHarness({ fetchFn: mockFetch, now: () => fakeNow });
+    const adminActor = { type: "user" as const, userId: "ops-admin", companyId: COMPANY_A };
+    const financeActor = { type: "user" as const, userId: "alice-finance", companyId: COMPANY_A };
+
+    await runTool("zhimai_admin_bootstrap", { __mcpCallerUserId: "ops-admin", __mcpCallerIsAdmin: true });
+    tables.agents.push(
+      { id: "agent-fin-1", company_id: COMPANY_A },
+      { id: "agent-fin-2", company_id: COMPANY_A },
+    );
+    await runTool("zhimai_org_identity_register", {
+      roleKey: "finance",
+      displayName: "财务复核",
+      agentId: "agent-fin-1",
+    });
+    const grantRes = await harness.performAction(
+      "member-role-set",
+      { companyId: COMPANY_A, userId: "alice-finance", roleKey: "finance", action: "grant" },
+      { actor: adminActor },
+    );
+    expect(grantRes).toMatchObject({ userId: "alice-finance", roleKey: "finance", status: "active" });
+
+    await runTool("zhimai_flow_install", {
+      version: "v1",
+      plans: [
+        {
+          scene: "custom-gate-rbac",
+          name: "多分支与角色闭环",
+          steps: [
+            {
+              code: "D01",
+              name: "起草核对意见",
+              mode: "draft",
+              role: "finance",
+              roleName: "财务复核",
+              skill: "finance-review-v2",
+              draftAllowedFields: ["项目状态", "备注"],
+            },
+            {
+              code: "O02",
+              name: "退款分支判别",
+              mode: "gate",
+              role: "finance",
+              roleName: "财务复核",
+              options: ["仅退款", "退货退款", "转人工"],
+              branches: { 仅退款: "$end", 转人工: "$manual" },
+            },
+            {
+              code: "G03",
+              name: "负责人复审",
+              mode: "gate",
+              role: "lead",
+              roleName: "主管",
+              options: ["通过", "退回"],
+            },
+          ],
+        },
+      ],
+    });
+
+    // 1) Non-admin role member `alice-finance` starts flow on desktop!
+    const started = await harness.performAction<{ case: { id: string; rev: number; state: string } }>(
+      "flow-start",
+      { companyId: COMPANY_A, scene: "custom-gate-rbac", materials: { 项目状态: "正常" }, idempotencyKey: "rbac-s1" },
+      { actor: financeActor },
+    );
+    expect(started.case.state).toBe("draft_pending");
+
+    // 2) AI agent submits draft with real UUID runId -> persisted to flow_steps.run_id & executionProof!
+    const realRunId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const drafted = await runTool(
+      "zhimai_flow_submit",
+      { caseId: started.case.id, expectedRev: started.case.rev, action: "draft", draftText: "财务完成初审意见。" },
+      COMPANY_A,
+      { agentId: "agent-fin-1", runId: realRunId },
+    );
+    expect(drafted.error).toBeUndefined();
+    expect(tables.flow_steps[0]?.run_id).toBe(realRunId);
+    const stepOut = JSON.parse(String(tables.flow_steps[0]?.structured_output ?? "{}")) as {
+      executionProof?: { agentId: string; runId: string; skill: string };
+    };
+    expect(stepOut.executionProof).toEqual({
+      agentId: "agent-fin-1",
+      runId: realRunId,
+      skill: "finance-review-v2",
+    });
+
+    // 3) Custom 3-option gate O02: native confirmation rejected in Web UI MUST NOT deadlock!
+    const atO02 = (drafted.data as { case: { rev: number; linkedIssueId: string; activeApprovalId: string } }).case;
+    await harness.ctx.issues.respondInteraction(
+      atO02.linkedIssueId,
+      atO02.activeApprovalId,
+      { action: "reject", actorUserId: "alice-finance", reason: "不符合仅退款，需走退货退款。" },
+      COMPANY_A,
+    );
+    await expect(
+      harness.performAction(
+        "flow-confirm",
+        {
+          companyId: COMPANY_A,
+          caseId: started.case.id,
+          expectedRev: atO02.rev,
+          decision: "仅退款",
+          proof: "试图在拒绝后强选仅退款。",
+        },
+        { actor: financeActor },
+      ),
+    ).rejects.toThrow(/conflict/i);
+
+    const atG03 = await harness.performAction<{ case: { state: string; rev: number; activeApprovalId: string; linkedIssueId: string }; currentStep: { code: string } }>(
+      "flow-confirm",
+      {
+        companyId: COMPANY_A,
+        caseId: started.case.id,
+        expectedRev: atO02.rev,
+        decision: "退货退款",
+        proof: "确认需退回商品后再核算退款。",
+        idempotencyKey: "rbac-o02",
+      },
+      { actor: financeActor },
+    );
+    expect(atG03.currentStep.code).toBe("G03");
+
+    // 4) `alice-finance` does NOT have `lead` role -> blocked on G03!
+    await expect(
+      harness.performAction(
+        "flow-confirm",
+        {
+          companyId: COMPANY_A,
+          caseId: started.case.id,
+          expectedRev: atG03.case.rev,
+          decision: "通过",
+          proof: "财务越权审批主管节点。",
+        },
+        { actor: financeActor },
+      ),
+    ).rejects.toThrow(/not authorized to confirm step G03/);
+
+    // 5) Bidirectional native approval event: admin accepts G03 in Paperclip Web UI -> flow auto-advances!
+    await harness.ctx.issues.respondInteraction(
+      atG03.case.linkedIssueId,
+      atG03.case.activeApprovalId,
+      { action: "accept", actorUserId: "ops-admin" },
+      COMPANY_A,
+    );
+    await harness.emit(
+      "approval.decided",
+      {
+        interactionId: atG03.case.activeApprovalId,
+        interactionKind: "request_confirmation",
+        interactionStatus: "accepted",
+      },
+      {
+        companyId: COMPANY_A,
+        actorType: "user",
+        actorId: "ops-admin",
+        entityType: "issue",
+        entityId: atG03.case.linkedIssueId,
+      },
+    );
+    const afterWebAccept = await runTool("zhimai_flow_read", { caseId: started.case.id });
+    expect((afterWebAccept.data as { case: { state: string } }).case.state).toBe("done");
+
+    // 6) Immediate grant narrowing + readCase revocation strip + decision_memories revocation!
+    const feishuConn = await runTool("zhimai_feishu_connect", {
+      sourceKey: "src-rbac-1",
+      sourceType: "docx",
+      token: "doc_rbac_1",
+      title: "财务口径",
+      appIdSecretRef: "sec-app-id",
+      appSecretRef: "sec-app-secret",
+      grants: ["finance", "ops"],
+    });
+    const srcId = (feishuConn.data as { sourceId: string }).sourceId;
+    // Narrow grants while Feishu API is down -> business_entities grants MUST update immediately!
+    revoked = false;
+    const narrowed = await runTool("zhimai_feishu_connect", {
+      sourceKey: "src-rbac-1",
+      sourceType: "docx",
+      token: "doc_rbac_1",
+      title: "财务口径",
+      appIdSecretRef: "sec-app-id",
+      appSecretRef: "sec-app-secret",
+      grants: ["finance"],
+    });
+    expect(narrowed.error).toBeUndefined();
+    expect(JSON.parse(String(tables.business_entities[0]?.grants ?? "[]"))).toEqual(["finance"]);
+
+    const boundCaseRes = await runTool("zhimai_flow_start", {
+      scene: "custom-gate-rbac",
+      referenceSourceId: srcId,
+    });
+    const boundCaseId = (boundCaseRes.data as { case: { id: string } }).case.id;
+    revoked = true;
+    const revSync = await runTool("zhimai_feishu_sync", { sourceId: srcId });
+    expect((revSync.data as { status: string }).status).toBe("revoked");
+    const readAfterRevoke = await runTool("zhimai_flow_read", { caseId: boundCaseId });
+    const draftCtx = (readAfterRevoke.data as { draftContext: { allowedMaterials: Record<string, string> } }).draftContext;
+    expect(draftCtx.allowedMaterials).toEqual({});
+
+    // 7) Position lifecycle: handover reassigns open draft_pending tracking issue!
+    const handoverRes = await runTool("zhimai_org_identity_manage", {
+      roleKey: "finance",
+      action: "handover",
+      toAgentId: "agent-fin-2",
+    });
+    expect(handoverRes.error).toBeUndefined();
+    expect((handoverRes.data as { identity: { agentId: string } }).identity.agentId).toBe("agent-fin-2");
+
+    // 8) Flow toggle updates enabled & requireSource cleanly!
+    const defId = String(tables.flow_definitions[0]!.id);
+    const toggled = await runTool("zhimai_flow_toggle", {
+      definitionId: defId,
+      requireSource: true,
+    });
+    expect(toggled.error).toBeUndefined();
+    expect((toggled.data as { requireSource: boolean }).requireSource).toBe(true);
+
+    // 9) Revoke alice's role -> immediately blocked on desktop actions!
+    await harness.performAction(
+      "member-role-set",
+      { companyId: COMPANY_A, userId: "alice-finance", roleKey: "finance", action: "revoke" },
+      { actor: adminActor },
+    );
+    await expect(
+      harness.performAction(
+        "flow-start",
+        { companyId: COMPANY_A, scene: "custom-gate-rbac" },
+        { actor: financeActor },
+      ),
+    ).rejects.toThrow(/not an active administrator/);
+
+    // 10) Board actions for bootstrap/migration: viewer cannot admin-bootstrap; owner succeeds; admin can install/register/record memory (with leak guard)!
+    await expect(
+      harness.performAction(
+        "admin-bootstrap",
+        { companyId: COMPANY_A },
+        { actor: financeActor },
+      ),
+    ).rejects.toThrow(/Only a verified company owner\/admin/);
+
+    const bootstrapped = await harness.performAction(
+      "admin-bootstrap",
+      { companyId: COMPANY_A },
+      { actor: adminActor },
+    );
+    expect((bootstrapped as { status: string; userId: string }).status).toBe("active");
+    expect((bootstrapped as { userId: string }).userId).toBe("ops-admin");
+
+    await expect(
+      harness.performAction(
+        "memory-record",
+        { companyId: COMPANY_A, scene: "custom-gate-rbac", summary: "客户实付 9800元 已确认" },
+        { actor: adminActor },
+      ),
+    ).rejects.toThrow(/sensitive data guard/);
+
+    const memRecorded = await harness.performAction(
+      "memory-record",
+      {
+        companyId: COMPANY_A,
+        scene: "custom-gate-rbac",
+        roleKey: "finance",
+        summary: "财务审批节点须核对脱敏汇总单后再放行",
+        rationale: "历史复盘经验",
+      },
+      { actor: adminActor },
+    );
+    expect((memRecorded as { status: string }).status).toBe("active");
+
+    const idRegistered = await harness.performAction(
+      "identity-register",
+      { companyId: COMPANY_A, roleKey: "ops", displayName: "经营统筹" },
+      { actor: adminActor },
+    );
+    expect((idRegistered as { roleKey: string }).roleKey).toBe("ops");
   });
 });

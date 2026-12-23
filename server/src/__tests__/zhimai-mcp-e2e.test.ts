@@ -105,12 +105,13 @@ function createInMemoryPluginDb() {
 }
 
 describe("Zhimai <-> Paperclip Native MCP E2E", () => {
-  it("validates every SQL statement in 001 & 002 migrations against Paperclip's real migration validator", () => {
+  it("validates every SQL statement in 001, 002 & 003 migrations against Paperclip's real migration validator", () => {
     const derived = derivePluginDatabaseNamespace(PLUGIN_ID, zhimaiManifest.database!.namespaceSlug);
     expect(derived).toBe("plugin_zhimai_org_52870edbee");
     const files = [
       "001_zhimai_org.sql",
       "002_org_governance_entities_memory_events.sql",
+      "003_member_roles_and_orchestration.sql",
     ];
     let totalStatements = 0;
     for (const file of files) {
@@ -130,7 +131,7 @@ describe("Zhimai <-> Paperclip Native MCP E2E", () => {
         ).not.toThrow();
       }
     }
-    expect(totalStatements).toBe(17);
+    expect(totalStatements).toBe(21);
 
     // Also validate manifest.instanceConfigSchema against Paperclip's real config validator + secret ref extractor!
     const sampleConfig = {

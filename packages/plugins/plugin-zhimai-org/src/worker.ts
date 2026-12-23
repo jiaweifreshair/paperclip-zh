@@ -1,6 +1,7 @@
 import { definePlugin, runWorker, type PluginContext, type ToolResult, type ToolRunContext } from "@paperclipai/plugin-sdk";
 import manifest, { FEISHU_SYNC_JOB_KEY } from "./manifest.js";
 import {
+  detectSensitiveLeak,
   FlowEngine,
   sanitizeCaseSummary,
   sanitizeCaseView,
@@ -31,6 +32,7 @@ function obj(params: unknown): Record<string, unknown> {
 type ResolvedCaller = {
   callerUserId: string;
   callerAgentId: string;
+  callerRunId: string;
   callerRoles: string[];
   callerIsAdmin: boolean;
 };
@@ -41,6 +43,7 @@ async function resolveCallerContext(
   governance: OrgGovernanceService,
 ): Promise<ResolvedCaller> {
   const agentId = runCtx.agentId?.trim() ?? "";
+  const runId = runCtx.runId?.trim() ?? "";
   // Security invariant (P0-1 / P0-2): When invoked by an AI agent (non-empty `runCtx.agentId`),
   // NEVER trust `__mcpCaller*` keys or self-asserted `roleKey`; resolve authoritative company
   // roles strictly from `org_identities` mapped to `runCtx.agentId`.
@@ -49,15 +52,27 @@ async function resolveCallerContext(
     return {
       callerUserId: "",
       callerAgentId: agentId,
+      callerRunId: runId,
       callerRoles: roles,
       callerIsAdmin: false,
     };
   }
+  const callerUserId = typeof p.__mcpCallerUserId === "string" ? p.__mcpCallerUserId.trim() : "";
   const callerRole = typeof p.__mcpCallerRole === "string" ? p.__mcpCallerRole.trim() : "";
+  let memberRoles: string[] = [];
+  if (callerUserId) {
+    try {
+      memberRoles = await governance.resolveUserRoles(runCtx.companyId, callerUserId);
+    } catch {
+      memberRoles = [];
+    }
+  }
+  const combinedRoles = [...new Set([...(callerRole ? [callerRole] : []), ...memberRoles])];
   return {
-    callerUserId: typeof p.__mcpCallerUserId === "string" ? p.__mcpCallerUserId.trim() : "",
+    callerUserId,
     callerAgentId: "",
-    callerRoles: callerRole ? [callerRole] : [],
+    callerRunId: runId,
+    callerRoles: combinedRoles,
     callerIsAdmin: p.__mcpCallerIsAdmin === true,
   };
 }
@@ -80,7 +95,42 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       const memories = new DecisionMemoryStore(ctx);
       const events = new CompanyEventStream(ctx);
       const flows = new FlowEngine(ctx, { entities, memories, events, now: deps.now });
-      const feishu = new FeishuSyncService(ctx, { ...deps, entities, events });
+      const feishu = new FeishuSyncService(ctx, { ...deps, entities, memories, events });
+
+      // Bidirectional approval reconciliation: when a verified board user approves/rejects a
+      // Paperclip native confirmation card directly in Web UI, reconcile the linked flow case.
+      if (typeof ctx.events?.on === "function") {
+        ctx.events.on("approval.decided", async (event) => {
+          const payload = (event.payload ?? {}) as Record<string, unknown>;
+          if (payload.interactionKind !== "request_confirmation") return;
+          const interactionId =
+            typeof payload.interactionId === "string" ? payload.interactionId.trim() : "";
+          const interactionStatus =
+            payload.interactionStatus === "accepted" || payload.interactionStatus === "rejected"
+              ? payload.interactionStatus
+              : null;
+          const issueId = event.entityType === "issue" ? event.entityId?.trim() ?? "" : "";
+          const actorUserId = event.actorType === "user" ? event.actorId?.trim() ?? "" : "";
+          if (!event.companyId || !issueId || !interactionId || !interactionStatus || !actorUserId) {
+            return;
+          }
+          try {
+            const isAdmin = await governance.isActiveAdmin(event.companyId, actorUserId);
+            const roleKeys = await governance.resolveUserRoles(event.companyId, actorUserId);
+            await flows.reconcileNativeConfirmation(event.companyId, {
+              issueId,
+              interactionId,
+              status: interactionStatus,
+              actorUserId,
+              reason:
+                typeof payload.rejectionReason === "string" ? payload.rejectionReason : null,
+              caller: { userId: actorUserId, roleKeys, isAdmin },
+            });
+          } catch {
+            // Best-effort auto-reconciliation; desktop/MCP explicit confirm remains authoritative.
+          }
+        });
+      }
 
       const wrap =
         (fn: (p: Record<string, unknown>, runCtx: ToolRunContext) => Promise<unknown>) =>
@@ -160,7 +210,18 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       ctx.tools.register(
         "zhimai_flow_read",
         toolMeta("zhimai_flow_read"),
-        wrap(async (p, runCtx) => sanitizeCaseView(await flows.readCase(runCtx.companyId, String(p.caseId ?? "")))),
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
+          return sanitizeCaseView(
+            await flows.readCase(runCtx.companyId, String(p.caseId ?? ""), {
+              userId: caller.callerUserId || undefined,
+              agentId: caller.callerAgentId || undefined,
+              runId: caller.callerRunId || undefined,
+              roleKeys: caller.callerRoles,
+              isAdmin: caller.callerIsAdmin,
+            }),
+          );
+        }),
       );
 
       ctx.tools.register(
@@ -188,6 +249,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
               caller: {
                 userId: caller.callerUserId || undefined,
                 agentId: caller.callerAgentId || undefined,
+                runId: caller.callerRunId || undefined,
                 roleKeys: caller.callerRoles,
                 isAdmin: caller.callerIsAdmin,
               },
@@ -364,6 +426,97 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         ),
       );
 
+      ctx.tools.register(
+        "zhimai_member_role_grant",
+        toolMeta("zhimai_member_role_grant"),
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
+          if (!caller.callerIsAdmin) {
+            throw new Error("Only an authenticated company administrator can grant business roles.");
+          }
+          return governance.grantMemberRole(
+            runCtx.companyId,
+            String(p.userId ?? ""),
+            String(p.roleKey ?? ""),
+            caller.callerUserId || "admin",
+          );
+        }),
+      );
+
+      ctx.tools.register(
+        "zhimai_member_role_revoke",
+        toolMeta("zhimai_member_role_revoke"),
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
+          if (!caller.callerIsAdmin) {
+            throw new Error("Only an authenticated company administrator can revoke business roles.");
+          }
+          return governance.revokeMemberRole(
+            runCtx.companyId,
+            String(p.userId ?? ""),
+            String(p.roleKey ?? ""),
+          );
+        }),
+      );
+
+      ctx.tools.register(
+        "zhimai_member_role_list",
+        toolMeta("zhimai_member_role_list"),
+        wrap(async (p, runCtx) =>
+          governance.listMemberRoles(
+            runCtx.companyId,
+            typeof p.userId === "string" ? p.userId : undefined,
+          ),
+        ),
+      );
+
+      ctx.tools.register(
+        "zhimai_org_identity_manage",
+        toolMeta("zhimai_org_identity_manage"),
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
+          if (!caller.callerIsAdmin) {
+            throw new Error("Only an authenticated company administrator can manage org AI identities.");
+          }
+          const action = String(p.action ?? "");
+          const roleKey = String(p.roleKey ?? "");
+          if (action === "pause") return governance.setIdentityStatus(runCtx.companyId, roleKey, "paused");
+          if (action === "resume") return governance.setIdentityStatus(runCtx.companyId, roleKey, "active");
+          if (action === "unbind") return governance.unbindIdentity(runCtx.companyId, roleKey);
+          if (action === "handover") {
+            return governance.handoverIdentity(runCtx.companyId, roleKey, String(p.toAgentId ?? ""));
+          }
+          throw new Error(`Unsupported org identity action: ${action}`);
+        }),
+      );
+
+      ctx.tools.register(
+        "zhimai_flow_toggle",
+        toolMeta("zhimai_flow_toggle"),
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
+          if (!caller.callerIsAdmin) {
+            throw new Error("Only an authenticated company administrator can update flow definition policy.");
+          }
+          return flows.toggleDefinition(runCtx.companyId, String(p.definitionId ?? ""), {
+            enabled: typeof p.enabled === "boolean" ? p.enabled : undefined,
+            requireSource: typeof p.requireSource === "boolean" ? p.requireSource : undefined,
+          });
+        }),
+      );
+
+      ctx.tools.register(
+        "zhimai_flow_reorchestrate",
+        toolMeta("zhimai_flow_reorchestrate"),
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
+          if (!caller.callerIsAdmin && caller.callerRoles.length === 0) {
+            throw new Error("Only an active administrator or role member can retry orchestration.");
+          }
+          return flows.reorchestrateCase(runCtx.companyId, String(p.caseId ?? ""));
+        }),
+      );
+
       ctx.jobs.register(FEISHU_SYNC_JOB_KEY, async () => {
         await feishu.syncDue();
       });
@@ -404,11 +557,39 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         return events.poll(companyId, Number(params.afterSeq ?? 0), Number(params.limit ?? 50));
       });
 
-      const assertBoardActionAdmin = async (
+      ctx.data.register("governance", async (params) => {
+        const companyId = String(params.companyId ?? "").trim();
+        if (!companyId) throw new Error("companyId is required");
+        const [admins, identities, memberRoles, feishuSources] = await Promise.all([
+          governance.listAdmins(companyId).catch(() => []),
+          governance.listIdentities(companyId).catch(() => []),
+          governance.listMemberRoles(companyId).catch(() => []),
+          feishu.listSourcesMetadata(companyId).catch(() => []),
+        ]);
+        return { admins, identities, memberRoles, feishuSources };
+      });
+
+      ctx.data.register("memories", async (params) => {
+        const companyId = String(params.companyId ?? "").trim();
+        if (!companyId) throw new Error("companyId is required");
+        return memories.recall(companyId, {
+          scene: typeof params.scene === "string" ? params.scene : undefined,
+          query: typeof params.query === "string" ? params.query : undefined,
+          roleKey: typeof params.roleKey === "string" ? params.roleKey : undefined,
+          limit: typeof params.limit === "number" ? params.limit : 30,
+        });
+      });
+
+      type BoardActorInput = {
+        actor?: { type?: string; userId?: string | null; companyId?: string | null };
+        companyId?: string | null;
+      };
+
+      const verifyBoardUserScope = (
         params: Record<string, unknown>,
-        actorCtx: { actor?: { type?: string; userId?: string | null; companyId?: string | null }; companyId?: string | null } | undefined,
+        actorCtx: BoardActorInput | undefined,
         actionName: string,
-      ): Promise<{ companyId: string; userId: string }> => {
+      ): { companyId: string; userId: string } => {
         if (actorCtx?.actor?.type !== "user") {
           throw new Error(`Only an authenticated board user can execute ${actionName}.`);
         }
@@ -424,9 +605,43 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         if (paramCompanyId && paramCompanyId !== hostCompanyId) {
           throw new Error(`Cross-company mismatch rejected for ${actionName}.`);
         }
-        const companyId = hostCompanyId;
+        return { companyId: hostCompanyId, userId };
+      };
+
+      const assertBoardActionAdmin = async (
+        params: Record<string, unknown>,
+        actorCtx: BoardActorInput | undefined,
+        actionName: string,
+      ): Promise<{ companyId: string; userId: string }> => {
+        const { companyId, userId } = verifyBoardUserScope(params, actorCtx, actionName);
         await governance.assertActiveAdmin(companyId, userId);
         return { companyId, userId };
+      };
+
+      /**
+       * Resolve an authorized board flow actor: either an active governance admin OR a human
+       * member explicitly granted at least one business role in `org_member_roles`.
+       * Fails CLOSED for unassigned members and departing admins.
+       */
+      const resolveBoardFlowActor = async (
+        params: Record<string, unknown>,
+        actorCtx: BoardActorInput | undefined,
+        actionName: string,
+      ): Promise<{ companyId: string; userId: string; isAdmin: boolean; roleKeys: string[] }> => {
+        const { companyId, userId } = verifyBoardUserScope(params, actorCtx, actionName);
+        const isAdmin = await governance.isActiveAdmin(companyId, userId);
+        let roleKeys: string[] = [];
+        try {
+          roleKeys = await governance.resolveUserRoles(companyId, userId);
+        } catch {
+          roleKeys = [];
+        }
+        if (!isAdmin && roleKeys.length === 0) {
+          throw new Error(
+            `User "${userId}" is not an active administrator or authorized role member of company ${companyId}`,
+          );
+        }
+        return { companyId, userId, isAdmin, roleKeys };
       };
 
       const parseSafeEntityRefs = (raw: unknown): EntityRefs | undefined => {
@@ -504,11 +719,15 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       };
 
       ctx.actions.register("flow-start", async (params, actorCtx) => {
-        const { companyId } = await assertBoardActionAdmin(params, actorCtx, "flow-start");
+        const { companyId, isAdmin, roleKeys } = await resolveBoardFlowActor(params, actorCtx, "flow-start");
         const scene = typeof params.scene === "string" ? params.scene.trim() : "";
         const version =
           typeof params.version === "string" && params.version.trim()
             ? params.version.trim()
+            : undefined;
+        const referenceSourceId =
+          typeof params.referenceSourceId === "string" && params.referenceSourceId.trim()
+            ? params.referenceSourceId.trim()
             : undefined;
         const inputText =
           typeof params.inputText === "string" && params.inputText.trim()
@@ -520,6 +739,9 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
             : undefined;
         if (!scene || scene.length > 64) throw new Error("scene is required (1..64 characters)");
         if (version && version.length > 64) throw new Error("version must be <= 64 characters");
+        if (referenceSourceId && referenceSourceId.length > 64) {
+          throw new Error("referenceSourceId must be <= 64 characters");
+        }
         if (inputText && inputText.length > 8000) {
           throw new Error("inputText must be <= 8000 characters");
         }
@@ -535,9 +757,10 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           idempotencyKey,
           entityRefs,
           materials,
+          referenceSourceId,
           createTrackingIssue: true,
           autoOrchestrate: true,
-          auth: { roleKeys: [], isAdmin: true },
+          auth: { roleKeys, isAdmin },
         });
         const safe = sanitizeCaseView(view);
         return {
@@ -550,7 +773,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       });
 
       ctx.actions.register("flow-supply", async (params, actorCtx) => {
-        const { companyId, userId } = await assertBoardActionAdmin(params, actorCtx, "flow-supply");
+        const { companyId, userId, isAdmin, roleKeys } = await resolveBoardFlowActor(params, actorCtx, "flow-supply");
         const caseId = typeof params.caseId === "string" ? params.caseId.trim() : "";
         const expectedRev = params.expectedRev;
         const inputText =
@@ -583,7 +806,8 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           idempotencyKey,
           caller: {
             userId,
-            isAdmin: true,
+            roleKeys,
+            isAdmin,
           },
         });
         const safe = sanitizeCaseView(view);
@@ -597,7 +821,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       });
 
       ctx.actions.register("flow-confirm", async (params, actorCtx) => {
-        const { companyId, userId } = await assertBoardActionAdmin(params, actorCtx, "flow-confirm");
+        const { companyId, userId, isAdmin, roleKeys } = await resolveBoardFlowActor(params, actorCtx, "flow-confirm");
         const caseId = typeof params.caseId === "string" ? params.caseId.trim() : "";
         const expectedRev = params.expectedRev;
         const decision = typeof params.decision === "string" ? params.decision.trim() : "";
@@ -620,7 +844,8 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           idempotencyKey: idempotencyKey || undefined,
           caller: {
             userId,
-            isAdmin: true,
+            roleKeys,
+            isAdmin,
           },
         });
         const safe = sanitizeCaseView(view);
@@ -634,7 +859,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       });
 
       ctx.actions.register("flow-deliver", async (params, actorCtx) => {
-        const { companyId, userId } = await assertBoardActionAdmin(params, actorCtx, "flow-deliver");
+        const { companyId, userId, isAdmin, roleKeys } = await resolveBoardFlowActor(params, actorCtx, "flow-deliver");
         const caseId = typeof params.caseId === "string" ? params.caseId.trim() : "";
         const expectedRev = params.expectedRev;
         const decision = typeof params.decision === "string" ? params.decision.trim() : "";
@@ -660,7 +885,8 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           idempotencyKey: idempotencyKey || undefined,
           caller: {
             userId,
-            isAdmin: true,
+            roleKeys,
+            isAdmin,
           },
         });
         const safe = sanitizeCaseView(view);
@@ -671,6 +897,193 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           steps: safe.steps,
           ...(safe.idempotentReplay ? { idempotentReplay: true } : {}),
         };
+      });
+
+      ctx.actions.register("flow-draft", async (params, actorCtx) => {
+        const { companyId, userId, isAdmin, roleKeys } = await resolveBoardFlowActor(params, actorCtx, "flow-draft");
+        const caseId = typeof params.caseId === "string" ? params.caseId.trim() : "";
+        const expectedRev = params.expectedRev;
+        const draftText = typeof params.draftText === "string" ? params.draftText.trim() : "";
+        const idempotencyKey =
+          typeof params.idempotencyKey === "string" ? params.idempotencyKey.trim() : undefined;
+        if (!caseId) throw new Error("caseId is required");
+        if (typeof expectedRev !== "number" || !Number.isInteger(expectedRev) || expectedRev < 0) {
+          throw new Error("expectedRev must be a non-negative integer");
+        }
+        if (draftText.length < 1 || draftText.length > 4000) {
+          throw new Error("draftText must be 1..4000 characters");
+        }
+        const view = await flows.submitStep(companyId, {
+          caseId,
+          expectedRev,
+          action: "draft",
+          draftText,
+          idempotencyKey: idempotencyKey || undefined,
+          caller: { userId, roleKeys, isAdmin },
+        });
+        const safe = sanitizeCaseView(view);
+        return {
+          case: safe.case,
+          currentStep: safe.currentStep,
+          latestHandoff: safe.latestHandoff,
+          steps: safe.steps,
+          ...(safe.idempotentReplay ? { idempotentReplay: true } : {}),
+        };
+      });
+
+      ctx.actions.register("flow-stop", async (params, actorCtx) => {
+        const { companyId, userId, isAdmin, roleKeys } = await resolveBoardFlowActor(params, actorCtx, "flow-stop");
+        const caseId = typeof params.caseId === "string" ? params.caseId.trim() : "";
+        const expectedRev = params.expectedRev;
+        const idempotencyKey =
+          typeof params.idempotencyKey === "string" ? params.idempotencyKey.trim() : undefined;
+        if (!caseId) throw new Error("caseId is required");
+        if (typeof expectedRev !== "number" || !Number.isInteger(expectedRev) || expectedRev < 0) {
+          throw new Error("expectedRev must be a non-negative integer");
+        }
+        const view = await flows.submitStep(companyId, {
+          caseId,
+          expectedRev,
+          action: "stop",
+          idempotencyKey: idempotencyKey || undefined,
+          caller: { userId, roleKeys, isAdmin },
+        });
+        const safe = sanitizeCaseView(view);
+        return {
+          case: safe.case,
+          currentStep: safe.currentStep,
+          latestHandoff: safe.latestHandoff,
+          steps: safe.steps,
+          ...(safe.idempotentReplay ? { idempotentReplay: true } : {}),
+        };
+      });
+
+      ctx.actions.register("flow-reorchestrate", async (params, actorCtx) => {
+        const { companyId } = await resolveBoardFlowActor(params, actorCtx, "flow-reorchestrate");
+        const caseId = typeof params.caseId === "string" ? params.caseId.trim() : "";
+        if (!caseId) throw new Error("caseId is required");
+        return flows.reorchestrateCase(companyId, caseId);
+      });
+
+      ctx.actions.register("flow-toggle", async (params, actorCtx) => {
+        const { companyId } = await assertBoardActionAdmin(params, actorCtx, "flow-toggle");
+        const definitionId = typeof params.definitionId === "string" ? params.definitionId.trim() : "";
+        if (!definitionId) throw new Error("definitionId is required");
+        return flows.toggleDefinition(companyId, definitionId, {
+          enabled: typeof params.enabled === "boolean" ? params.enabled : undefined,
+          requireSource: typeof params.requireSource === "boolean" ? params.requireSource : undefined,
+        });
+      });
+
+      ctx.actions.register("member-role-set", async (params, actorCtx) => {
+        const { companyId, userId: actorUserId } = await assertBoardActionAdmin(params, actorCtx, "member-role-set");
+        const targetUserId = typeof params.userId === "string" ? params.userId.trim() : "";
+        const roleKey = typeof params.roleKey === "string" ? params.roleKey.trim() : "";
+        const action = params.action === "revoke" ? "revoke" : "grant";
+        if (action === "revoke") {
+          return governance.revokeMemberRole(companyId, targetUserId, roleKey);
+        }
+        return governance.grantMemberRole(companyId, targetUserId, roleKey, actorUserId);
+      });
+
+      ctx.actions.register("identity-manage", async (params, actorCtx) => {
+        const { companyId } = await assertBoardActionAdmin(params, actorCtx, "identity-manage");
+        const roleKey = typeof params.roleKey === "string" ? params.roleKey.trim() : "";
+        const action = typeof params.action === "string" ? params.action.trim() : "";
+        if (action === "pause") return governance.setIdentityStatus(companyId, roleKey, "paused");
+        if (action === "resume") return governance.setIdentityStatus(companyId, roleKey, "active");
+        if (action === "unbind") return governance.unbindIdentity(companyId, roleKey);
+        if (action === "handover") {
+          return governance.handoverIdentity(companyId, roleKey, String(params.toAgentId ?? ""));
+        }
+        throw new Error(`Unsupported identity action: ${action}`);
+      });
+
+      ctx.actions.register("admin-bootstrap", async (params, actorCtx) => {
+        const { companyId, userId } = verifyBoardUserScope(params, actorCtx, "admin-bootstrap");
+        const memberRows = await ctx.db.query<{ membership_role: string | null }>(
+          `SELECT membership_role FROM public.company_memberships
+           WHERE company_id = $1 AND principal_type = 'user' AND principal_id = $2 AND status = 'active'
+           LIMIT 1`,
+          [companyId, userId],
+        );
+        const role = memberRows[0]?.membership_role ?? null;
+        let isCompanyAdmin = role === "owner" || role === "admin";
+        if (!isCompanyAdmin) {
+          const instRows = await ctx.db.query<{ role: string }>(
+            `SELECT role FROM public.instance_user_roles
+             WHERE user_id = $1 AND role = 'instance_admin'
+             LIMIT 1`,
+            [userId],
+          );
+          isCompanyAdmin = instRows.length > 0;
+        }
+        if (!isCompanyAdmin) {
+          throw new Error("Only a verified company owner/admin or instance admin can bootstrap org governance.");
+        }
+        return governance.bootstrapAdmin(companyId, {
+          callerUserId: userId,
+          callerIsAdmin: true,
+        });
+      });
+
+      ctx.actions.register("flow-install", async (params, actorCtx) => {
+        const { companyId } = await assertBoardActionAdmin(params, actorCtx, "flow-install");
+        const version = typeof params.version === "string" ? params.version.trim() : "";
+        const plans = Array.isArray(params.plans) ? (params.plans as FlowDefinitionSpec[]) : [];
+        if (!version) throw new Error("version is required");
+        if (plans.length === 0) throw new Error("plans must be a non-empty array");
+        return flows.installDefinitions(companyId, version, plans);
+      });
+
+      ctx.actions.register("identity-register", async (params, actorCtx) => {
+        const { companyId } = await assertBoardActionAdmin(params, actorCtx, "identity-register");
+        return governance.registerIdentity(companyId, {
+          roleKey: String(params.roleKey ?? ""),
+          displayName: String(params.displayName ?? ""),
+          agentId: typeof params.agentId === "string" && params.agentId.trim() ? params.agentId.trim() : null,
+        });
+      });
+
+      ctx.actions.register("feishu-connect", async (params, actorCtx) => {
+        const { companyId } = await assertBoardActionAdmin(params, actorCtx, "feishu-connect");
+        return feishu.connect(companyId, {
+          sourceKey: String(params.sourceKey ?? ""),
+          sourceType: String(params.sourceType ?? "") as FeishuSourceType,
+          region:
+            params.region === "intl"
+              ? ("intl" as FeishuRegion)
+              : params.region === "cn"
+                ? ("cn" as FeishuRegion)
+                : undefined,
+          title: typeof params.title === "string" ? params.title : undefined,
+          token: String(params.token ?? ""),
+          tableId: typeof params.tableId === "string" ? params.tableId : undefined,
+          recordId: typeof params.recordId === "string" ? params.recordId : undefined,
+          viewId: typeof params.viewId === "string" ? params.viewId : undefined,
+          appIdSecretRef: params.appIdSecretRef,
+          appSecretRef: params.appSecretRef,
+          grants: Array.isArray(params.grants) ? params.grants.map(String) : undefined,
+          syncToWiki: Boolean(params.syncToWiki),
+        });
+      });
+
+      ctx.actions.register("memory-record", async (params, actorCtx) => {
+        const { companyId } = await assertBoardActionAdmin(params, actorCtx, "memory-record");
+        const scene = typeof params.scene === "string" ? params.scene.trim() : "";
+        const summary = typeof params.summary === "string" ? params.summary.trim() : "";
+        const rationale = typeof params.rationale === "string" ? params.rationale.trim() : "";
+        if (!scene || !summary) throw new Error("scene and summary are required");
+        if (detectSensitiveLeak(summary) || detectSensitiveLeak(rationale)) {
+          throw new Error("Memory content blocked by sensitive data guard; sanitize before recording.");
+        }
+        return memories.record(companyId, {
+          scene,
+          roleKey: typeof params.roleKey === "string" && params.roleKey.trim() ? params.roleKey.trim() : "org",
+          entityRefs: parseSafeEntityRefs(params.entityRefs),
+          summary,
+          rationale,
+        });
       });
 
       ctx.actions.register("feishu-sync-due", async (params, actorCtx) => {
