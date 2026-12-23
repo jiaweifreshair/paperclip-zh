@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { imageMetadata } from "./docker-image-metadata.mjs";
 
@@ -47,7 +48,7 @@ test("the CLI writes usable outputs without any GitHub credential", () => {
     const env = { ...process.env, GITHUB_TOKEN: "", GH_TOKEN: "", GITHUB_OUTPUT: output,
       GITHUB_REPOSITORY: base.repository, GITHUB_SHA: sha, GITHUB_REF: base.ref, GITHUB_EVENT_NAME: base.event,
       LAST_MIGRATION: base.lastMigration, MIGRATION_COUNT: base.migrationCount };
-    execFileSync(process.execPath, [new URL("./docker-image-metadata.mjs", import.meta.url).pathname], { env });
+    execFileSync(process.execPath, [fileURLToPath(new URL("./docker-image-metadata.mjs", import.meta.url))], { env });
     const text = readFileSync(output, "utf8");
     const json = JSON.parse(text.split("\n")[0].slice(5));
     assert.deepEqual(json.tags, tags({}).map(tag => `ghcr.io/paperclipai/paperclip:${tag}`));
