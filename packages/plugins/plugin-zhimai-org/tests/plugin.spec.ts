@@ -1252,4 +1252,232 @@ describe("@zhimai/plugin-org", () => {
     });
     expect(inProgress.error).toContain("currently in progress");
   });
+
+  it("exposes desensitized flow-detail data and enforces active org-admin RBAC on desktop flow-confirm and flow-deliver actions", async () => {
+    const { harness, runTool } = await setupHarness();
+
+    await runTool("zhimai_admin_bootstrap", {
+      __mcpCallerUserId: "founder-admin",
+      __mcpCallerIsAdmin: true,
+    });
+
+    await runTool("zhimai_flow_install", {
+      version: "v1",
+      plans: [
+        {
+          scene: "desktop-review-flow",
+          name: "桌面端实时核验流程",
+          steps: [
+            {
+              code: "G01",
+              name: "财务主管核验",
+              mode: "gate",
+              role: "finance",
+              roleName: "财务主管",
+              options: ["通过", "退回", "转人工"],
+              branches: { 转人工: "$manual" },
+            },
+          ],
+        },
+      ],
+    });
+
+    const started = await runTool("zhimai_flow_start", {
+      scene: "desktop-review-flow",
+      materials: { 支付单号: "PAY-SECRET-999", 核准分: "66000", 备注: "桌面端核验演示" },
+    });
+    expect(started.error).toBeUndefined();
+    const caseInfo = (started.data as { case: { id: string; rev: number; state: string } }).case;
+    expect(caseInfo.state).toBe("review");
+
+    // 1) `flow-detail` returns desensitized view (never leaks raw materials/amounts/draftContext) and enforces company scope.
+    const detail = await harness.getData<{
+      case: { id: string; state: string; rev: number };
+      currentStep: { code: string; options: string[] } | null;
+      steps: unknown[];
+      draftContext?: unknown;
+    }>("flow-detail", { companyId: COMPANY_A, caseId: caseInfo.id });
+    expect(detail.case.id).toBe(caseInfo.id);
+    expect(detail.currentStep?.code).toBe("G01");
+    expect(detail.draftContext).toBeUndefined();
+    expect(JSON.stringify(detail)).not.toContain("PAY-SECRET-999");
+    expect(JSON.stringify(detail)).not.toContain("66000");
+
+    await expect(
+      harness.getData("flow-detail", { companyId: COMPANY_B, caseId: caseInfo.id }),
+    ).rejects.toThrow(/not found/);
+
+    // 2) Agent actor MUST be rejected on `flow-confirm` & `feishu-sync-due`!
+    await expect(
+      harness.performAction(
+        "flow-confirm",
+        {
+          companyId: COMPANY_A,
+          caseId: caseInfo.id,
+          expectedRev: caseInfo.rev,
+          decision: "通过",
+          proof: "Agent 越权审批尝试",
+        },
+        { actor: { type: "agent", agentId: "agent-rogue", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/Only an authenticated board user/);
+
+    await expect(
+      harness.performAction(
+        "feishu-sync-due",
+        { companyId: COMPANY_A },
+        { actor: { type: "agent", agentId: "agent-rogue", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/Only an authenticated board user/);
+
+    // 3) Non-admin user MUST be rejected!
+    await expect(
+      harness.performAction(
+        "flow-confirm",
+        {
+          companyId: COMPANY_A,
+          caseId: caseInfo.id,
+          expectedRev: caseInfo.rev,
+          decision: "通过",
+          proof: "非管理员审批尝试",
+        },
+        { actor: { type: "user", userId: "regular-member", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/not an active administrator/);
+
+    // 4) Hand over admin from `founder-admin` -> `successor-admin`: departed admin MUST be blocked immediately!
+    const handover = await runTool("zhimai_admin_handover", {
+      fromUserId: "founder-admin",
+      toUserId: "successor-admin",
+      __mcpCallerUserId: "founder-admin",
+      __mcpCallerIsAdmin: true,
+    });
+    expect(handover.error).toBeUndefined();
+
+    await expect(
+      harness.performAction(
+        "flow-confirm",
+        {
+          companyId: COMPANY_A,
+          caseId: caseInfo.id,
+          expectedRev: caseInfo.rev,
+          decision: "通过",
+          proof: "离职原管理员试图继续审批",
+        },
+        { actor: { type: "user", userId: "founder-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/not an active administrator/);
+
+    // 5) Cross-company mismatch MUST be rejected even for an active admin!
+    await expect(
+      harness.performAction(
+        "flow-confirm",
+        {
+          companyId: COMPANY_B,
+          caseId: caseInfo.id,
+          expectedRev: caseInfo.rev,
+          decision: "通过",
+          proof: "跨公司伪造提交",
+        },
+        { actor: { type: "user", userId: "successor-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/Cross-company mismatch|not an active administrator/);
+
+    // P1-3 & P2-4 regressions: flow-confirm rejects non-numeric expectedRev, oversized proof, and sensitive proof leaks!
+    await expect(
+      harness.performAction(
+        "flow-confirm",
+        {
+          companyId: COMPANY_A,
+          caseId: caseInfo.id,
+          expectedRev: "" as unknown as number,
+          decision: "通过",
+          proof: "合法脱敏核验说明。",
+        },
+        { actor: { type: "user", userId: "successor-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/expectedRev must be a non-negative integer/);
+
+    await expect(
+      harness.performAction(
+        "flow-confirm",
+        {
+          companyId: COMPANY_A,
+          caseId: caseInfo.id,
+          expectedRev: caseInfo.rev,
+          decision: "通过",
+          proof: "核验已收到 ¥66000 退款，同意放行。",
+        },
+        { actor: { type: "user", userId: "successor-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/sensitive data guard/);
+
+    await expect(
+      harness.performAction(
+        "flow-confirm",
+        {
+          companyId: COMPANY_A,
+          caseId: caseInfo.id,
+          expectedRev: caseInfo.rev,
+          decision: "通过",
+          proof: "长".repeat(2001),
+        },
+        { actor: { type: "user", userId: "successor-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/5\.\.2000 characters/);
+
+    // 6) Active successor admin confirms gate via desktop action -> advances to `done`, idempotent replay works!
+    const confirmed = await harness.performAction<{
+      case: { id: string; state: string; rev: number };
+      steps: Array<{ stepCode: string; kind: string }>;
+    }>(
+      "flow-confirm",
+      {
+        companyId: COMPANY_A,
+        caseId: caseInfo.id,
+        expectedRev: caseInfo.rev,
+        decision: "通过",
+        proof: "接任管理员已完成凭证复核，确认放行。",
+        idempotencyKey: "desktop-confirm-1",
+      },
+      { actor: { type: "user", userId: "successor-admin", companyId: COMPANY_A } },
+    );
+    expect(confirmed.case.state).toBe("done");
+    expect(confirmed.steps.some((s) => s.stepCode === "G01" && s.kind === "confirmed")).toBe(true);
+
+    const replayedConfirm = await harness.performAction<{
+      case: { state: string };
+      idempotentReplay?: boolean;
+    }>(
+      "flow-confirm",
+      {
+        companyId: COMPANY_A,
+        caseId: caseInfo.id,
+        expectedRev: caseInfo.rev,
+        decision: "通过",
+        proof: "接任管理员已完成凭证复核，确认放行。",
+        idempotencyKey: "desktop-confirm-1",
+      },
+      { actor: { type: "user", userId: "successor-admin", companyId: COMPANY_A } },
+    );
+    expect(replayedConfirm.idempotentReplay).toBe(true);
+
+    // 7) Active successor admin accepts delivery via `flow-deliver`!
+    const delivered = await harness.performAction<{
+      case: { delivery: { decision: string; actor: string } | null };
+    }>(
+      "flow-deliver",
+      {
+        companyId: COMPANY_A,
+        caseId: caseInfo.id,
+        expectedRev: confirmed.case.rev,
+        decision: "accept",
+        proof: "桌面工作台验收完成，结论已归档。",
+        idempotencyKey: "desktop-deliver-1",
+      },
+      { actor: { type: "user", userId: "successor-admin", companyId: COMPANY_A } },
+    );
+    expect(delivered.case.delivery?.decision).toBe("accept");
+    expect(delivered.case.delivery?.actor).toBe("successor-admin");
+  });
 });

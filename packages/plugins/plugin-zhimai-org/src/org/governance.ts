@@ -83,12 +83,18 @@ export class OrgGovernanceService {
     return this.registerAdmin(companyId, cleanUser, "admin");
   }
 
-  async assertActiveAdmin(companyId: string, userId: string): Promise<void> {
+  async isActiveAdmin(companyId: string, userId: string): Promise<boolean> {
+    const cleanUser = userId.trim();
+    if (!cleanUser) return false;
     const rows = await this.ctx.db.query<{ status: string }>(
       `SELECT status FROM ${tbl(this.ctx, "org_admins")} WHERE company_id = $1 AND user_id = $2`,
-      [companyId, userId],
+      [companyId, cleanUser],
     );
-    if (!rows[0] || rows[0].status !== "active") {
+    return rows[0]?.status === "active";
+  }
+
+  async assertActiveAdmin(companyId: string, userId: string): Promise<void> {
+    if (!(await this.isActiveAdmin(companyId, userId))) {
       throw new Error(`User "${userId}" is not an active administrator of company ${companyId}`);
     }
   }

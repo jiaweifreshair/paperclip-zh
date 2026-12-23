@@ -1115,8 +1115,14 @@ export class FlowEngine {
         if (!allowedOptions.includes(decision)) {
           throw new Error(`Decision must be one of: ${allowedOptions.join(", ")}`);
         }
-        if (proof.length < 5) {
-          throw new Error("Gate confirmation requires a verifiable proof note (at least 5 characters).");
+        if (proof.length < 5 || proof.length > 2000) {
+          throw new Error("Gate confirmation requires a verifiable proof note (5..2000 characters).");
+        }
+        const confirmProofLeak = detectSensitiveLeak(proof);
+        if (confirmProofLeak) {
+          throw new Error(
+            `Confirmation proof rejected by sensitive data guard (${confirmProofLeak}). Remove secrets, raw amounts, or account IDs.`,
+          );
         }
 
         let nextIndex = row.nextIndex + 1;
@@ -1336,8 +1342,14 @@ export class FlowEngine {
         throw new Error("Manual-transfer branches cannot be accepted as automated flow delivery.");
       }
       const proof = input.proof.trim();
-      if (proof.length < 5) {
-        throw new Error("Delivery decision requires a verifiable proof note (at least 5 characters).");
+      if (proof.length < 5 || proof.length > 2000) {
+        throw new Error("Delivery decision requires a verifiable proof note (5..2000 characters).");
+      }
+      const deliveryProofLeak = detectSensitiveLeak(proof);
+      if (deliveryProofLeak) {
+        throw new Error(
+          `Delivery proof rejected by sensitive data guard (${deliveryProofLeak}). Remove secrets, raw amounts, or account IDs.`,
+        );
       }
 
       const nowIso = new Date(this.now()).toISOString();

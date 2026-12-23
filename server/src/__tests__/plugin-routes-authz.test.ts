@@ -1081,6 +1081,84 @@ describe("plugin tool and bridge authz", () => {
     });
   });
 
+  it("strips spoofed params.companyId on omitted-company admin data bridge calls (P1-1)", async () => {
+    readyPlugin();
+    const call = vi.fn().mockResolvedValue({ ok: true });
+    const { app } = await createApp(
+      boardActor({
+        userId: "inst-admin-1",
+        isInstanceAdmin: true,
+        companyIds: [],
+      }),
+      {},
+      { bridgeDeps: { workerManager: { call } } },
+    );
+
+    const res = await request(app)
+      .post(`/api/plugins/${pluginId}/data/flows`)
+      .send({ params: { companyId: companyB, scene: "refund" } });
+
+    expect(res.status).toBe(200);
+    expect(call).toHaveBeenCalledWith(pluginId, "getData", {
+      key: "flows",
+      companyId: null,
+      params: { scene: "refund" },
+      renderEnvironment: null,
+    });
+  });
+
+  it("allows active viewer memberships on read-only /data/:key while blocking /actions/:key (P1-2)", async () => {
+    readyPlugin();
+    const call = vi.fn().mockResolvedValue({ definitions: [], cases: [] });
+    const viewer = boardActor({
+      userId: "viewer-1",
+      isInstanceAdmin: false,
+      companyIds: [companyA],
+      memberships: [{ companyId: companyA, membershipRole: "viewer", status: "active" }],
+    });
+    const { app } = await createApp(viewer, {}, { bridgeDeps: { workerManager: { call } } });
+
+    const dataRes = await request(app)
+      .post(`/api/plugins/${pluginId}/data/flows`)
+      .send({ companyId: companyA, params: {} });
+
+    expect(dataRes.status).toBe(200);
+    expect(call).toHaveBeenCalledTimes(1);
+
+    const actionRes = await request(app)
+      .post(`/api/plugins/${pluginId}/actions/flow-confirm`)
+      .send({ companyId: companyA, params: { caseId: "c1" } });
+
+    expect(actionRes.status).toBe(403);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("redacts sensitive performAction request bodies from HTTP 502 error context logs (P1-3)", async () => {
+    readyPlugin();
+    const call = vi.fn().mockRejectedValue(new Error("Delivery proof rejected by sensitive data guard"));
+    const captured: Array<{ context: any; body: unknown }> = [];
+    const { app } = await createApp(boardActor(), {}, {
+      bridgeDeps: { workerManager: { call } },
+      captureJsonContext: (context, body) => {
+        captured.push({ context, body });
+      },
+    });
+
+    const res = await request(app)
+      .post(`/api/plugins/${pluginId}/actions/flow-deliver`)
+      .send({
+        companyId: companyA,
+        params: { caseId: "c1", proof: "SECRET_BANK_CARD_6222021234567890" },
+      });
+
+    expect(res.status).toBe(502);
+    expect(captured.at(-1)?.context?.reqBody).toEqual({
+      companyId: companyA,
+      redacted: true,
+    });
+    expect(JSON.stringify(captured.at(-1)?.context)).not.toContain("SECRET_BANK_CARD_6222021234567890");
+  });
+
   it("reports WORKER_UNAVAILABLE when no worker is registered for the plugin", async () => {
     readyPlugin();
     const message = `No worker registered for plugin "${pluginId}"`;

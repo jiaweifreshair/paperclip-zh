@@ -772,7 +772,11 @@ export function pluginRoutes(
       })));
   }
 
-  function assertPluginBridgeScope(req: Request, companyId: unknown): string | undefined {
+  function assertPluginBridgeScope(
+    req: Request,
+    companyId: unknown,
+    opts: { readOnly?: boolean } = {},
+  ): string | undefined {
     if (companyId === undefined || companyId === null) {
       assertInstanceAdmin(req);
       return undefined;
@@ -780,8 +784,54 @@ export function pluginRoutes(
     if (typeof companyId !== "string" || companyId.trim().length === 0) {
       throw badRequest('"companyId" must be a non-empty string when provided');
     }
-    assertCompanyAccess(req, companyId);
-    return companyId;
+    const cleanCompanyId = companyId.trim();
+    if (!opts.readOnly) {
+      assertCompanyAccess(req, cleanCompanyId);
+      return cleanCompanyId;
+    }
+    // Read-only bridge calls (`POST /data/:key`, `POST /bridge/data`) use POST solely
+    // to transport JSON params; allow active read-only `viewer` memberships while still
+    // enforcing company access, active status, and scoped board_key restrictions.
+    assertBoardOrgAccess(req);
+    if (req.actor.type === "board" && req.actor.source !== "local_implicit") {
+      if (req.actor.source === "board_key") {
+        if (req.actor.keyCompanyId && req.actor.keyCompanyId !== cleanCompanyId) {
+          throw forbidden("Board API key is scoped to another company", {
+            code: "company_scope_denied",
+          });
+        }
+        if (req.actor.keyScopes) {
+          const hasChannelRestriction = Array.isArray(req.actor.keyScopes.channels);
+          const actionsList = req.actor.keyScopes.actions;
+          const allowsWildcardAction =
+            Array.isArray(actionsList) &&
+            actionsList.some((action) => action.trim() === "*");
+          if (hasChannelRestriction || (Array.isArray(actionsList) && !allowsWildcardAction)) {
+            throw forbidden("Scoped board API key cannot access unrestricted company routes", {
+              code: "scope_denied",
+            });
+          }
+        }
+      }
+      if (!hasCompanyAccess(req, cleanCompanyId)) {
+        throw forbidden("User does not have access to this company");
+      }
+      if (!req.actor.isInstanceAdmin && Array.isArray(req.actor.memberships)) {
+        const membership = req.actor.memberships.find((item) => item.companyId === cleanCompanyId);
+        if (!membership || membership.status !== "active") {
+          throw forbidden("User does not have active company access");
+        }
+      }
+    }
+    return cleanCompanyId;
+  }
+
+  function sanitizeBridgeDataParams(
+    params: Record<string, unknown> | undefined,
+  ): Record<string, unknown> {
+    if (!params || typeof params !== "object" || Array.isArray(params)) return {};
+    const { companyId: _ignored, ...rest } = params;
+    return rest;
   }
 
   function requirePluginConfigCompanyId(req: Request, companyId: unknown): string {
@@ -1417,6 +1467,13 @@ export function pluginRoutes(
     metadata: Record<string, unknown>,
   ): void {
     const rootError = err instanceof Error ? err : new Error(String(err));
+    const safeReqBody =
+      metadata.bridgeMethod === "performAction" && req.body && typeof req.body === "object"
+        ? {
+            companyId: (req.body as { companyId?: unknown }).companyId ?? null,
+            redacted: true,
+          }
+        : req.body;
     (res as any).__errorContext = {
       error: {
         message: bridgeError.message,
@@ -1430,7 +1487,7 @@ export function pluginRoutes(
       },
       method: req.method,
       url: req.originalUrl,
-      reqBody: req.body,
+      reqBody: safeReqBody,
       reqParams: req.params,
       reqQuery: req.query,
     };
@@ -1504,7 +1561,7 @@ export function pluginRoutes(
       return;
     }
 
-    const companyId = assertPluginBridgeScope(req, body.companyId);
+    const companyId = assertPluginBridgeScope(req, body.companyId, { readOnly: true });
 
     try {
       const result = await bridgeDeps.workerManager.call(
@@ -1512,8 +1569,8 @@ export function pluginRoutes(
         "getData",
         {
           key: body.key,
-          ...(companyId ? { companyId } : {}),
-          params: body.params ?? {},
+          companyId: companyId ?? null,
+          params: sanitizeBridgeDataParams(body.params),
           renderEnvironment: body.renderEnvironment ?? null,
         },
       );
@@ -1691,7 +1748,7 @@ export function pluginRoutes(
       renderEnvironment?: PluginLauncherRenderContextSnapshot | null;
     } | undefined;
 
-    const companyId = assertPluginBridgeScope(req, body?.companyId);
+    const companyId = assertPluginBridgeScope(req, body?.companyId, { readOnly: true });
 
     try {
       const result = await bridgeDeps.workerManager.call(
@@ -1699,8 +1756,8 @@ export function pluginRoutes(
         "getData",
         {
           key,
-          ...(companyId ? { companyId } : {}),
-          params: body?.params ?? {},
+          companyId: companyId ?? null,
+          params: sanitizeBridgeDataParams(body?.params),
           renderEnvironment: body?.renderEnvironment ?? null,
         },
       );

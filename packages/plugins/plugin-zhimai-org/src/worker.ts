@@ -368,29 +368,145 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       });
 
       ctx.data.register("flows", async (params) => {
-        const companyId = String(params.companyId ?? "");
+        const companyId = String(params.companyId ?? "").trim();
         if (!companyId) throw new Error("companyId is required");
-        const listed = await flows.listFlows(companyId);
+        const listed = await flows.listFlows(companyId, {
+          scene: typeof params.scene === "string" ? params.scene : undefined,
+          state: typeof params.state === "string" ? params.state : undefined,
+          limit: typeof params.limit === "number" ? params.limit : undefined,
+        });
         return {
           definitions: listed.definitions,
           cases: listed.cases.map(sanitizeCaseSummary),
         };
       });
 
+      ctx.data.register("flow-detail", async (params) => {
+        const companyId = String(params.companyId ?? "").trim();
+        const caseId = String(params.caseId ?? "").trim();
+        if (!companyId) throw new Error("companyId is required");
+        if (!caseId) throw new Error("caseId is required");
+        const view = await flows.readCase(companyId, caseId);
+        // Strictly desensitized projection — omit draftContext for read-only UI inspection.
+        const safe = sanitizeCaseView(view);
+        return {
+          case: safe.case,
+          currentStep: safe.currentStep,
+          latestHandoff: safe.latestHandoff,
+          steps: safe.steps,
+        };
+      });
+
       ctx.data.register("events", async (params) => {
-        const companyId = String(params.companyId ?? "");
+        const companyId = String(params.companyId ?? "").trim();
         if (!companyId) throw new Error("companyId is required");
         return events.poll(companyId, Number(params.afterSeq ?? 0), Number(params.limit ?? 50));
       });
 
+      const assertBoardActionAdmin = async (
+        params: Record<string, unknown>,
+        actorCtx: { actor?: { type?: string; userId?: string | null; companyId?: string | null }; companyId?: string | null } | undefined,
+        actionName: string,
+      ): Promise<{ companyId: string; userId: string }> => {
+        if (actorCtx?.actor?.type !== "user") {
+          throw new Error(`Only an authenticated board user can execute ${actionName}.`);
+        }
+        const userId = actorCtx.actor.userId?.trim() ?? "";
+        if (!userId) {
+          throw new Error(`Verified userId is required for ${actionName}.`);
+        }
+        const hostCompanyId = (actorCtx.companyId ?? actorCtx.actor.companyId ?? "").trim();
+        if (!hostCompanyId) {
+          throw new Error(`Host-authorized companyId is required for ${actionName}.`);
+        }
+        const paramCompanyId = typeof params.companyId === "string" ? params.companyId.trim() : "";
+        if (paramCompanyId && paramCompanyId !== hostCompanyId) {
+          throw new Error(`Cross-company mismatch rejected for ${actionName}.`);
+        }
+        const companyId = hostCompanyId;
+        await governance.assertActiveAdmin(companyId, userId);
+        return { companyId, userId };
+      };
+
+      ctx.actions.register("flow-confirm", async (params, actorCtx) => {
+        const { companyId, userId } = await assertBoardActionAdmin(params, actorCtx, "flow-confirm");
+        const caseId = typeof params.caseId === "string" ? params.caseId.trim() : "";
+        const expectedRev = params.expectedRev;
+        const decision = typeof params.decision === "string" ? params.decision.trim() : "";
+        const proof = typeof params.proof === "string" ? params.proof.trim() : "";
+        const idempotencyKey =
+          typeof params.idempotencyKey === "string" ? params.idempotencyKey.trim() : undefined;
+        if (!caseId) throw new Error("caseId is required");
+        if (typeof expectedRev !== "number" || !Number.isInteger(expectedRev) || expectedRev < 0) {
+          throw new Error("expectedRev must be a non-negative integer");
+        }
+        if (proof.length < 5 || proof.length > 2000) {
+          throw new Error("proof must be 5..2000 characters");
+        }
+        const view = await flows.submitStep(companyId, {
+          caseId,
+          expectedRev,
+          action: "confirm",
+          decision,
+          proof,
+          idempotencyKey: idempotencyKey || undefined,
+          caller: {
+            userId,
+            isAdmin: true,
+          },
+        });
+        const safe = sanitizeCaseView(view);
+        return {
+          case: safe.case,
+          currentStep: safe.currentStep,
+          latestHandoff: safe.latestHandoff,
+          steps: safe.steps,
+          ...(safe.idempotentReplay ? { idempotentReplay: true } : {}),
+        };
+      });
+
+      ctx.actions.register("flow-deliver", async (params, actorCtx) => {
+        const { companyId, userId } = await assertBoardActionAdmin(params, actorCtx, "flow-deliver");
+        const caseId = typeof params.caseId === "string" ? params.caseId.trim() : "";
+        const expectedRev = params.expectedRev;
+        const decision = typeof params.decision === "string" ? params.decision.trim() : "";
+        const proof = typeof params.proof === "string" ? params.proof.trim() : "";
+        const idempotencyKey =
+          typeof params.idempotencyKey === "string" ? params.idempotencyKey.trim() : undefined;
+        if (!caseId) throw new Error("caseId is required");
+        if (typeof expectedRev !== "number" || !Number.isInteger(expectedRev) || expectedRev < 0) {
+          throw new Error("expectedRev must be a non-negative integer");
+        }
+        if (proof.length < 5 || proof.length > 2000) {
+          throw new Error("proof must be 5..2000 characters");
+        }
+        if (decision !== "accept" && decision !== "return") {
+          throw new Error("decision must be accept or return");
+        }
+        const view = await flows.decideDelivery(companyId, {
+          caseId,
+          expectedRev,
+          decision,
+          proof,
+          actor: userId,
+          idempotencyKey: idempotencyKey || undefined,
+          caller: {
+            userId,
+            isAdmin: true,
+          },
+        });
+        const safe = sanitizeCaseView(view);
+        return {
+          case: safe.case,
+          currentStep: safe.currentStep,
+          latestHandoff: safe.latestHandoff,
+          steps: safe.steps,
+          ...(safe.idempotentReplay ? { idempotentReplay: true } : {}),
+        };
+      });
+
       ctx.actions.register("feishu-sync-due", async (params, actorCtx) => {
-        if (actorCtx?.actor?.type === "agent") {
-          throw new Error("Agents cannot trigger bulk Feishu sync actions directly.");
-        }
-        const companyId = typeof params.companyId === "string" ? params.companyId.trim() : "";
-        if (!companyId) {
-          throw new Error("companyId is required for feishu-sync-due");
-        }
+        const { companyId } = await assertBoardActionAdmin(params, actorCtx, "feishu-sync-due");
         const results = await feishu.syncDue(companyId);
         return { syncedCount: results.length };
       });
