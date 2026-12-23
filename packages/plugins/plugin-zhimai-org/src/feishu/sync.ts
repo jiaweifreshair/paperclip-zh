@@ -588,7 +588,7 @@ export class FeishuSyncService {
           companyId,
           title: `[飞书知识源] ${title}`,
           description: `由 @zhimai/plugin-org 托管的飞书知识同步源（sourceKey=${sourceKey}, sourceId=${sourceId}）。最新核验版本已写入附件文档供 LLM Wiki 自动蒸馏。`,
-          status: "in_progress",
+          status: "todo",
           priority: "low",
           originKind,
           originId: sourceId,

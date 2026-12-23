@@ -879,6 +879,9 @@ describe("@zhimai/plugin-org", () => {
     ctx.issues = {
       ...ctx.issues,
       create: async (input: Record<string, unknown>) => {
+        if (input.status === "in_progress" && !input.assigneeAgentId) {
+          throw new Error("in_progress issues require an assignee");
+        }
         const id = `issue-${createdIssues.length + 1}`;
         createdIssues.push({ id, ...input });
         return { id };
@@ -1122,8 +1125,15 @@ describe("@zhimai/plugin-org", () => {
       ...ctx.issues,
       list: async (filter: { originId?: string }) =>
         wikiIssues.filter((i) => !filter.originId || i.originId === filter.originId),
-      create: async (input: { originId?: string }) => {
-        const rec = { id: `wiki-issue-${wikiIssues.length + 1}`, originId: String(input.originId ?? ""), status: "in_progress" };
+      create: async (input: { originId?: string; status?: string; assigneeAgentId?: string }) => {
+        if (input.status === "in_progress" && !input.assigneeAgentId) {
+          throw new Error("in_progress issues require an assignee");
+        }
+        const rec = {
+          id: `wiki-issue-${wikiIssues.length + 1}`,
+          originId: String(input.originId ?? ""),
+          status: String(input.status ?? "todo"),
+        };
         wikiIssues.push(rec);
         return rec;
       },
