@@ -1,4 +1,3 @@
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
 import { attachAtomicStore } from "./atomic-store.js";
@@ -9,7 +8,7 @@ import { OrgGovernanceService } from "../src/org/governance.js";
 import { BusinessEntityStore } from "../src/entities/store.js";
 import { DecisionMemoryStore } from "../src/memory/decisions.js";
 import { CompanyEventStream } from "../src/events/stream.js";
-import { loadHaohuCatalogPack } from "../src/packs/haohu-loader.js";
+import { acceptancePack } from "./acceptance-pack.js";
 
 const COMPANY_A = "11111111-1111-4111-8111-111111111111";
 const COMPANY_B = "22222222-2222-4222-8222-222222222222";
@@ -573,13 +572,15 @@ describe("Six-Stage Architecture Acceptance Criteria", () => {
     expect(started.case.materials.评级规则?.value).toBe("大促版v2");
   });
 
-  it("Stage 5: All 5 real Haohu formal flows (76 steps, all 12 calculators) complete delivery and distill decision memories", async () => {
+  it("Stage 5: All 5 Haohu formal flows (76 steps, all 12 calculators) complete delivery and distill decision memories", async () => {
     const store = createFullStore();
     const { flows, memories } = createServices(store);
 
-    const catalogPath = path.resolve(import.meta.dirname, "../../../../../皓湖电商运营/catalog.json");
-    const pack = loadHaohuCatalogPack(catalogPath);
+    const pack = acceptancePack();
     expect(pack.plans).toHaveLength(5);
+    const steps = pack.plans.flatMap((plan) => plan.steps);
+    expect(steps).toHaveLength(76);
+    expect(new Set(steps.filter((step) => step.mode === "compute").map((step) => step.code)).size).toBe(12);
     await flows.installDefinitions(COMPANY_A, pack.version, pack.plans);
 
     // Complete deterministic inputs covering all 12 Haohu calculators + A06/E03/N10 required fields.

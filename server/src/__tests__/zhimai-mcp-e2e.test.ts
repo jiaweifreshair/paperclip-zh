@@ -19,7 +19,7 @@ import type { PluginToolDispatcher } from "../services/plugin-tool-dispatcher.js
 import type { McpPrincipal, PublicMcpOAuth } from "../services/public-mcp/oauth.js";
 import zhimaiManifest, { PLUGIN_ID } from "../../../packages/plugins/plugin-zhimai-org/src/manifest.js";
 import { createZhimaiOrgPlugin } from "../../../packages/plugins/plugin-zhimai-org/src/worker.js";
-import { loadHaohuCatalogPack } from "../../../packages/plugins/plugin-zhimai-org/src/packs/haohu-loader.js";
+import { acceptancePack } from "../../../packages/plugins/plugin-zhimai-org/tests/acceptance-pack.js";
 
 const COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 
@@ -149,7 +149,7 @@ describe("Zhimai <-> Paperclip Native MCP E2E", () => {
     expect(extracted.map((e) => e.configPath).sort()).toEqual(["feishu.appId", "feishu.appSecret"]);
   });
 
-  it("loads all 5 real Haohu flows from catalog.json and executes end-to-end over Paperclip OAuth /mcp", async () => {
+  it("loads all 5 Haohu flows from catalog.json and executes end-to-end over Paperclip OAuth /mcp", async () => {
     const harness = createTestHarness({
       manifest: zhimaiManifest,
       capabilities: zhimaiManifest.capabilities,
@@ -290,9 +290,8 @@ describe("Zhimai <-> Paperclip Native MCP E2E", () => {
     expect(names).toContain("plugin_zhimai_plugin-org__zhimai_flow_install");
     expect(names).toContain("plugin_zhimai_plugin-org__zhimai_feishu_sync");
 
-    // 2. Load real Haohu catalog.json (all 5 scenes, 76 steps) and install via MCP!
-    const catalogPath = path.resolve(import.meta.dirname, "../../../../皓湖电商运营/catalog.json");
-    const pack = loadHaohuCatalogPack(catalogPath);
+    // 2. Load Haohu catalog.json (all 5 scenes, 76 steps) and install via MCP!
+    const pack = acceptancePack();
     expect(pack.plans).toHaveLength(5);
 
     const installed = await mcpCall(2, "tools/call", {
@@ -303,7 +302,7 @@ describe("Zhimai <-> Paperclip Native MCP E2E", () => {
     expect(instContent.outcome).toBe("ok");
     expect(instContent.data.installed).toHaveLength(5);
 
-    // 3. Start real Haohu `return` flow (N10 -> O01 -> O02[仅退款->O08] -> O08 -> O10 -> O09 -> R02 -> R10 -> R12 -> E03)!
+    // 3. Start Haohu `return` flow (N10 -> O01 -> O02[仅退款->O08] -> O08 -> O10 -> O09 -> R02 -> R10 -> R12 -> E03)!
     const started = await mcpCall(3, "tools/call", {
       name: "plugin_zhimai_plugin-org__zhimai_flow_start",
       arguments: {

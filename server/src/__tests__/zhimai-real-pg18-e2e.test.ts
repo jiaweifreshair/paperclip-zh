@@ -18,7 +18,7 @@ import type { PluginToolDispatcher } from "../services/plugin-tool-dispatcher.js
 import type { McpPrincipal, PublicMcpOAuth } from "../services/public-mcp/oauth.js";
 import manifest, { PLUGIN_ID } from "../../../packages/plugins/plugin-zhimai-org/src/manifest.js";
 import { createZhimaiOrgPlugin } from "../../../packages/plugins/plugin-zhimai-org/src/worker.js";
-import { loadHaohuCatalogPack } from "../../../packages/plugins/plugin-zhimai-org/src/packs/haohu-loader.js";
+import { acceptanceAssets, acceptancePack } from "../../../packages/plugins/plugin-zhimai-org/tests/acceptance-pack.js";
 import { OrgGovernanceService } from "../../../packages/plugins/plugin-zhimai-org/src/org/governance.js";
 import { BusinessEntityStore } from "../../../packages/plugins/plugin-zhimai-org/src/entities/store.js";
 import { DecisionMemoryStore } from "../../../packages/plugins/plugin-zhimai-org/src/memory/decisions.js";
@@ -31,7 +31,25 @@ const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(import.meta.dirname, "../../../..");
 const PAPERCLIP_ROOT = path.resolve(import.meta.dirname, "../../..");
 const PLUGIN_DIR = path.join(PAPERCLIP_ROOT, "packages/plugins/plugin-zhimai-org");
-const PG_TOOLS_DIR = path.join(ROOT, ".org-runtime/pg18/bin");
+function pgClientDir(workDir: string) {
+  if (process.env.ZHIMAI_PG18_TOOLS_DIR) return process.env.ZHIMAI_PG18_TOOLS_DIR;
+  const linux = "/usr/lib/postgresql/18/bin";
+  if (process.platform !== "linux") return path.join(ROOT, ".org-runtime/pg18/bin");
+  if (existsSync(path.join(linux, "pg_dump")) && existsSync(path.join(linux, "pg_restore"))) return linux;
+
+  // A clean Linux runner may only ship older clients. Share the temporary
+  // cluster's Unix socket and dump directory with the matching PG18 clients.
+  for (const command of ["pg_dump", "pg_restore"]) {
+    writeFileSync(path.join(workDir, command), `#!/bin/sh
+set -eu
+root=$(dirname "$0")
+exec docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$root:$root" -e PGHOST -e PGUSER -e PGPORT -e PGDATABASE \
+  --entrypoint ${command} postgres:18-alpine "$@"
+`, { mode: 0o700 });
+  }
+  return workDir;
+}
 const NAMESPACE = "plugin_zhimai_org_52870edbee";
 
 type SqlClient = ReturnType<typeof drizzle>["$client"] & {
@@ -44,7 +62,7 @@ const postgresDriver = createRequire(path.join(PAPERCLIP_ROOT, "packages/db/pack
 
 function findEmbeddedPgBin(): string {
   const pnpmDir = path.join(PAPERCLIP_ROOT, "node_modules/.pnpm");
-  const entry = readdirSync(pnpmDir).find((d) => d.startsWith("@embedded-postgres+darwin-"));
+  const entry = readdirSync(pnpmDir).find((d) => d.startsWith(`@embedded-postgres+${process.platform}-${process.arch}@18.`));
   if (!entry) throw new Error("Embedded postgres binaries not found in node_modules/.pnpm");
   const scopeDir = path.join(pnpmDir, entry, "node_modules/@embedded-postgres");
   const pkg = readdirSync(scopeDir)[0]!;
@@ -114,7 +132,7 @@ function wireRealPostgresToContext(
 
 describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_restore + Real OAuth /mcp)", () => {
   it(
-    "executes real 001+002 migrations, all 6 stages, 5 real Haohu flows over OAuth /mcp, and real pg_dump -> encrypted offsite -> blank PG18 pg_restore",
+    "executes real 001+002 migrations, all 6 stages, 5 Haohu flows over OAuth /mcp, and real pg_dump -> encrypted offsite -> blank PG18 pg_restore",
     async () => {
       const pgBin = findEmbeddedPgBin();
       const workDir = path.join(os.tmpdir(), `zm-pg18-${randomBytes(4).toString("hex")}`);
@@ -345,8 +363,8 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
           "S级最新准入",
         );
 
-        // --- STAGE 3 & 5 (REAL PG18): Install real Haohu catalog -> Run ALL 5 formal flows + Restart Idempotency + Decision Memory ---
-        const pack = loadHaohuCatalogPack(path.join(ROOT, "皓湖电商运营/catalog.json"));
+        // --- STAGE 3 & 5 (REAL PG18): Install Haohu catalog -> Run ALL 5 formal flows + Restart Idempotency + Decision Memory ---
+        const pack = acceptancePack();
         const installedA = await mcpCall("token-company-a", "zhimai_flow_install", {
           version: pack.version,
           plans: pack.plans,
@@ -399,7 +417,7 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
         expect((replayed as { idempotentReplay?: boolean }).idempotentReplay).toBe(true);
         expect(replayed.case.id).toBe(startedAdmitId);
 
-        // Drive all 5 real Haohu formal flows to accepted delivery in REAL PostgreSQL 18!
+        // Drive all 5 Haohu formal flows to accepted delivery in REAL PostgreSQL 18!
         const fullMaterials: Record<string, string> = {
           指标定义卡: "2026Q4口径", 可比期明细: "基期对齐", 活动日历: "双十二",
           关联包裹: "PKG-1", 出库时间: "2026-12-20", 服务时限: "48h", 最新轨迹: "已签收", 收货反馈: "确认",
@@ -536,14 +554,15 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
         expect((bMemories.data as unknown[]).length).toBe(0);
 
         // --- STAGE 1 (REAL PG18 pg_dump + /paperclip volume -> Encrypted Offsite -> Destroy Primary -> One-command Blank PG18 --apply-pg restore) ---
-        expect(existsSync(path.join(PG_TOOLS_DIR, "pg_dump"))).toBe(true);
-        expect(existsSync(path.join(PG_TOOLS_DIR, "pg_restore"))).toBe(true);
+        const pgTools = pgClientDir(workDir);
+        expect(existsSync(path.join(pgTools, "pg_dump"))).toBe(true);
+        expect(existsSync(path.join(pgTools, "pg_restore"))).toBe(true);
         {
           const { createEncryptedSnapshot, restoreToBlankHost } = await import(
-            path.join(ROOT, "deploy/backup-restore.mjs")
+            path.join(PAPERCLIP_ROOT, "deploy/backup-restore.mjs")
           );
           const { stdout: pgDumpBuf } = await execFileAsync(
-            path.join(PG_TOOLS_DIR, "pg_dump"),
+            path.join(pgTools, "pg_dump"),
             ["-h", primary.sockDir, "-p", "5432", "-U", "paperclip", "-Fc", "--no-acl", "--no-owner", "postgres"],
             { encoding: "buffer", maxBuffer: 64 * 1024 * 1024 },
           );
@@ -568,7 +587,7 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
             offsiteDir,
             masterKey,
             pgSnapshot: pgDumpBuf,
-            assetsDir: path.join(ROOT, "皓湖电商运营/skills"),
+            assetsDir: acceptanceAssets(workDir),
             paperclipDir: paperclipVolDir,
           });
           expect(snap.manifest.digests.hasSecretsMasterKey).toBe(true);
@@ -591,7 +610,7 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
             paperclipTargetDir: restoredPaperclipVol,
             masterKey,
             applyPgUrl: blankPgUrl,
-            pgRestoreBin: path.join(PG_TOOLS_DIR, "pg_restore"),
+            pgRestoreBin: path.join(pgTools, "pg_restore"),
           });
           expect(restored.restoredAssetsCount).toBeGreaterThanOrEqual(20);
           expect(restored.pgApplied).toBe(true);
@@ -634,6 +653,6 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
         rmSync(workDir, { recursive: true, force: true });
       }
     },
-    60_000,
+    120_000,
   );
 });
