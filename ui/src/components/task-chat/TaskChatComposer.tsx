@@ -1324,6 +1324,7 @@ export function TaskChatComposer({
       {takeoverVisible && takeover ? (
         <section
           data-testid="task-chat-composer-takeover"
+          data-task-chat-takeover=""
           className={cn(
             "relative rounded-xl border border-border bg-card p-(--sz-18px) shadow-sm",
             onWelcomeChoicesRevealed && (revealChoices ? "tc-onboarding-choices" : "invisible"),

@@ -34,6 +34,16 @@ for (const surface of ["Chat", "Tasks"]) test(`long mobile approval cards scroll
   await page.route("**/api/workspace-preferences/me", route => route.fulfill({
     json: { ...preferences, coordinatorWorkspaceEnabled: true },
   }));
+  // Make the delayed mobile announcement arrive while the decision is open.
+  // Otherwise a fast swipe can finish before the floating card appears.
+  const announcementTitle = "Chat with your agents in Slack";
+  await page.route("**/api/announcements/current", route => route.fulfill({ json: {
+    id: "mobile-approval-announcement",
+    eyebrow: "Introducing Slack",
+    title: announcementTitle,
+    description: "Connect your workspace to continue conversations in Slack.",
+    primaryAction: { kind: "route", label: "Connect Slack", path: "/apps" },
+  } }));
   const agent = await json(await request.post(`${base}/agents`, { data: {
     name: "Mobile review agent", adapterType: "process", adapterConfig: { command: "/usr/bin/false" },
     runtimeConfig: { heartbeat: { enabled: false, wakeOnDemand: false } },
@@ -59,6 +69,9 @@ for (const surface of ["Chat", "Tasks"]) test(`long mobile approval cards scroll
   const card = page.getByTestId("task-chat-composer-takeover");
   await card.getByText("Details", { exact: true }).tap();
   await expect(card.getByText("Detail 24:", { exact: false })).toBeAttached();
+  const announcement = page.getByText(announcementTitle, { exact: true });
+  await expect(announcement).toBeAttached();
+  await expect(announcement).toBeHidden();
   const bounds = await card.boundingBox();
   expect(bounds).toBeTruthy();
   const x = Math.round(bounds!.x + bounds!.width / 2);
@@ -89,4 +102,7 @@ for (const surface of ["Chat", "Tasks"]) test(`long mobile approval cards scroll
     return maxHeight;
   });
   expect(compactHeight).toBe("210px");
+  await action.tap();
+  await expect(card).toHaveCount(0);
+  await expect(announcement).toBeInViewport({ ratio: 1 });
 });

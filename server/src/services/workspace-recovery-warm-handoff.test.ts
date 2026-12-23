@@ -482,13 +482,16 @@ describe("automatic retained workspace recovery", () => {
   }, 40_000);
 
   it("wakes physical preservation from HTTP Retry before passive history without replaying the provider", async () => {
-    for (let index = 0; index < 5; index++) {
+    // Each history entry has its own company, lease and workspace. Prepare
+    // them together and settle every write before starting the worker.
+    const history = await Promise.allSettled(Array.from({ length: 5 }, async (_, index) => {
       const old = await seed();
       await recoverRetainedWorkspace(old.input);
       await db.update(issueRecoveryActions).set({
         id: `00000000-000${index}-4000-8000-${randomUUID().slice(-12)}`,
       }).where(eq(issueRecoveryActions.id, old.actionId));
-    }
+    }));
+    for (const result of history) if (result.status === "rejected") throw result.reason;
     const f = await seed();
     await adoptSystemRecovery(db, f);
     const before = await action(f.actionId);

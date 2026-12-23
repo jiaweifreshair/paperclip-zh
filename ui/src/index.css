@@ -3841,6 +3841,11 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
 .announcement-well {
   animation: announcement-enter var(--motion-duration-fast) var(--motion-ease-standard) both;
 }
+/* Keep mobile decisions reachable. The announcement returns when the card
+   closes, without recording a dismissal or affecting the desktop sidebar. */
+.paperclip-app-shell:has([data-task-chat-takeover]) .announcement-well[data-placement="floating"] {
+  display: none;
+}
 /* Docked in the narrow sidebar column: keep the image band compact so the
    sidebar navigation keeps most of its height. */
 .announcement-well[data-placement="sidebar"] {
