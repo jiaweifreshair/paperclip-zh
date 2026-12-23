@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { parseSync } from "oxc-parser";
 import { isUiFile, localize } from "./transform.mjs";
+
+// The standalone workbench uses node --test. The full UI suite uses Vitest.
+// Register the same assertions with the runner that discovered this file.
+const { test } = process.env.VITEST ? await import("vitest") : await import("node:test");
 
 const dict = JSON.parse(readFileSync(new URL("../src/i18n/workbench/zh-CN.json", import.meta.url)));
 function transform(code, file = "components/Example.tsx") {
