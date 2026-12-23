@@ -6,6 +6,7 @@ import {
   sanitizeCaseView,
   type FlowDefinitionSpec,
 } from "./flows/engine.js";
+import { parseStructuredText } from "./flows/calculators.js";
 import { FeishuSyncService } from "./feishu/sync.js";
 import type { FeishuRegion, FeishuSourceType } from "./feishu/client.js";
 import { OrgGovernanceService } from "./org/governance.js";
@@ -427,6 +428,173 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         await governance.assertActiveAdmin(companyId, userId);
         return { companyId, userId };
       };
+
+      const parseSafeEntityRefs = (raw: unknown): EntityRefs | undefined => {
+        if (raw == null) return undefined;
+        if (typeof raw !== "object" || Array.isArray(raw)) {
+          throw new Error("entityRefs must be an object");
+        }
+        const rec = raw as Record<string, unknown>;
+        const out: EntityRefs = {};
+        for (const key of ["customer", "order", "product", "session"] as const) {
+          if (rec[key] == null) continue;
+          if (typeof rec[key] !== "string") {
+            throw new Error(`entityRefs.${key} must be a string`);
+          }
+          const trimmed = rec[key].trim();
+          if (trimmed.length > 128) {
+            throw new Error(`entityRefs.${key} must be <= 128 characters`);
+          }
+          if (trimmed) out[key] = trimmed;
+        }
+        return Object.keys(out).length > 0 ? out : undefined;
+      };
+
+      const parseSafeMaterials = (
+        raw: unknown,
+        rawInputText?: string,
+      ): Record<string, string> | undefined => {
+        const out: Record<string, string> = {};
+
+        if (rawInputText) {
+          const parsed = parseStructuredText(rawInputText);
+          for (const [rawKey, rawVal] of Object.entries(parsed)) {
+            const key = rawKey.trim();
+            if (!key) continue;
+            if (key.startsWith("__") || key.length > 64) {
+              throw new Error(`Invalid material field name: "${key}"`);
+            }
+            const value = rawVal.trim();
+            if (value.length > 500) {
+              throw new Error(`Material "${key}" exceeds 500 characters`);
+            }
+            if (value) out[key] = value;
+          }
+        }
+
+        if (raw != null) {
+          if (typeof raw !== "object" || Array.isArray(raw)) {
+            throw new Error("materials must be a key-value string object");
+          }
+          const entries = Object.entries(raw as Record<string, unknown>);
+          if (entries.length > 64) {
+            throw new Error("materials cannot exceed 64 fields");
+          }
+          for (const [rawKey, rawVal] of entries) {
+            const key = rawKey.trim();
+            if (!key) continue;
+            if (key.startsWith("__") || key.length > 64) {
+              throw new Error(`Invalid material field name: "${key}"`);
+            }
+            if (typeof rawVal !== "string") {
+              throw new Error(`Material "${key}" must be a string`);
+            }
+            const value = rawVal.trim();
+            if (value.length > 500) {
+              throw new Error(`Material "${key}" exceeds 500 characters`);
+            }
+            if (value) out[key] = value;
+          }
+        }
+
+        if (Object.keys(out).length > 64) {
+          throw new Error("materials cannot exceed 64 fields");
+        }
+        return Object.keys(out).length > 0 ? out : undefined;
+      };
+
+      ctx.actions.register("flow-start", async (params, actorCtx) => {
+        const { companyId } = await assertBoardActionAdmin(params, actorCtx, "flow-start");
+        const scene = typeof params.scene === "string" ? params.scene.trim() : "";
+        const version =
+          typeof params.version === "string" && params.version.trim()
+            ? params.version.trim()
+            : undefined;
+        const inputText =
+          typeof params.inputText === "string" && params.inputText.trim()
+            ? params.inputText.trim()
+            : undefined;
+        const idempotencyKey =
+          typeof params.idempotencyKey === "string" && params.idempotencyKey.trim()
+            ? params.idempotencyKey.trim()
+            : undefined;
+        if (!scene || scene.length > 64) throw new Error("scene is required (1..64 characters)");
+        if (version && version.length > 64) throw new Error("version must be <= 64 characters");
+        if (inputText && inputText.length > 8000) {
+          throw new Error("inputText must be <= 8000 characters");
+        }
+        if (idempotencyKey && idempotencyKey.length > 128) {
+          throw new Error("idempotencyKey must be <= 128 characters");
+        }
+        const entityRefs = parseSafeEntityRefs(params.entityRefs);
+        // Validate both `inputText` and `materials` through the unified cap/key guard (P1-4).
+        const materials = parseSafeMaterials(params.materials, inputText);
+        const view = await flows.startCase(companyId, {
+          scene,
+          version,
+          idempotencyKey,
+          entityRefs,
+          materials,
+          createTrackingIssue: true,
+          autoOrchestrate: true,
+          auth: { roleKeys: [], isAdmin: true },
+        });
+        const safe = sanitizeCaseView(view);
+        return {
+          case: safe.case,
+          currentStep: safe.currentStep,
+          latestHandoff: safe.latestHandoff,
+          steps: safe.steps,
+          ...(safe.idempotentReplay ? { idempotentReplay: true } : {}),
+        };
+      });
+
+      ctx.actions.register("flow-supply", async (params, actorCtx) => {
+        const { companyId, userId } = await assertBoardActionAdmin(params, actorCtx, "flow-supply");
+        const caseId = typeof params.caseId === "string" ? params.caseId.trim() : "";
+        const expectedRev = params.expectedRev;
+        const inputText =
+          typeof params.inputText === "string" && params.inputText.trim()
+            ? params.inputText.trim()
+            : undefined;
+        const idempotencyKey =
+          typeof params.idempotencyKey === "string" && params.idempotencyKey.trim()
+            ? params.idempotencyKey.trim()
+            : undefined;
+        if (!caseId) throw new Error("caseId is required");
+        if (typeof expectedRev !== "number" || !Number.isInteger(expectedRev) || expectedRev < 0) {
+          throw new Error("expectedRev must be a non-negative integer");
+        }
+        if (inputText && inputText.length > 8000) {
+          throw new Error("inputText must be <= 8000 characters");
+        }
+        if (idempotencyKey && idempotencyKey.length > 128) {
+          throw new Error("idempotencyKey must be <= 128 characters");
+        }
+        const materials = parseSafeMaterials(params.materials, inputText);
+        if (!materials) {
+          throw new Error("Supply at least one structured material field (materials or key=value inputText).");
+        }
+        const view = await flows.submitStep(companyId, {
+          caseId,
+          expectedRev,
+          action: "supply",
+          materials,
+          idempotencyKey,
+          caller: {
+            userId,
+            isAdmin: true,
+          },
+        });
+        const safe = sanitizeCaseView(view);
+        return {
+          case: safe.case,
+          currentStep: safe.currentStep,
+          latestHandoff: safe.latestHandoff,
+          steps: safe.steps,
+          ...(safe.idempotentReplay ? { idempotentReplay: true } : {}),
+        };
+      });
 
       ctx.actions.register("flow-confirm", async (params, actorCtx) => {
         const { companyId, userId } = await assertBoardActionAdmin(params, actorCtx, "flow-confirm");

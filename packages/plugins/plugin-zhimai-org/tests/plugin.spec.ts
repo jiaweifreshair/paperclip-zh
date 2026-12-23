@@ -1480,4 +1480,211 @@ describe("@zhimai/plugin-org", () => {
     expect(delivered.case.delivery?.decision).toBe("accept");
     expect(delivered.case.delivery?.actor).toBe("successor-admin");
   });
+
+  it("completes full desktop board lifecycle via flow-start -> flow-supply -> flow-confirm -> flow-deliver while rejecting __ metadata tampering and unauthorized callers", async () => {
+    const { harness, tables, runTool } = await setupHarness();
+
+    await runTool("zhimai_admin_bootstrap", {
+      __mcpCallerUserId: "ops-admin",
+      __mcpCallerIsAdmin: true,
+    });
+
+    await runTool("zhimai_flow_install", {
+      version: "v1",
+      plans: [
+        {
+          scene: "desktop-full-cycle",
+          name: "桌面端全生命周期闭环",
+          steps: [
+            {
+              code: "O09",
+              name: "退款核销核算",
+              mode: "compute",
+              role: "finance",
+              roleName: "财务复核",
+              requiredFields: ["支付单号", "退款号", "回执支付单号", "回执退款号", "核准分", "已退分", "渠道终态", "入账凭证"],
+              calculatorPack: "haohu-ecommerce-v1",
+            },
+            {
+              code: "G02",
+              name: "主管最终放行",
+              mode: "gate",
+              role: "lead",
+              roleName: "负责人",
+              options: ["通过", "退回"],
+            },
+          ],
+        },
+      ],
+    });
+
+    // Unauthorized caller & agent MUST be rejected on `flow-start`!
+    await expect(
+      harness.performAction(
+        "flow-start",
+        { companyId: COMPANY_A, scene: "desktop-full-cycle" },
+        { actor: { type: "agent", agentId: "agent-1", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/Only an authenticated board user/);
+
+    await expect(
+      harness.performAction(
+        "flow-start",
+        { companyId: COMPANY_A, scene: "desktop-full-cycle" },
+        { actor: { type: "user", userId: "non-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/not an active administrator/);
+
+    // Metadata key starting with `__` MUST be rejected in BOTH `materials` AND `inputText` (P1-4)!
+    await expect(
+      harness.performAction(
+        "flow-start",
+        {
+          companyId: COMPANY_A,
+          scene: "desktop-full-cycle",
+          materials: { __bound_sources: "{}" },
+        },
+        { actor: { type: "user", userId: "ops-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/Invalid material field name/);
+
+    await expect(
+      harness.performAction(
+        "flow-start",
+        {
+          companyId: COMPANY_A,
+          scene: "desktop-full-cycle",
+          inputText: "__bound_sources={}",
+        },
+        { actor: { type: "user", userId: "ops-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/Invalid material field name/);
+
+    // P2-2 regression: require_source flow MUST NOT be bypassed by a non-existent `entityRefs` code!
+    const defRow = tables.flow_definitions.find((d) => d.scene === "desktop-full-cycle")!;
+    defRow.require_source = true;
+    await expect(
+      harness.performAction(
+        "flow-start",
+        {
+          companyId: COMPANY_A,
+          scene: "desktop-full-cycle",
+          entityRefs: { customer: "NON-EXISTENT-CODE" },
+        },
+        { actor: { type: "user", userId: "ops-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/requires an authorized referenceSourceId/);
+    defRow.require_source = false;
+
+    // 1) Active admin starts flow with partial fields -> enters `need` state!
+    const started = await harness.performAction<{
+      case: { id: string; state: string; rev: number; materialKeys: string[] };
+      currentStep: { code: string; requiredFields: string[] } | null;
+    }>(
+      "flow-start",
+      {
+        companyId: COMPANY_A,
+        scene: "desktop-full-cycle",
+        version: "v1",
+        materials: { 支付单号: "PAY-DSK-1", 退款号: "REF-DSK-1" },
+        idempotencyKey: "desktop-start-1",
+      },
+      { actor: { type: "user", userId: "ops-admin", companyId: COMPANY_A } },
+    );
+    expect(started.case.state).toBe("need");
+    expect(started.currentStep?.code).toBe("O09");
+    expect(started.case.materialKeys).toEqual(["支付单号", "退款号"]);
+    // Response is strictly desensitized — raw payment ID NEVER leaks back to renderer!
+    expect(JSON.stringify(started)).not.toContain("PAY-DSK-1");
+
+    // 2) `flow-supply` rejects `__` key tampering & non-numeric `expectedRev`!
+    await expect(
+      harness.performAction(
+        "flow-supply",
+        {
+          companyId: COMPANY_A,
+          caseId: started.case.id,
+          expectedRev: started.case.rev,
+          materials: { __bound_sources: "tamper" },
+        },
+        { actor: { type: "user", userId: "ops-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/Invalid material field name/);
+
+    // 3) Supply remaining fields via `flow-supply` -> deterministic calculator runs & advances straight to `review` (G02)!
+    const supplied = await harness.performAction<{
+      case: { id: string; state: string; rev: number };
+      currentStep: { code: string } | null;
+      steps: Array<{ stepCode: string; kind: string }>;
+    }>(
+      "flow-supply",
+      {
+        companyId: COMPANY_A,
+        caseId: started.case.id,
+        expectedRev: started.case.rev,
+        materials: {
+          回执支付单号: "PAY-DSK-1",
+          回执退款号: "REF-DSK-1",
+          核准分: "12000",
+          已退分: "12000",
+        },
+        inputText: "渠道终态=已到账\n入账凭证=RCPT-DSK-1",
+        idempotencyKey: "desktop-supply-1",
+      },
+      { actor: { type: "user", userId: "ops-admin", companyId: COMPANY_A } },
+    );
+    expect(supplied.case.state).toBe("review");
+    expect(supplied.currentStep?.code).toBe("G02");
+    expect(supplied.steps.some((s) => s.stepCode === "O09" && s.kind === "checked")).toBe(true);
+    expect(JSON.stringify(supplied)).not.toContain("12000");
+    expect(JSON.stringify(supplied)).not.toContain("RCPT-DSK-1");
+    expect(tables.company_events.some((e) => e.event_type === "flow.materials_supplied")).toBe(true);
+
+    // P1-1 regression: calling `flow-supply` once the case moved to `review` MUST be rejected!
+    await expect(
+      harness.performAction(
+        "flow-supply",
+        {
+          companyId: COMPANY_A,
+          caseId: started.case.id,
+          expectedRev: supplied.case.rev,
+          materials: { 额外字段: "不应修改review状态" },
+        },
+        { actor: { type: "user", userId: "ops-admin", companyId: COMPANY_A } },
+      ),
+    ).rejects.toThrow(/not awaiting material supply/);
+
+    // 4) Confirm + deliver cleanly to close the full desktop loop!
+    const confirmed = await harness.performAction<{
+      case: { state: string; rev: number };
+    }>(
+      "flow-confirm",
+      {
+        companyId: COMPANY_A,
+        caseId: started.case.id,
+        expectedRev: supplied.case.rev,
+        decision: "通过",
+        proof: "财务核算结果与凭证核验一致，同意放行。",
+        idempotencyKey: "desktop-full-confirm-1",
+      },
+      { actor: { type: "user", userId: "ops-admin", companyId: COMPANY_A } },
+    );
+    expect(confirmed.case.state).toBe("done");
+
+    const delivered = await harness.performAction<{
+      case: { delivery: { decision: string; actor: string } | null };
+    }>(
+      "flow-deliver",
+      {
+        companyId: COMPANY_A,
+        caseId: started.case.id,
+        expectedRev: confirmed.case.rev,
+        decision: "accept",
+        proof: "桌面工作台完成闭环验收并归档。",
+        idempotencyKey: "desktop-full-deliver-1",
+      },
+      { actor: { type: "user", userId: "ops-admin", companyId: COMPANY_A } },
+    );
+    expect(delivered.case.delivery?.decision).toBe("accept");
+  });
 });

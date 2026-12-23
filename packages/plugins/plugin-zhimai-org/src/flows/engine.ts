@@ -863,6 +863,11 @@ export class FlowEngine {
           materials[k] = { value: v, origin: "feishu", sourceRev: src.rev, updatedAt: nowIso };
         }
       }
+      if (defRow.require_source && Object.keys(boundSources).length === 0) {
+        throw new Error(
+          `Flow "${input.scene}" requires an authorized referenceSourceId or resolvable entityRefs`,
+        );
+      }
       if (Object.keys(boundSources).length > 0) {
         materials.__bound_sources = {
           value: JSON.stringify(boundSources),
@@ -873,13 +878,16 @@ export class FlowEngine {
 
       if (input.inputText) {
         for (const [k, v] of Object.entries(parseStructuredText(input.inputText))) {
+          if (k.startsWith("__")) continue;
           materials[k] = { value: v, origin: "user", updatedAt: nowIso };
         }
       }
       if (input.materials) {
         for (const [k, v] of Object.entries(input.materials)) {
+          const cleanKey = k.trim();
           const trimmed = v.trim();
-          if (trimmed) materials[k.trim()] = { value: trimmed, origin: "user", updatedAt: nowIso };
+          if (!cleanKey || cleanKey.startsWith("__") || !trimmed) continue;
+          materials[cleanKey] = { value: trimmed, origin: "user", updatedAt: nowIso };
         }
       }
 
@@ -1068,22 +1076,23 @@ export class FlowEngine {
       let suppliedCount = 0;
       if (input.inputText) {
         for (const [k, v] of Object.entries(parseStructuredText(input.inputText))) {
+          if (k.startsWith("__")) continue;
           nextMaterials[k] = { value: v, origin: "user", stepCode: currentStep.code, updatedAt: nowIso };
           suppliedCount += 1;
         }
       }
       if (input.materials) {
         for (const [k, v] of Object.entries(input.materials)) {
+          const cleanKey = k.trim();
           const trimmed = v.trim();
-          if (trimmed) {
-            nextMaterials[k.trim()] = {
-              value: trimmed,
-              origin: "user",
-              stepCode: currentStep.code,
-              updatedAt: nowIso,
-            };
-            suppliedCount += 1;
-          }
+          if (!cleanKey || cleanKey.startsWith("__") || !trimmed) continue;
+          nextMaterials[cleanKey] = {
+            value: trimmed,
+            origin: "user",
+            stepCode: currentStep.code,
+            updatedAt: nowIso,
+          };
+          suppliedCount += 1;
         }
       }
 
@@ -1092,10 +1101,17 @@ export class FlowEngine {
           throw new Error("Supply at least one structured material field (materials or key=value inputText).");
         }
         await this.assertBoundSourcesStillValid(companyId, row, input.caller);
+        if (row.state !== "need") {
+          throw new Error(`Step ${currentStep.code} is not awaiting material supply (state=${row.state})`);
+        }
         await this.updateCaseOptimistic(row, { materials: nextMaterials, message: "" });
         committedMutation = true;
         const view = await this.advanceDeterministic(companyId, row.id, spec);
         await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
+        await this.events?.emit(companyId, "flow.materials_supplied", "flow_case", row.id, {
+          stepCode: currentStep.code,
+          nextState: view.case.state,
+        });
         return view;
       }
 
