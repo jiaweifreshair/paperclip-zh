@@ -369,6 +369,45 @@ describe("Codex app-server driver after a controller restart during a wait for t
     expect(recovery).toEqual({ recovered: false, reason: "provider exposed multiple uncheckpointed disposition recovery turns" });
   });
 
+  it.each(["completed", "inProgress", "failed", "missing", "unrelated"])(
+    "rechecks a stale active turn when completion overtakes the history read and it now reports %s",
+    async (status) => {
+      let reads = 0;
+      const turns = [{ id: "turn-1", status: "inProgress", items: [] }];
+      const { recovery } = await restartedDuringActiveTurn(turns, transport => {
+        const request = transport.request.bind(transport);
+        transport.request = async (method, params) => {
+          const response = await request(method, params);
+          // Recovery inspects history before resume, then reconciles with
+          // notifications running. Hold the latter response in flight.
+          if (method === "thread/turns/list" && ++reads === 2) {
+            transport.push("turn/completed", {
+              threadId: "thread-1", turn: { id: "turn-1", status: "completed", items: [] },
+            });
+            if (status === "missing") turns.pop();
+            else if (status === "unrelated") turns[0]!.id = "other";
+            else turns[0]!.status = status;
+            await new Promise<void>(resolve => setImmediate(resolve));
+          }
+          return response;
+        };
+      });
+      expect(reads).toBe(3);
+      if (status !== "completed") {
+        expect(recovery.recovered).toBe(false);
+        expect(recovery.reason).toMatch(/turn turn-1/);
+        return;
+      }
+      expect(recovery.reason).toBeUndefined();
+      const session = recovery.session!;
+      const events = session.events()[Symbol.asyncIterator]() as AsyncIterator<StreamEvent>;
+      const seen = await streamUntil(events, event => event.eventType === "session.reconciled");
+      expect(seen.filter(completedTurn("turn-1"))).toHaveLength(1);
+      expect((await session.snapshot()).activeTurnId).toBeNull();
+      await session.close({ reason: "fixture complete" });
+    },
+  );
+
   it("settles a persisted active turn the read reports awaited and lets the stream deliver the provider's turn after it", async () => {
     const { recovery, transport } = await restartedDuringActiveTurn([
       { id: "turn-1", status: "completed", items: [], awaitingProviderTurn: true },

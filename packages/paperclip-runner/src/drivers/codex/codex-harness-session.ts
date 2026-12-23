@@ -766,9 +766,10 @@ export class CodexHarnessSession
     return reconciled;
   }
 
-  async #reconcile(): Promise<Record<string, unknown>> {
+  async #reconcile(recheckTurnId?: string): Promise<Record<string, unknown>> {
     this.assertProtocolIntegrity();
     this.requireCapability("reconciliation");
+    const activeAtRead = this.activeTurnId;
     const snapshot = await this.read();
     const thread = record(snapshot.thread);
     if (text(thread.id) !== this.opened.threadId) {
@@ -794,6 +795,22 @@ export class CodexHarnessSession
         turn.itemsView = "full";
       }
     }
+    const activeTurns = turns.filter((turn) => text(turn.status) === "inProgress");
+    // A streamed terminal can overtake the snapshot that still shows the
+    // checkpointed turn running. Re-read once, then require the same turn
+    // and validate its terminal fingerprint as usual.
+    if (recheckTurnId !== undefined) {
+      if (!turns.some((turn) => text(turn.id) === recheckTurnId)) {
+        throw new HarnessReconciliationError(
+          `previously terminal turn ${recheckTurnId} is missing from thread/read`,
+        );
+      }
+    } else if (
+      activeAtRead !== null && this.terminalTurns.has(activeAtRead) &&
+      activeTurns.length === 1 && text(activeTurns[0]!.id) === activeAtRead
+    ) {
+      return this.#reconcile(activeAtRead);
+    }
     const reconciledUsage = boundedPayload(
       record(thread.tokenUsage ?? snapshot.tokenUsage),
     );
@@ -815,9 +832,6 @@ export class CodexHarnessSession
         this.usageSnapshot = reconciledUsage;
       }
     }
-    const activeTurns = turns.filter(
-      (turn) => text(turn.status) === "inProgress",
-    );
     const expectedTurnId = this.activeTurnId;
     const unexpectedActive = activeTurns.find(
       (turn) => text(turn.id) !== expectedTurnId,
