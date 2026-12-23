@@ -302,6 +302,9 @@ it.each([
     }
 
     const diagnostics: string[] = [];
+    const recoveryError = new Error("Durable PRP command journal bound exceeded: command_journal_full.");
+    let releaseRecovery!: () => void;
+    const attached = new Promise<void>(resolve => { releaseRecovery = resolve; });
     second = createCapabilityRunnerdCodexTransport({
       runnerBinary: defaultCapabilityRunnerdBinary(),
       codexCommand: fakeCodex,
@@ -312,14 +315,19 @@ it.each([
       prpIdentity: identity,
       resumeDynamicTools: [],
       resumeProviderSession: { driverSessionId: opened.id, providerSessionId: opened.sessionId },
-      recoverSemanticToolInput: async () => {
-        const deadline = Date.now() + 5_000;
-        while (Date.now() < deadline) {
-          const state = JSON.parse(await readFile(runnerStatePath, "utf8")) as { lifecycle?: string };
-          if (state.lifecycle === "ready") break;
-          await pause(20);
+      // The drain ACK proves the Runner is connected. Hold the last startup
+      // check until the transport has observed the injected recovery error.
+      // Polling runner-state.json can race the completion of startup.
+      measureOperation: async (phase, work) => {
+        if (phase === "runner.transport.provider_identity") {
+          releaseRecovery();
+          await vi.waitFor(() => expect(diagnostics).toContain(recoveryError.message), { timeout: 5_000 });
         }
-        throw new Error("Durable PRP command journal bound exceeded: command_journal_full.");
+        return work();
+      },
+      recoverSemanticToolInput: async () => {
+        await attached;
+        throw recoveryError;
       },
       onDiagnostic: message => diagnostics.push(message),
     });
@@ -327,7 +335,7 @@ it.each([
 
     await expect(
       second.transport.request("thread/read", {}),
-    ).rejects.toThrow(/command_journal_full/);
+    ).rejects.toBe(recoveryError);
     await expect(second.transport.close("recovery failed")).resolves.toBeUndefined();
     expect(second.evidence().runnerExited).toBe(true);
     expect(settlementOf(diagnostics)).toBeNull();

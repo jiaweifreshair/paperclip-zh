@@ -1236,6 +1236,10 @@ jobs:
 
       - name: Verify Paperclip Runner
         if: matrix.command != 'check:runner' || hashFiles('turbo.json') == ''
+        # These tests also spawn native daemons and providers. Reserve CPU for
+        # their durable acknowledgements without extending protocol deadlines.
+        env:
+          PAPERCLIP_RUNNER_VITEST_MAX_WORKERS: ${{ needs.gate.outputs.runner == 'ubuntu-latest' && matrix.task == 'ci:runner-package' && '2' || '' }}
         # pnpm appends trailing args to the end of the script's shell chain,
         # so the vitest lanes' --shard lands on `vitest run`. Do not add a
         # `--` separator: pnpm forwards it literally and vitest would then
