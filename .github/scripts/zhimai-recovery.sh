@@ -42,11 +42,20 @@ if [[ "$1" == start ]]; then
   exit 0
 fi
 
-# Use clients from the running postgres:18 service. The restore file is on the
-# runner, so feed its bytes over stdin without copying it into the data volume.
+# Both paths belong to the host-side backup CLI. Keep the archive on the
+# runner and stream bytes across the container boundary without a TTY.
 cat > "$root/bin/pg_dump" <<'DUMP'
 #!/bin/bash
 set -eu
+umask 077
+# runPgDumpSafe appends -f <temporary file>. Opening that path inside
+# postgres would leave the CLI with no file to encrypt or clean up.
+if (( $# >= 2 )) && [[ "${@: -2:1}" == -f ]]; then
+  output=${!#}
+  set -- "${@:1:$#-2}"
+  set -C
+  exec > "$output"
+fi
 exec docker compose exec -T postgres pg_dump -U paperclip -d paperclip "$@"
 DUMP
 cat > "$root/bin/pg_restore" <<'RESTORE'
@@ -77,7 +86,7 @@ if [[ "$ROLE" == source ]]; then
   openssl rand -hex 32 > "$root/backup.key"
   node deploy/backup-restore.mjs backup --out "$root/local" --offsite "$root/vault" \
     --assets "$root/assets" --paperclip-dir "$PAPERCLIP_DATA_DIR" --key-file "$root/backup.key" |
-    jq -e 'select(.ok and .hasSecretsMasterKey) | {snapshotId,hasSecretsMasterKey,paperclipDataCount}'
+    jq -e 'select(.ok and .hasSecretsMasterKey and .postgresBytes > 0) | {snapshotId,postgresBytes,hasSecretsMasterKey,paperclipDataCount}'
   openssl pkeyutl -encrypt -pubin -inkey "$root/public/receiver.pem" "${keyargs[@]}" \
     -in "$root/backup.key" -out "$root/vault/wrapped.bin"
   dc down -v
