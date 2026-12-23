@@ -1,0 +1,674 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
+import manifest, { PLUGIN_ID } from "../src/manifest.js";
+import { createZhimaiOrgPlugin } from "../src/worker.js";
+import { detectSensitiveLeak, type FlowDefinitionSpec } from "../src/flows/engine.js";
+import { parseStructuredText } from "../src/flows/calculators.js";
+import {
+  fetchFeishuSourceContent,
+  resolveFeishuBaseUrl,
+} from "../src/feishu/client.js";
+
+const COMPANY_A = "11111111-1111-4111-8111-111111111111";
+const COMPANY_B = "22222222-2222-4222-8222-222222222222";
+
+type MemTables = {
+  flow_definitions: Array<Record<string, unknown>>;
+  flow_cases: Array<Record<string, unknown>>;
+  flow_steps: Array<Record<string, unknown>>;
+  feishu_sources: Array<Record<string, unknown>>;
+  business_entities: Array<Record<string, unknown>>;
+  flow_idempotency: Array<Record<string, unknown>>;
+  org_admins: Array<Record<string, unknown>>;
+  stepSeq: number;
+};
+
+function attachInMemoryDb(
+  ctx: { db: { namespace: string; query: unknown; execute: unknown } },
+): MemTables {
+  const tables: MemTables = {
+    flow_definitions: [],
+    flow_cases: [],
+    flow_steps: [],
+    feishu_sources: [],
+    business_entities: [],
+    flow_idempotency: [],
+    org_admins: [],
+    stepSeq: 0,
+  };
+
+  ctx.db.query = async (sql: string, params: unknown[] = []) => {
+    const q = sql.replace(/\s+/g, " ").trim();
+
+    if (q.includes(".flow_definitions") && q.includes("WHERE company_id = $1 AND scene = $2 AND version = $3")) {
+      return tables.flow_definitions.filter(
+        (r) => r.company_id === params[0] && r.scene === params[1] && r.version === params[2],
+      );
+    }
+    if (q.includes(".flow_definitions") && q.includes("WHERE company_id = $1 AND scene = $2 AND enabled = true")) {
+      return tables.flow_definitions
+        .filter((r) => r.company_id === params[0] && r.scene === params[1] && r.enabled === true)
+        .slice(-1);
+    }
+    if (q.includes(".flow_definitions") && q.includes("WHERE company_id = $1 AND id = $2")) {
+      return tables.flow_definitions.filter((r) => r.company_id === params[0] && r.id === params[1]);
+    }
+    if (q.includes(".flow_definitions") && q.includes("WHERE company_id = $1")) {
+      return tables.flow_definitions.filter((r) => r.company_id === params[0]);
+    }
+    if (q.includes(".flow_cases") && q.includes("WHERE company_id = $1 AND id = $2")) {
+      return tables.flow_cases.filter((r) => r.company_id === params[0] && r.id === params[1]);
+    }
+    if (q.includes(".flow_cases") && q.includes("WHERE company_id = $1")) {
+      return tables.flow_cases.filter((r) => r.company_id === params[0]);
+    }
+    if (q.includes(".flow_steps") && q.includes("WHERE company_id = $1 AND case_id = $2")) {
+      return tables.flow_steps
+        .filter((r) => r.company_id === params[0] && r.case_id === params[1])
+        .sort((a, b) => Number(a.step_seq) - Number(b.step_seq));
+    }
+    if (q.includes(".feishu_sources") && q.includes("WHERE company_id = $1 AND source_key = $2")) {
+      return tables.feishu_sources.filter(
+        (r) => r.company_id === params[0] && r.source_key === params[1],
+      );
+    }
+    if (q.includes(".feishu_sources") && q.includes("WHERE company_id = $1 AND id = $2")) {
+      return tables.feishu_sources.filter((r) => r.company_id === params[0] && r.id === params[1]);
+    }
+    if (q.includes(".feishu_sources") && q.includes("next_sync_ms <=")) {
+      const now = Number(params[params.length - 1]);
+      return tables.feishu_sources.filter((r) => Number(r.next_sync_ms) <= now);
+    }
+    if (q.includes(".business_entities")) {
+      return tables.business_entities.filter(
+        (r) => r.company_id === params[0] && r.entity_type === params[1] && r.entity_code === params[2],
+      );
+    }
+    if (q.includes(".flow_idempotency")) {
+      return tables.flow_idempotency.filter(
+        (r) => r.company_id === params[0] && r.idempotency_key === params[1],
+      );
+    }
+    if (q.includes(".org_admins") && q.includes("status = 'active'")) {
+      return tables.org_admins.filter((r) => r.company_id === params[0] && r.status === "active");
+    }
+    if (q.includes(".org_admins")) {
+      return tables.org_admins.filter((r) => r.company_id === params[0] && r.user_id === params[1]);
+    }
+    if (q.includes(".decision_memories") || q.includes(".company_events") || q.includes(".org_identities")) {
+      return [];
+    }
+
+    throw new Error(`Unhandled test SQL query: ${q}`);
+  };
+
+  ctx.db.execute = async (sql: string, params: unknown[] = []) => {
+    const q = sql.replace(/\s+/g, " ").trim();
+    const nowIso = new Date().toISOString();
+
+    if (q.startsWith("INSERT INTO") && q.includes(".flow_definitions")) {
+      tables.flow_definitions.push({
+        id: params[0], company_id: params[1], scene: params[2], version: params[3],
+        name: params[4], detail: params[5], spec: params[6], enabled: true,
+        require_source: false, rev: 1, created_at: nowIso, updated_at: nowIso,
+      });
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("INSERT INTO") && q.includes(".flow_cases")) {
+      tables.flow_cases.push({
+        id: params[0], company_id: params[1], definition_id: params[2], scene: params[3],
+        definition_version: params[4], name: params[5], state: "need", next_index: 0,
+        materials: params[6], step_outputs: "{}", proofs: "[]",
+        reference_source_id: params[7], reference_rev: params[8], linked_issue_id: params[9],
+        active_approval_id: null, manual_transfer: false, delivery: null, message: "", rev: 1,
+        created_at: nowIso, updated_at: nowIso,
+      });
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".flow_cases")) {
+      const target = tables.flow_cases.find(
+        (r) => r.company_id === params[9] && r.id === params[10] && Number(r.rev) === Number(params[11]),
+      );
+      if (!target) return { rowCount: 0 };
+      target.state = params[0];
+      target.next_index = params[1];
+      target.materials = params[2];
+      target.step_outputs = params[3];
+      target.proofs = params[4];
+      target.active_approval_id = params[5];
+      target.manual_transfer = params[6];
+      target.delivery = params[7];
+      target.message = params[8];
+      target.rev = Number(target.rev) + 1;
+      target.updated_at = nowIso;
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("INSERT INTO") && q.includes(".flow_steps")) {
+      tables.stepSeq += 1;
+      tables.flow_steps.push({
+        id: params[0], step_seq: tables.stepSeq, company_id: params[1], case_id: params[2],
+        step_index: params[3], step_code: params[4], role_key: params[5], kind: params[6],
+        summary: params[7], structured_output: params[8], approval_id: params[9],
+        run_id: params[10], created_at: nowIso,
+      });
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("INSERT INTO") && q.includes(".feishu_sources")) {
+      tables.feishu_sources.push({
+        id: params[0], company_id: params[1], source_key: params[2], source_type: params[3],
+        title: params[4], body: "", content_hash: "", rev: 1, lease_until_ms: 0,
+        last_verified_ms: 0, next_sync_ms: 0, backoff_attempts: 0, last_error: null,
+        review_required: false, sync_to_wiki: params[6], grants: params[5], config: params[7],
+        created_at: nowIso, updated_at: nowIso,
+      });
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".feishu_sources") && q.includes("SET title = $1")) {
+      const row = tables.feishu_sources.find((r) => r.company_id === params[8] && r.id === params[9]);
+      if (!row) return { rowCount: 0 };
+      row.title = params[0]; row.body = params[1]; row.content_hash = params[2];
+      row.rev = params[3]; row.lease_until_ms = params[4]; row.last_verified_ms = params[5];
+      row.next_sync_ms = params[6]; row.backoff_attempts = 0; row.last_error = null;
+      row.review_required = params[7];
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".feishu_sources") && q.includes("SET body = ''")) {
+      const row = tables.feishu_sources.find((r) => r.company_id === params[2] && r.id === params[3]);
+      if (!row) return { rowCount: 0 };
+      row.body = ""; row.content_hash = ""; row.lease_until_ms = 0;
+      row.next_sync_ms = params[0]; row.backoff_attempts = Number(row.backoff_attempts) + 1;
+      row.last_error = params[1]; row.rev = Number(row.rev) + 1;
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".feishu_sources") && q.includes("SET next_sync_ms = $1")) {
+      const hasBackoff = q.includes("backoff_attempts = $2");
+      const row = tables.feishu_sources.find((r) =>
+        hasBackoff
+          ? r.company_id === params[3] && r.id === params[4]
+          : r.company_id === params[2] && r.id === params[3],
+      );
+      if (!row) return { rowCount: 0 };
+      row.next_sync_ms = params[0];
+      if (hasBackoff) {
+        row.backoff_attempts = params[1];
+        row.last_error = params[2];
+      } else {
+        row.last_error = params[1];
+      }
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("INSERT INTO") && q.includes(".business_entities")) {
+      const idx = tables.business_entities.findIndex(
+        (r) => r.company_id === params[1] && r.entity_type === params[2] && r.entity_code === params[3],
+      );
+      const row = {
+        id: params[0], company_id: params[1], entity_type: params[2], entity_code: params[3],
+        display_name: params[4], attributes: params[5], grants: params[6],
+        source_id: params[7], source_rev: params[8], valid_until_ms: params[9], updated_at: nowIso,
+      };
+      if (idx >= 0) tables.business_entities[idx] = row;
+      else tables.business_entities.push(row);
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("DELETE FROM") && q.includes(".business_entities")) {
+      const before = tables.business_entities.length;
+      tables.business_entities = tables.business_entities.filter(
+        (r) => !(r.company_id === params[0] && r.source_id === params[1]),
+      );
+      return { rowCount: before - tables.business_entities.length };
+    }
+    if (q.startsWith("INSERT INTO") && q.includes(".flow_idempotency")) {
+      const exists = tables.flow_idempotency.some(
+        (r) => r.company_id === params[0] && r.idempotency_key === params[1],
+      );
+      if (exists) return { rowCount: 0 };
+      tables.flow_idempotency.push({
+        company_id: params[0], idempotency_key: params[1], case_id: null,
+        action: params[2], status: "pending", args_hash: params[3], result: "{}", created_at: nowIso,
+      });
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".flow_idempotency")) {
+      const row = tables.flow_idempotency.find(
+        (r) => r.company_id === params[2] && r.idempotency_key === params[3],
+      );
+      if (!row) return { rowCount: 0 };
+      row.case_id = params[0]; row.status = "completed"; row.result = params[1];
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("DELETE FROM") && q.includes(".flow_idempotency")) {
+      const before = tables.flow_idempotency.length;
+      tables.flow_idempotency = tables.flow_idempotency.filter(
+        (r) => !(r.company_id === params[0] && r.idempotency_key === params[1] && r.status === "pending"),
+      );
+      return { rowCount: before - tables.flow_idempotency.length };
+    }
+    if (q.startsWith("INSERT INTO") && q.includes(".org_admins")) {
+      const idx = tables.org_admins.findIndex(
+        (r) => r.company_id === params[0] && r.user_id === params[1],
+      );
+      const row = { company_id: params[0], user_id: params[1], role: params[2], status: "active", handed_over_to: null };
+      if (idx >= 0) tables.org_admins[idx] = row;
+      else tables.org_admins.push(row);
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".org_admins")) {
+      const row = tables.org_admins.find(
+        (r) => r.company_id === params[1] && r.user_id === params[2] && r.status === "active",
+      );
+      const hasOtherActive = tables.org_admins.some(
+        (r) => r.company_id === params[1] && r.user_id !== params[2] && r.status === "active",
+      );
+      if (!row || !hasOtherActive) return { rowCount: 0 };
+      row.status = "disabled";
+      row.handed_over_to = params[0];
+      return { rowCount: 1 };
+    }
+    if (q.includes(".company_events") || q.includes(".decision_memories")) {
+      return { rowCount: 1 };
+    }
+
+    throw new Error(`Unhandled test SQL execute: ${q}`);
+  };
+
+  return tables;
+}
+
+async function setupHarness(deps: { fetchFn?: typeof fetch; now?: () => number } = {}) {
+  const harness = createTestHarness({
+    manifest,
+    capabilities: manifest.capabilities,
+  });
+  const tables = attachInMemoryDb(harness.ctx as unknown as { db: { namespace: string; query: unknown; execute: unknown } });
+  const plugin = createZhimaiOrgPlugin(deps);
+  await plugin.definition.setup(harness.ctx);
+  const runTool = async (name: string, params: unknown, companyId = COMPANY_A) => {
+    return harness.executeTool(name, params, {
+      companyId,
+      agentId: "",
+      runId: "",
+      projectId: "",
+    });
+  };
+  return { harness, tables, runTool };
+}
+
+describe("@zhimai/plugin-org", () => {
+  it("migration SQL uses the exact derived namespace and passes structural checks", () => {
+    const sql = readFileSync(new URL("../migrations/001_zhimai_org.sql", import.meta.url), "utf8");
+    expect(PLUGIN_ID).toBe("zhimai.plugin-org");
+    expect(sql).toContain("plugin_zhimai_org_52870edbee.flow_definitions");
+    expect(sql).toContain("plugin_zhimai_org_52870edbee.flow_cases");
+    expect(sql).toContain("plugin_zhimai_org_52870edbee.flow_steps");
+    expect(sql).toContain("plugin_zhimai_org_52870edbee.feishu_sources");
+    expect(sql).not.toMatch(/\bdrop\s+table\b|\btruncate\b/i);
+  });
+
+  it("supports multi-tenant non-Haohu flow installation and v1 -> v2 upgrades without conflict", async () => {
+    const { runTool } = await setupHarness();
+    const v1: FlowDefinitionSpec = {
+      scene: "saas-onboarding",
+      name: "SaaS 客户上线流程",
+      steps: [
+        {
+          code: "CHECK-01",
+          name: "客户信息核验",
+          mode: "gate",
+          role: "cs",
+          roleName: "客户成功",
+          requiredFields: ["客户分层", "开通环境"],
+          options: ["通过", "转人工"],
+        },
+        {
+          code: "DRAFT-02",
+          name: "上线欢迎方案",
+          mode: "draft",
+          role: "cs",
+          roleName: "客户成功",
+          draftAllowedFields: ["客户分层", "开通环境"],
+        },
+      ],
+    };
+    const v2: FlowDefinitionSpec = {
+      ...v1,
+      name: "SaaS 客户上线流程 v2",
+      steps: [
+        ...v1.steps,
+        {
+          code: "SIGN-03",
+          name: "最终复核",
+          mode: "gate",
+          role: "lead",
+          roleName: "负责人",
+          options: ["通过", "退回"],
+        },
+      ],
+    };
+
+    const r1 = await runTool("zhimai_flow_install", { version: "v1", plans: [v1] }, COMPANY_B);
+    expect(r1.error).toBeUndefined();
+    const r2 = await runTool("zhimai_flow_install", { version: "v2", plans: [v2] }, COMPANY_B);
+    expect(r2.error).toBeUndefined();
+
+    const list = await runTool("zhimai_flow_list", {}, COMPANY_B);
+    const defs = (list.data as { definitions: Array<{ version: string; stepCount: number }> }).definitions;
+    expect(defs.map((d) => `${d.version}:${d.stepCount}`)).toEqual(["v1:2", "v2:3"]);
+  });
+
+  it("enforces strict LLM desensitization boundary AND R10 fresh stepOutputs precedence over stale materials", async () => {
+    const { tables, runTool } = await setupHarness();
+    const returnFlow: FlowDefinitionSpec = {
+      scene: "return",
+      name: "退款与经营贡献",
+      steps: [
+        { code: "O09", name: "退款核销核算", mode: "compute", role: "finance", roleName: "财务复核", calculatorPack: "haohu-ecommerce-v1" },
+        { code: "R10", name: "商品毛利核算", mode: "compute", role: "finance", roleName: "财务复核", calculatorPack: "haohu-ecommerce-v1" },
+        { code: "R12", name: "经营贡献核算", mode: "compute", role: "finance", roleName: "财务复核", calculatorPack: "haohu-ecommerce-v1" },
+        { code: "E03", name: "经营复盘起草", mode: "draft", role: "ops", roleName: "运营总助", draftAllowedFields: ["期间", "税费口径", "复盘结论"] },
+      ],
+    };
+
+    await runTool("zhimai_flow_install", { version: "v1", plans: [returnFlow] });
+
+    const started = await runTool("zhimai_flow_start", {
+      scene: "return",
+      inputText: [
+        "- 支付单号：PAY20261223001",
+        "- 退款号：REF20261223001",
+        "- 回执支付单号：PAY20261223001",
+        "- 回执退款号：REF20261223001",
+        "- 核准分：15000",
+        "- 已退分：15000",
+        "- 渠道终态：已到账",
+        "- 入账凭证：RCPT-9981",
+        "- 期间：2026-12",
+        "- 税费口径：含税",
+        "- 实付分：100000",
+        "- 退款分：15000",
+        "- 补贴分：5000",
+        "- 销售成本分：40000",
+        // Stale 毛利分 in initial materials MUST be overridden by freshly computed R10 stepOutputs (50000)!
+        "- 毛利分：999999",
+        "- 变动费用分：12000",
+        "- 分摊版本：v2",
+        "- 未分摊分：3000",
+        "- 退款成熟度：T+15",
+        "- 是否暂估：否",
+        "- 复盘结论：本月毛利与退款核销均符合预期",
+      ].join("\n"),
+    });
+    expect(started.error).toBeUndefined();
+
+    // P0 #3 regression: ENTIRE LLM-facing tool payload must NEVER leak raw amounts, payment IDs, or proofs!
+    const serializedToolResponse = JSON.stringify(started.data);
+    expect(serializedToolResponse).not.toContain("PAY20261223001");
+    expect(serializedToolResponse).not.toContain("REF20261223001");
+    expect(serializedToolResponse).not.toContain("100000");
+    expect(serializedToolResponse).not.toContain("999999");
+
+    // Verify internal PG ledger stored R10=50000 and R12=38000 (NOT stale 999999 - 12000)!
+    const dbOutputs = JSON.parse(String(tables.flow_cases[0]!.step_outputs)) as Record<string, Record<string, number>>;
+    expect(dbOutputs.R10?.毛利分).toBe(50000);
+    expect(dbOutputs.R12?.经营贡献分).toBe(38000);
+
+    const state = started.data as {
+      case: { id: string; state: string; rev: number };
+      draftContext: { allowedMaterials: Record<string, string> };
+    };
+    expect(state.case.state).toBe("draft_pending");
+    expect(state.draftContext.allowedMaterials.复盘结论).toBe("本月毛利与退款核销均符合预期");
+
+    const drafted = await runTool("zhimai_flow_submit", {
+      caseId: state.case.id,
+      expectedRev: state.case.rev,
+      action: "draft",
+      draftText: "2026-12 退款核销与经营贡献已核平，建议下期继续沿用 v2 分摊口径。",
+    });
+    expect(drafted.error).toBeUndefined();
+    const doneCase = (drafted.data as { case: { id: string; state: string; rev: number } }).case;
+    expect(doneCase.state).toBe("done");
+
+    // P2 #15 regression: Returning delivery MUST reopen case for rework instead of deadlocking in `done`!
+    const returnedDelivery = await runTool("zhimai_flow_deliver", {
+      caseId: doneCase.id,
+      expectedRev: doneCase.rev,
+      decision: "return",
+      proof: "复盘草稿需补充活动日历说明，退回重写。",
+      actor: "ops-lead",
+    });
+    expect(returnedDelivery.error).toBeUndefined();
+    const reworkCase = (returnedDelivery.data as { case: { id: string; state: string; rev: number }; currentStep: { code: string } }).case;
+    expect(reworkCase.state).toBe("draft_pending");
+    expect((returnedDelivery.data as { currentStep: { code: string } }).currentStep.code).toBe("E03");
+
+    // Re-draft and accept cleanly!
+    const redrafted = await runTool("zhimai_flow_submit", {
+      caseId: reworkCase.id,
+      expectedRev: reworkCase.rev,
+      action: "draft",
+      draftText: "2026-12 补充活动日历说明后的最终复盘，口径与核算一致。",
+    });
+    const finalCase = (redrafted.data as { case: { id: string; state: string; rev: number } }).case;
+    const delivered = await runTool("zhimai_flow_deliver", {
+      caseId: finalCase.id,
+      expectedRev: finalCase.rev,
+      decision: "accept",
+      proof: "负责人核对毛利与贡献报表一致，同意签收。",
+      actor: "ops-lead",
+    });
+    expect(delivered.error).toBeUndefined();
+    expect((delivered.data as { case: { delivery: { decision: string } } }).case.delivery.decision).toBe("accept");
+  });
+
+  it("rewinds on gate '退回' instead of approving forward, rejects idempotency key misuse, and checks invalid branches", async () => {
+    const { runTool } = await setupHarness();
+    const badInstall = await runTool("zhimai_flow_install", {
+      version: "v1",
+      plans: [
+        {
+          scene: "bad-jump",
+          name: "非法跳转测试",
+          steps: [
+            {
+              code: "O02", name: "退款判定", mode: "gate", role: "care", roleName: "客服",
+              options: ["仅退款", "退货退款"], branches: { 仅退款: "O08" },
+            },
+          ],
+        },
+      ],
+    });
+    expect(badInstall.error).toContain('targets unknown step "O08"');
+
+    // P1 #6 regression: Gate `"退回"` MUST rewind to prior editable step instead of advancing forward!
+    await runTool("zhimai_flow_install", {
+      version: "v1",
+      plans: [
+        {
+          scene: "gate-return-test",
+          name: "退回重做测试",
+          steps: [
+            { code: "D01", name: "起草方案", mode: "draft", role: "ops", roleName: "运营" },
+            { code: "G02", name: "主管审核", mode: "gate", role: "lead", roleName: "主管", options: ["通过", "退回", "转人工"], branches: { 转人工: "$manual" } },
+          ],
+        },
+      ],
+    });
+
+    const s1 = await runTool("zhimai_flow_start", { scene: "gate-return-test", idempotencyKey: "k-start-1" });
+    // P1 #8 regression: reusing same idempotencyKey with different scene MUST fail!
+    const badReuse = await runTool("zhimai_flow_start", { scene: "other-scene", idempotencyKey: "k-start-1" });
+    expect(badReuse.error).toContain("different action or arguments");
+
+    const c1 = (s1.data as { case: { id: string; rev: number } }).case;
+    const d1 = await runTool("zhimai_flow_submit", {
+      caseId: c1.id, expectedRev: c1.rev, action: "draft", draftText: "初版草稿内容",
+    });
+    const c2 = (d1.data as { case: { state: string; rev: number } }).case;
+    expect(c2.state).toBe("review");
+
+    const rejectedGate = await runTool("zhimai_flow_submit", {
+      caseId: c1.id,
+      expectedRev: c2.rev,
+      action: "confirm",
+      decision: "退回",
+      proof: "初版草稿缺少核心边界说明，退回运营重写。",
+    });
+    expect(rejectedGate.error).toBeUndefined();
+    const afterReject = rejectedGate.data as { case: { state: string; rev: number }; currentStep: { code: string } };
+    expect(afterReject.case.state).toBe("draft_pending");
+    expect(afterReject.currentStep.code).toBe("D01");
+  });
+
+  it("blocks Feishu SSRF, enforces fail-closed grants & 403 entity purge, and requires expectedContentHash + admin for review ack", async () => {
+    // P0 #1 regression: strict Feishu host allowlist rejects arbitrary attacker URLs!
+    expect(() => resolveFeishuBaseUrl("cn", "https://attacker.tld/open-apis")).toThrow(/not allowlisted/);
+    expect(resolveFeishuBaseUrl("cn")).toBe("https://open.feishu.cn/open-apis");
+    expect(resolveFeishuBaseUrl("intl")).toBe("https://open.larksuite.com/open-apis");
+
+    // P2 #14 regression: Bitable >3,000 rows throws invalid error instead of silent truncation!
+    const infiniteBitableFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          code: 0,
+          data: { items: [{ record_id: "r1", fields: { 名称: "x" } }], has_more: true, page_token: "next" },
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    await expect(
+      fetchFeishuSourceContent(infiniteBitableFetch, "tok", {
+        sourceType: "bitable",
+        token: "app_big",
+        tableId: "tbl_big",
+      }),
+    ).rejects.toThrow(/3000-row sync cap/);
+
+    let currentTime = 1_700_000_000_000;
+    let docContent = "- 客户编号：CUST-SEC-1\n- 发货规范：标准 48 小时揽收。";
+    let mode: "ok" | "rate_limit" | "denied" = "ok";
+
+    const mockFetch = (async (url: string) => {
+      if (url.includes("/tenant_access_token/internal")) {
+        return new Response(JSON.stringify({ code: 0, tenant_access_token: "tok_test" }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      if (mode === "rate_limit") {
+        return new Response(JSON.stringify({ code: 99991400, msg: "rate limited" }), {
+          status: 429, headers: { "content-type": "application/json", "retry-after": "45" },
+        });
+      }
+      if (mode === "denied") {
+        return new Response(JSON.stringify({ code: 91403, msg: "forbidden" }), {
+          status: 403, headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ code: 0, data: { content: docContent } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const { harness, runTool } = await setupHarness({ fetchFn: mockFetch, now: () => currentTime });
+    harness.ctx.secrets.resolve = async () => "sec";
+
+    const connected = await runTool("zhimai_feishu_connect", {
+      sourceKey: "sop-shipping",
+      sourceType: "docx",
+      title: "发货规范",
+      token: "docx_abc123",
+      appIdSecretRef: { type: "secret_ref", secretId: "app_1" },
+      appSecretRef: { type: "secret_ref", secretId: "sec_1" },
+      grants: ["logistics", "care"],
+      syncToWiki: true,
+    });
+    expect(connected.error).toBeUndefined();
+    const sourceId = (connected.data as { sourceId: string }).sourceId;
+
+    // P0 #3 regression: omitting roleKey MUST fail CLOSED on both zhimai_feishu_read AND zhimai_entity_lookup!
+    const omitRoleRead = await runTool("zhimai_feishu_read", { sourceId });
+    expect(omitRoleRead.error).toContain("Not authorized");
+    const omitRoleEntity = await runTool("zhimai_entity_lookup", { customer: "CUST-SEC-1" });
+    expect(omitRoleEntity.error).toContain("Not authorized");
+
+    // Authorized role succeeds on both!
+    const okEntity = await runTool("zhimai_entity_lookup", { customer: "CUST-SEC-1", roleKey: "logistics" });
+    expect(okEntity.error).toBeUndefined();
+
+    // Advance 5 min + hit 429 -> grace preserved!
+    currentTime += 5 * 60_000;
+    mode = "rate_limit";
+    const rateLimited = await runTool("zhimai_feishu_sync", { sourceId });
+    expect((rateLimited.data as { status: string }).status).toBe("grace_preserved");
+
+    // Simulate host sleep > 10 min + post-expiry edit -> review_required while preserving grants!
+    currentTime += 15 * 60_000;
+    mode = "ok";
+    docContent = "- 客户编号：CUST-SEC-1\n- 发货规范：大促 72 小时揽收。";
+    const afterSleep = await runTool("zhimai_feishu_sync", { sourceId });
+    const afterData = afterSleep.data as { status: string; grantsPreserved: number; reviewRequired: boolean; contentHash: string };
+    expect(afterData.status).toBe("review_required");
+    expect(afterData.grantsPreserved).toBe(2);
+
+    // P2 #12 regression: non-admin or missing/wrong expectedContentHash MUST be rejected!
+    const nonAdminAck = await runTool("zhimai_feishu_sync", {
+      sourceId, acknowledgeReview: true, expectedContentHash: afterData.contentHash, __mcpCallerIsAdmin: false,
+    });
+    expect(nonAdminAck.error).toContain("Only a company administrator");
+
+    const wrongHashAck = await runTool("zhimai_feishu_sync", {
+      sourceId, acknowledgeReview: true, expectedContentHash: "deadbeef", __mcpCallerIsAdmin: true,
+    });
+    expect((wrongHashAck.data as { status: string; error: string }).status).toBe("config_error");
+
+    const validAck = await runTool("zhimai_feishu_sync", {
+      sourceId, acknowledgeReview: true, expectedContentHash: afterData.contentHash, __mcpCallerIsAdmin: true,
+    });
+    expect((validAck.data as { status: string }).status).toBe("synced");
+
+    // P0 #3 regression: Feishu 403 revocation MUST immediately purge indexed business_entities!
+    mode = "denied";
+    const revoked = await runTool("zhimai_feishu_sync", { sourceId });
+    expect((revoked.data as { status: string }).status).toBe("revoked");
+    const afterRevokeEntity = await runTool("zhimai_entity_lookup", { customer: "CUST-SEC-1", roleKey: "logistics" });
+    expect((afterRevokeEntity.data as { entities: unknown[] }).entities).toHaveLength(0);
+  });
+
+  it("enforces admin handover caller authorization, bootstrap, and prevents 0-admin takeover", async () => {
+    const { runTool } = await setupHarness();
+
+    // Non-admin cannot bootstrap!
+    const badBoot = await runTool("zhimai_admin_bootstrap", {
+      __mcpCallerUserId: "member-1", __mcpCallerIsAdmin: false,
+    });
+    expect(badBoot.error).toContain("Only a verified company administrator");
+
+    // Verified company owner bootstraps first admin.
+    const okBoot = await runTool("zhimai_admin_bootstrap", {
+      __mcpCallerUserId: "founder-1", __mcpCallerIsAdmin: true,
+    });
+    expect(okBoot.error).toBeUndefined();
+
+    // Another user cannot hand over founder-1!
+    const hijacked = await runTool("zhimai_admin_handover", {
+      fromUserId: "founder-1", toUserId: "attacker",
+      __mcpCallerUserId: "attacker", __mcpCallerIsAdmin: true,
+    });
+    expect(hijacked.error).toContain("cannot hand over administrator");
+
+    // founder-1 legitimately hands over to successor-2!
+    const okHandover = await runTool("zhimai_admin_handover", {
+      fromUserId: "founder-1", toUserId: "successor-2",
+      __mcpCallerUserId: "founder-1", __mcpCallerIsAdmin: true,
+    });
+    expect(okHandover.error).toBeUndefined();
+    expect((okHandover.data as { activeAdmin: string }).activeAdmin).toBe("successor-2");
+  });
+
+  it("detects real secrets while allowing ISO dates and unified parser handles bullets + colons", () => {
+    expect(detectSensitiveLeak("key=AKIAIOSFODNN7EXAMPLE")).toBe("aws_access_key");
+    expect(detectSensitiveLeak("token=ghp_1234567890abcdefghij123456")).toBe("github_token");
+    expect(detectSensitiveLeak("uri=mongodb+srv://user:pass@host/db")).toBe("db_uri");
+    expect(detectSensitiveLeak("日期=2026-12-23，结论=已核平")).toBeNull();
+    expect(parseStructuredText("- 字段A：值1\n字段A=值2\n* 字段B：暂无")).toEqual({ 字段A: "值2" });
+  });
+});

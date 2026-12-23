@@ -1,4 +1,3 @@
-import { registerAgentKnowledge } from "./agent-knowledge.js";
 import { resolveLoginEnvironmentTarget } from "../services/login-environment.js";
 import { supportsUnscopedHeartbeat } from "../services/heartbeat-policy.js";
 import { checkAgentProtectedEnvironmentKeys } from "../services/protected-environment-keys.js";
@@ -4286,12 +4285,6 @@ export function agentRoutes(
     await assertCanReadConfigurations(req, companyId);
     const rows = await svc.list(companyId);
     res.json(rows.map((row) => redactAgentConfiguration(row)));
-  });
-
-  registerAgentKnowledge(router, db, async (req) => {
-    const agent = await svc.getById(req.actor.agentId!);
-    if (!agent || agent.companyId !== req.actor.companyId || !["active", "idle", "running"].includes(agent.status)) return false;
-    return (await resolveAgentSelfTrustPreset(req, agent)).kind === "standard";
   });
 
   router.get("/agents/me", async (req, res) => {

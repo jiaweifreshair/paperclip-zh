@@ -1,4 +1,3 @@
-import { knowledgeRequest } from "./agent-knowledge.js";
 import { installSchema as businessInstall, policySchema as businessPolicy } from "../services/business-flow-schemas.js";
 import { createAgentSetupProgressSchema, setAgentSetupChecklistSchema, updateAgentSetupItemSchema, finishAgentSetupSchema } from "@paperclipai/shared";
 import {
@@ -3867,23 +3866,6 @@ registry.registerPath({
   tags: ["agents"],
   summary: "Get the current agent",
   responses: { 200: r.ok(), 401: r.unauthorized },
-});
-
-registry.registerPath({
-  method: "get",
-  path: "/api/agents/me/knowledge-context",
-  tags: ["agents"],
-  summary: "Internal loopback callback for a pending knowledge request (opt-in)",
-  responses: { 200: r.ok(), 403: r.forbidden },
-});
-
-registry.registerPath({
-  method: "post",
-  path: "/api/agents/me/knowledge",
-  tags: ["agents"],
-  summary: "Query or revise authorized knowledge in a linked local agent run (opt-in)",
-  request: { body: jsonBody(knowledgeRequest) },
-  responses: { 200: r.ok(), 400: r.badRequest, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 502: r.serverError },
 });
 
 registry.registerPath({

@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-paperclip}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-paperclip}
+    volumes:
+      - paperclip_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-paperclip} -d ${POSTGRES_DB:-paperclip}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  paperclip:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3100
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paperclip}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-paperclip}
+      PAPERCLIP_DEPLOYMENT_MODE: authenticated
+      PAPERCLIP_DEPLOYMENT_EXPOSURE: private
+      PAPERCLIP_PUBLIC_URL: ${PAPERCLIP_PUBLIC_URL:?Set PAPERCLIP_PUBLIC_URL (https://... or http://127.0.0.1:3100)}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET (32+ random bytes)}
+      PAPERCLIP_MIGRATION_AUTO_APPLY: "true"
+      PAPERCLIP_MIGRATION_PROMPT: never
+      SERVE_UI: "true"
+      PAPERCLIP_TELEMETRY_DISABLED: "1"
+    ports:
+      - "${PAPERCLIP_BIND_ADDR:-127.0.0.1}:3100:3100"
+    volumes:
+      - paperclip_data:/paperclip
+
+  # Optional interactive Feishu track (`docker compose --profile feishu-mcp up -d`).
+  # Uses optional env defaults so plain `docker compose up -d` never fails interpolation;
+  # validates credentials inside the container shell and binds strictly to loopback.
+  # For multi-company deployments, run one isolated sidecar + auth reverse proxy per company
+  # (or switch to per-user OAuth user_access_token mode).
+  feishu-mcp:
+    image: node:22-alpine
+    profiles: ["feishu-mcp"]
+    restart: unless-stopped
+    environment:
+      APP_ID: ${FEISHU_APP_ID:-}
+      APP_SECRET: ${FEISHU_APP_SECRET:-}
+      FEISHU_MCP_VERSION: ${FEISHU_MCP_VERSION:-latest}
+      FEISHU_MCP_DOMAIN: ${FEISHU_MCP_DOMAIN:-https://open.feishu.cn}
+      FEISHU_MCP_TOOLS: ${FEISHU_MCP_TOOLS:-preset.light}
+      FEISHU_MCP_TOKEN_MODE: ${FEISHU_MCP_TOKEN_MODE:-tenant_access_token}
+    command:
+      - sh
+      - -ec
+      - >
+        : "$${APP_ID:?Set FEISHU_APP_ID in .env when starting feishu-mcp profile}";
+        : "$${APP_SECRET:?Set FEISHU_APP_SECRET in .env when starting feishu-mcp profile}";
+        exec npx -y "@larksuiteoapi/lark-mcp@$$FEISHU_MCP_VERSION" mcp
+        -m streamable
+        --host 0.0.0.0
+        -p 3101
+        --domain "$$FEISHU_MCP_DOMAIN"
+        --tools "$$FEISHU_MCP_TOOLS"
+        --token-mode "$$FEISHU_MCP_TOKEN_MODE"
+    ports:
+      - "${FEISHU_MCP_BIND_ADDR:-127.0.0.1}:${FEISHU_MCP_PORT:-3101}:3101"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e 'fetch(\"http://127.0.0.1:3101/mcp\",{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))'"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  paperclip_pg_data:
+  paperclip_data:
