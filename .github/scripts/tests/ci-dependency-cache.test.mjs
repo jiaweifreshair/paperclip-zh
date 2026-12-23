@@ -3,6 +3,7 @@ import test from "node:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEPENDENCY_SCRIPT_INPUTS, cachePlan } from "../../../scripts/ci-dependency-cache.mjs";
 import { findWorkspacePostinstallScripts, replayWorkspacePostinstalls } from "../../../scripts/replay-workspace-postinstall.mjs";
 
@@ -86,7 +87,7 @@ test('unmodelled workspace lifecycle scripts disable materialized reuse', () => 
 });
 
 test('DEPENDENCY_SCRIPT_INPUTS covers the full local import closure of install/postinstall scripts', () => {
-  const repoRoot = path.resolve(new URL('../../..', import.meta.url).pathname);
+  const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
   const visited = new Set();
   const queue = [...DEPENDENCY_SCRIPT_INPUTS];
   const importPattern = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](\.[^"']+)["']/g;
@@ -170,11 +171,19 @@ test('replay-workspace-postinstall discovers repo hooks, runs workspace hooks be
     assert.equal(lines[2], 'root', 'root postinstall must run after workspace postinstall hooks');
     assert.deepEqual(lines.slice(0, 2).sort(), ['alpha', 'server']);
 
+    // A fast failure must not release the workspace to cleanup while a
+    // slower sibling still owns it. The root hook must not run this time.
+    writeFileSync(orderFile, '');
+    writeFileSync(path.join(tmp, 'packages/alpha/package.json'), JSON.stringify({
+      name: '@test/alpha',
+      scripts: { postinstall: "node -e \"setTimeout(() => require('node:fs').appendFileSync(process.env.ORDER_FILE, 'alpha done'), 150)\"" },
+    }));
     writeFileSync(path.join(tmp, 'server/package.json'), JSON.stringify({
       name: '@test/server',
       scripts: { postinstall: 'node -e "process.exit(3)"' },
     }));
     await assert.rejects(() => replayWorkspacePostinstalls(tmp, { ...process.env, ORDER_FILE: orderFile }), /postinstall in server exited with 3/);
+    assert.equal(readFileSync(orderFile, 'utf8'), 'alpha done');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
