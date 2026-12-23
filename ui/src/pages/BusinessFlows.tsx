@@ -83,7 +83,7 @@ function RegistryPage({ companyId }: { companyId: string }) {
   const [search, setSearch] = useSearchParams();
   const scene = search.get("scene");
   const query = useQuery({
-    queryKey, queryFn: () => api.get<Registry>(path), retry: false, refetchInterval: 30000,
+    queryKey, queryFn: () => api.get<Registry>(path), refetchInterval: 30000,
   });
   const plans = query.data?.companyId === companyId ? query.data.plans : [];
   const plan = plans.find(p => p.scene === scene) ?? plans[0];
@@ -111,7 +111,10 @@ function RegistryPage({ companyId }: { companyId: string }) {
           onClick={() => { save.reset(); void query.refetch(); }}><RefreshCw />刷新</Button>
       </header>
       {query.isPending && <p role="status" className="flex gap-2 py-6 text-sm"><Loader2 className="size-4 animate-spin" />正在读取组织流程</p>}
-      {query.isError && <p role="alert" className="py-4 text-sm text-destructive">无法读取流程。请确认当前公司已连接智脉服务并刷新。</p>}
+      {query.isRefetchError && query.data?.companyId === companyId && (
+        <p role="status" className="py-4 text-sm text-muted-foreground">刷新失败，当前显示上次读取的流程。请刷新后再修改策略。</p>
+      )}
+      {query.isLoadingError && <p role="alert" className="py-4 text-sm text-destructive">无法读取流程。请确认当前公司已连接智脉服务并刷新。</p>}
       {!plan && query.isSuccess && <p className="py-6 text-sm text-muted-foreground">当前组织还没有发布业务流程。</p>}
       {plan && <div className="grid items-start gap-6 pt-5 lg:grid-cols-[16rem_minmax(0,1fr)]">
         <nav aria-label="已发布的业务流程" className="grid gap-1 sm:grid-cols-2 lg:sticky lg:top-4 lg:grid-cols-1">
@@ -147,7 +150,7 @@ function RegistryPage({ companyId }: { companyId: string }) {
             策略在新建与下一次派单前生效。已派发的步骤可继续完成，人工核验仍需审批。
           </p>
           {plan.blocked.length > 0 && <p role="status" className="mt-2 text-sm">岗位暂不可用 · {plan.blocked.join("、")}</p>}
-          {save.isError && <p role="alert" className="mt-2 text-sm text-destructive">策略未保存。请核对最新版本后重试。</p>}
+          {save.error && <p role="alert" className="mt-2 text-sm text-destructive">策略未保存。请核对最新版本后重试。</p>}
           {save.isSuccess && <p role="status" className="mt-2 text-xs text-muted-foreground">已更新组织策略并记录操作</p>}
           <ProcedureActivity key={plan.scene} scene={plan.scene} />
           <Procedure key={plan.id} plan={plan} />

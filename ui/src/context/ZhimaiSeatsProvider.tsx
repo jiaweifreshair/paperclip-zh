@@ -34,7 +34,7 @@ export function ZhimaiSeatsProvider({ children }: { children: ReactNode }) {
   const registry = useQuery({
     queryKey: ["business-flows", id],
     queryFn: ({ signal }) => api.get<Registry>(base, { signal }),
-    enabled: local && visible, staleTime: 30_000, retry: false,
+    enabled: local && visible, staleTime: 30_000,
     refetchInterval: query => query.state.status === "error" ? recoveryInterval(query.state.error) : false,
   });
   const configured = local && registry.data?.companyId === id && !!registry.data.plans.length && !registry.isError;
@@ -50,7 +50,7 @@ export function ZhimaiSeatsProvider({ children }: { children: ReactNode }) {
   const activity = useQuery({
     queryKey: ["zhimai-activity", id], enabled,
     queryFn: ({ signal }) => api.get<WorkSnapshot>(base + "/activity", { signal, cache: "no-store", timeoutMs: 9000 }),
-    retry: false, staleTime: 0, gcTime: 0,
+    staleTime: 0, gcTime: 0,
     refetchInterval: query => !enabled ? false : query.state.status === "error" ? recoveryInterval(query.state.error) :
       query.state.data?.items.some(row => row.state === "processing") ? 450 : 1500,
   });
