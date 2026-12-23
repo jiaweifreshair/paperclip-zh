@@ -12,6 +12,9 @@ import {
 } from "../services/plugin-database.js";
 import { validateInstanceConfig } from "../services/plugin-config-validator.js";
 import { extractSecretRefBindingsFromConfig } from "../services/plugin-secrets-handler.js";
+import { createPluginEventBus } from "../services/plugin-event-bus.js";
+import { buildHostServices } from "../services/plugin-host-services.js";
+import { subscribeCompanyLiveEvents } from "../services/live-events.js";
 import type { PluginToolDispatcher } from "../services/plugin-tool-dispatcher.js";
 import type { McpPrincipal, PublicMcpOAuth } from "../services/public-mcp/oauth.js";
 import zhimaiManifest, { PLUGIN_ID } from "../../../packages/plugins/plugin-zhimai-org/src/manifest.js";
@@ -179,27 +182,46 @@ describe("Zhimai <-> Paperclip Native MCP E2E", () => {
       grant: {
         id: "grant-nuphos-1",
         companyId: COMPANY_ID,
-        userId: "member-1",
-        scopes: ["paperclip:read", "paperclip:write"],
+        userId: "owner-1",
+        scopes: ["paperclip:read", "paperclip:write", "paperclip:configure"],
         purpose: "personal",
         resource: "http://127.0.0.1:3348/mcp/paperclip",
       } as McpPrincipal["grant"],
       actor: {
         type: "board",
         source: "mcp_oauth",
-        userId: "member-1",
+        userId: "owner-1",
         companyIds: [COMPANY_ID],
+        memberships: [{ companyId: COMPANY_ID, membershipRole: "owner", status: "active" }],
         isInstanceAdmin: false,
       } as McpPrincipal["actor"],
       company: { id: COMPANY_ID, name: "三尾鱼", issuePrefix: "SWY", status: "active" },
+    };
+    const memberPrincipal: McpPrincipal = {
+      ...principal,
+      grant: {
+        ...principal.grant,
+        id: "grant-nuphos-member",
+        userId: "member-1",
+        scopes: ["paperclip:read", "paperclip:write"],
+      },
+      actor: {
+        type: "board",
+        source: "mcp_oauth",
+        userId: "member-1",
+        companyIds: [COMPANY_ID],
+        memberships: [{ companyId: COMPANY_ID, membershipRole: "member", status: "active" }],
+        isInstanceAdmin: false,
+      } as McpPrincipal["actor"],
     };
 
     const oauth = {
       config: { origin: "http://127.0.0.1:3348", resource: "http://127.0.0.1:3348/mcp/paperclip" },
       assertEnabled: async () => {},
       authenticate: async (token: string) => {
-        if (token !== "nuphos-oauth-bearer") throw new Error("unauthorized");
-        return principal;
+        if (token === "nuphos-oauth-bearer") return principal;
+        if (token === "nuphos-member-bearer") return memberPrincipal;
+        throw new Error("unauthorized");
       },
     } as unknown as PublicMcpOAuth;
 
@@ -208,18 +230,26 @@ describe("Zhimai <-> Paperclip Native MCP E2E", () => {
     app.use(
       publicMcpIngressRoutes(
         oauth,
-        vi.fn(async () => ({ outcome: "ok" })) as unknown as Parameters<typeof publicMcpIngressRoutes>[1],
+        vi.fn(async () => ({
+          outcome: "rejected",
+          error: "Unknown Paperclip operation.",
+        })) as unknown as Parameters<typeof publicMcpIngressRoutes>[1],
         undefined,
         createPluginMcpBridge(dispatcher),
       ),
     );
 
-    const mcpCall = async (id: number, method: string, params: Record<string, unknown>) => {
+    const mcpCall = async (
+      id: number,
+      method: string,
+      params: Record<string, unknown>,
+      bearer = "nuphos-oauth-bearer",
+    ) => {
       const res = await inject(app, {
         method: "POST",
         url: "/mcp/paperclip",
         headers: {
-          authorization: "Bearer nuphos-oauth-bearer",
+          authorization: `Bearer ${bearer}`,
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
         },
@@ -228,6 +258,23 @@ describe("Zhimai <-> Paperclip Native MCP E2E", () => {
       expect(res.statusCode).toBe(200);
       return res.json() as { result: Record<string, unknown> };
     };
+
+    // P0-2 regression: Non-admin member cannot discover OR invoke admin tools (`zhimai_flow_install`, `zhimai_feishu_connect`)!
+    const memberListed = await mcpCall(98, "tools/list", {}, "nuphos-member-bearer");
+    const memberToolNames = (memberListed.result.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(memberToolNames).not.toContain("plugin_zhimai_plugin-org__zhimai_flow_install");
+    expect(memberToolNames).not.toContain("plugin_zhimai_plugin-org__zhimai_feishu_connect");
+
+    const memberBlockedInstall = await mcpCall(
+      99,
+      "tools/call",
+      {
+        name: "plugin_zhimai_plugin-org__zhimai_flow_install",
+        arguments: { version: "v99", plans: [] },
+      },
+      "nuphos-member-bearer",
+    );
+    expect((memberBlockedInstall.result.structuredContent as { outcome: string }).outcome).toBe("rejected");
 
     // 1. Nuphos client discovers BOTH native Paperclip tools and Zhimai plugin tools over standard /mcp.
     const listed = await mcpCall(1, "tools/list", {});
@@ -298,5 +345,53 @@ describe("Zhimai <-> Paperclip Native MCP E2E", () => {
     const cO02 = (afterO02.result.structuredContent as { data: { case: { state: string; rev: number }; currentStep: { code: string } } }).data;
     expect(cO02.case.state).toBe("review");
     expect(cO02.currentStep.code).toBe("O08");
+  });
+
+  it("bridges plugin events.emit onto company-scoped content-free plugin.ui.updated live events without leaking secrets", async () => {
+    const bus = createPluginEventBus();
+    const host = buildHostServices({} as never, "plugin-db-id", PLUGIN_ID, bus);
+    const seenA: Array<{ type: string; companyId: string; payload: Record<string, unknown> }> = [];
+    const seenB: Array<{ type: string; companyId: string; payload: Record<string, unknown> }> = [];
+    const OTHER_COMPANY = "22222222-2222-4222-8222-222222222222";
+    const unsubA = subscribeCompanyLiveEvents(COMPANY_ID, (ev) => seenA.push(ev));
+    const unsubB = subscribeCompanyLiveEvents(OTHER_COMPANY, (ev) => seenB.push(ev));
+    try {
+      await host.events.emit({
+        name: "flow.agent_woken",
+        companyId: COMPANY_ID,
+        payload: {
+          entityType: "flow_case",
+          entityId: "case-123",
+          occurredAt: "2026-12-23T09:00:00.000Z",
+          secretLeak: "DO_NOT_BROADCAST_OVER_WS",
+        },
+      });
+      expect(seenA).toHaveLength(1);
+      expect(seenA[0]).toMatchObject({
+        companyId: COMPANY_ID,
+        type: "plugin.ui.updated",
+        payload: {
+          pluginKey: PLUGIN_ID,
+          eventName: "flow.agent_woken",
+          entityType: "flow_case",
+          entityId: "case-123",
+          occurredAt: "2026-12-23T09:00:00.000Z",
+        },
+      });
+      expect(JSON.stringify(seenA[0])).not.toContain("DO_NOT_BROADCAST_OVER_WS");
+      expect(seenB).toHaveLength(0);
+
+      // P2-1 regression: Wildcard `companyId: "*"` MUST NOT broadcast to global subscribers!
+      await host.events.emit({
+        name: "flow.wildcard_attempt",
+        companyId: "*",
+        payload: { entityType: "flow_case", entityId: "x" },
+      });
+      expect(seenA).toHaveLength(1);
+    } finally {
+      unsubA();
+      unsubB();
+      host.dispose();
+    }
   });
 });

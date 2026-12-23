@@ -21,7 +21,13 @@ const manifest: PaperclipPluginManifestV1 = {
     "issues.read",
     "issues.create",
     "issues.update",
+    "issues.wakeup",
+    "issue.comments.create",
+    "issue.interactions.create",
+    "issue.documents.read",
+    "issue.documents.write",
     "approvals.read",
+    "events.emit",
     "secrets.read-ref",
     "http.outbound",
     "jobs.schedule",
@@ -80,9 +86,10 @@ const manifest: PaperclipPluginManifestV1 = {
       name: "zhimai_flow_install",
       displayName: "Install or Upgrade Flow Pack",
       description:
-        "Install or upgrade versioned business flow definitions (supports v1 -> v2 coexistence for any tenant, without hardcoding tenant names or skill prefixes).",
+        "Admin-only: install or upgrade versioned business flow definitions (supports v1 -> v2 coexistence for any tenant, without hardcoding tenant names or skill prefixes).",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           version: { type: "string", description: "Semantic or digest version string (e.g. v1, v2)" },
           plans: {
@@ -101,6 +108,7 @@ const manifest: PaperclipPluginManifestV1 = {
         "List published business flow definitions and sanitized case summaries for the authorized company.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           scene: { type: "string" },
           state: { type: "string" },
@@ -115,13 +123,14 @@ const manifest: PaperclipPluginManifestV1 = {
         "Start a new business flow case with structured materials and/or an authorized Feishu source or entity reference. Deterministic compute and gate steps advance synchronously inside PostgreSQL without spawning external loops.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           scene: { type: "string" },
           version: { type: "string", description: "Optional specific definition version; defaults to latest enabled." },
           idempotencyKey: { type: "string", description: "Unique key so retries after restart never duplicate a flow case." },
-          roleKey: { type: "string", description: "Caller role key used when reading restricted Feishu sources or entities." },
           entityRefs: {
             type: "object",
+            additionalProperties: false,
             description: "Auto-hydrate latest valid materials by business entity: { customer, order, product, session }",
             properties: {
               customer: { type: "string" },
@@ -141,6 +150,10 @@ const manifest: PaperclipPluginManifestV1 = {
           },
           referenceSourceId: { type: "string" },
           createTrackingIssue: { type: "boolean" },
+          autoOrchestrate: {
+            type: "boolean",
+            description: "Automatically wake company-owned AI colleagues and create native confirmation cards as steps transition (default true when role agent is mapped).",
+          },
         },
         required: ["scene"],
       },
@@ -152,6 +165,7 @@ const manifest: PaperclipPluginManifestV1 = {
         "Read sanitized flow case state, current step prompt, handoff hash, and desensitized draft context safe for LLM reasoning (never leaks raw amounts, accounts, or proofs).",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           caseId: { type: "string" },
         },
@@ -165,6 +179,7 @@ const manifest: PaperclipPluginManifestV1 = {
         "Advance a business flow case: supply/overwrite corrected material fields for a `need` step, confirm/return a `gate` with structured decision & proof, or submit a desensitized `draft` output from an LLM/agent.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           caseId: { type: "string" },
           expectedRev: { type: "number" },
@@ -188,6 +203,7 @@ const manifest: PaperclipPluginManifestV1 = {
         "Record final delivery acceptance or return for rework on a completed formal flow case. Rejects incomplete cases or manual-transfer branches.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           caseId: { type: "string" },
           expectedRev: { type: "number" },
@@ -204,9 +220,10 @@ const manifest: PaperclipPluginManifestV1 = {
       name: "zhimai_feishu_connect",
       displayName: "Connect Feishu Source",
       description:
-        "Register a Feishu docx/wiki/bitable/minutes source using company-scoped Paperclip plugin config secret bindings (zero shared CLI credentials, allowlisted Feishu hosts only).",
+        "Admin-only: register a Feishu docx/wiki/bitable/minutes source using company-scoped Paperclip plugin config secret bindings (zero shared CLI credentials, allowlisted Feishu hosts only).",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           sourceKey: { type: "string" },
           sourceType: { type: "string", enum: ["docx", "wiki", "bitable", "minutes"] },
@@ -231,6 +248,7 @@ const manifest: PaperclipPluginManifestV1 = {
         "Refresh a Feishu source via native HTTPS OpenAPI. Preserves remaining lease grace window on transient/429 failures, revokes indexed entities on 403/404, and requires expectedContentHash + admin role when clearing reviewRequired.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           sourceId: { type: "string" },
           acknowledgeReview: { type: "boolean", description: "Admin-only: clear reviewRequired when fetched content hash matches expectedContentHash." },
@@ -243,12 +261,12 @@ const manifest: PaperclipPluginManifestV1 = {
       name: "zhimai_feishu_read",
       displayName: "Read Authorized Feishu Source",
       description:
-        "Read a Feishu source if lease is active, review is not pending, and caller is an admin or holds an authorized roleKey.",
+        "Read a Feishu source if lease is active, review is not pending, and caller is an authorized admin or company-mapped role.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           sourceId: { type: "string" },
-          roleKey: { type: "string" },
         },
         required: ["sourceId"],
       },
@@ -260,6 +278,7 @@ const manifest: PaperclipPluginManifestV1 = {
         "Admin-only: register or update a company-owned AI position identity decoupled from individual employee accounts.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           roleKey: { type: "string" },
           displayName: { type: "string" },
@@ -275,6 +294,7 @@ const manifest: PaperclipPluginManifestV1 = {
         "Admin-only: initialize the authenticated company owner/admin as the first active org governance administrator.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {},
       },
     },
@@ -285,6 +305,7 @@ const manifest: PaperclipPluginManifestV1 = {
         "Admin-only: transfer company administration from the authenticated departing admin to a successor atomically without interrupting AI identities or flows.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           fromUserId: { type: "string" },
           toUserId: { type: "string" },
@@ -299,12 +320,12 @@ const manifest: PaperclipPluginManifestV1 = {
         "Retrieve latest valid authorized business data by customer, order, product, or live session code.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           customer: { type: "string" },
           order: { type: "string" },
           product: { type: "string" },
           session: { type: "string" },
-          roleKey: { type: "string" },
         },
       },
     },
@@ -315,6 +336,7 @@ const manifest: PaperclipPluginManifestV1 = {
         "Query distilled company decision memories captured from accepted formal flow deliveries.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           scene: { type: "string" },
           query: { type: "string" },
@@ -329,6 +351,7 @@ const manifest: PaperclipPluginManifestV1 = {
         "Poll strictly tenant-isolated company events after a cursor sequence number for client state sync.",
       parametersSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           afterSeq: { type: "number" },
           limit: { type: "number" },

@@ -65,13 +65,22 @@ node deploy/connect-nuphos-mcp.mjs
 > **关键运维提示**：空白机器完整恢复除了 PostgreSQL 数据库外，还必须同时包含 **`/paperclip` 数据卷**（内含 Paperclip 密钥主钥匙 `secrets/master.key`、`plugin-llm-wiki` 的本地 Markdown 知识库目录以及附件）与 Nuphos MongoDB（如部署了自托管 Nuphos 后端）。建议将 `/paperclip` 目录与公司业务资产目录一并打包或分别通过 `--assets` 备份。
 
 ```bash
-# 备份（密钥走环境变量或 --key-file，不进入进程命令行）
+# 一键全量加密备份（PG + 可选 Mongo + `/paperclip` 含 master.key/LLM Wiki + 业务 Skills/Catalog）
 ZHIMAI_BACKUP_KEY=<64位十六进制主密钥> \
 DATABASE_URL=postgresql://paperclip:<password>@127.0.0.1:5432/paperclip \
 MONGODB_URI=mongodb://127.0.0.1:27017/nuphos \
-node deploy/backup-restore.mjs backup --out ./backups --offsite /mnt/offsite-vault --assets /paperclip
+node deploy/backup-restore.mjs backup \
+  --out ./backups \
+  --offsite /mnt/offsite-vault \
+  --paperclip-dir /paperclip \
+  --assets ./packages/plugins/plugin-zhimai-org
 
-# 空白机器恢复（仅需异地目录中的 .manifest.json + .enc + 主密钥）
+# 空白机器一键恢复并自动 pg_restore 回灌（仅需异地 .manifest.json + .enc + 主密钥）
 ZHIMAI_BACKUP_KEY=<64位十六进制主密钥> \
-node deploy/backup-restore.mjs restore --manifest /mnt/offsite-vault/<snapshotId>.manifest.json --target ./restored
+DATABASE_URL=postgresql://paperclip:<password>@127.0.0.1:5432/paperclip \
+node deploy/backup-restore.mjs restore \
+  --manifest /mnt/offsite-vault/<snapshotId>.manifest.json \
+  --target ./restored \
+  --paperclip-target /paperclip \
+  --apply-pg
 ```

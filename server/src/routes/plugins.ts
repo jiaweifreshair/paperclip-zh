@@ -1145,9 +1145,17 @@ export function pluginRoutes(
     }
 
     try {
+      const safeParams =
+        parameters && typeof parameters === "object" && !Array.isArray(parameters)
+          ? Object.fromEntries(
+              Object.entries(parameters as Record<string, unknown>).filter(
+                ([key]) => !key.startsWith("__mcpCaller"),
+              ),
+            )
+          : (parameters ?? {});
       const result = await toolDeps.toolDispatcher.executeTool(
         tool,
-        parameters ?? {},
+        safeParams,
         runContext,
       );
       res.json(result);

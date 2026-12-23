@@ -1,7 +1,14 @@
 import type { PluginContext } from "@paperclipai/plugin-sdk";
 
 /**
- * Stage 6: Tenant-isolated persistent event stream for client state sync & notifications.
+ * Stage 6: Tenant-isolated persistent event stream + real-time Paperclip bus bridge.
+ *
+ * Every emitted event is:
+ * 1. Persisted in company-scoped PG `company_events` with sequential cursor (`afterSeq`)
+ *    so offline clients catch up reliably.
+ * 2. Broadcast in real time as a content-free company-scoped signal onto Paperclip's
+ *    native `ctx.events.emit` domain bus and `ctx.streams.emit("org-events:<companyId>", ...)`
+ *    channel (company-keyed so multi-tenant worker channel maps never collide).
  */
 
 export type CompanyEventRow = {
@@ -35,7 +42,11 @@ function asJson<T>(value: unknown, fallback: T): T {
   return (value ?? fallback) as T;
 }
 
+const MAX_OPEN_STREAM_CHANNELS = 512;
+
 export class CompanyEventStream {
+  private readonly openedChannels = new Set<string>();
+
   constructor(private readonly ctx: PluginContext) {}
 
   async emit(
@@ -50,6 +61,44 @@ export class CompanyEventStream {
        VALUES ($1, $2, $3, $4, $5::jsonb)`,
       [companyId, eventType, entityType, entityId, JSON.stringify(payload)],
     );
+
+    // Emit strictly content-free routing metadata over live push channels (never forward
+    // raw Feishu error messages or free-text details over SSE/WS broadcasts).
+    const liveSignal = {
+      companyId,
+      eventType,
+      entityType,
+      entityId,
+      occurredAt: new Date().toISOString(),
+    };
+
+    // Bridge onto Paperclip's native domain event bus (`plugin.zhimai.plugin-org.<eventType>`).
+    if (typeof this.ctx.events?.emit === "function") {
+      try {
+        await this.ctx.events.emit(eventType, companyId, liveSignal);
+      } catch {
+        // Best-effort live push: durable PG event is already committed.
+      }
+    }
+
+    // Bridge onto Paperclip's live plugin stream channel (company-keyed channel name avoids
+    // single-worker `channelCompanyMap` cross-tenant overwrites in `worker-rpc-host.ts`).
+    if (typeof this.ctx.streams?.emit === "function") {
+      try {
+        const channel = `org-events:${companyId}`;
+        if (!this.openedChannels.has(channel) && typeof this.ctx.streams.open === "function") {
+          if (this.openedChannels.size >= MAX_OPEN_STREAM_CHANNELS) {
+            const oldest = this.openedChannels.values().next().value;
+            if (oldest) this.openedChannels.delete(oldest);
+          }
+          this.ctx.streams.open(channel, companyId);
+          this.openedChannels.add(channel);
+        }
+        this.ctx.streams.emit(channel, liveSignal);
+      } catch {
+        // Best-effort live stream notification.
+      }
+    }
   }
 
   async poll(

@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import type { Duplex } from "node:stream";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { agentApiKeys, companyMemberships, instanceUserRoles, heartbeatRuns, issues, projects } from "@paperclipai/db";
+import { agentApiKeys, boardApiKeys, companyMemberships, instanceUserRoles, heartbeatRuns, issues, projects } from "@paperclipai/db";
 import { issueActivityChangesTaskIdentity, type DeploymentMode, type LiveEvent } from "@paperclipai/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "../middleware/logger.js";
@@ -52,12 +52,15 @@ const { WebSocket, WebSocketServer } = require("ws") as {
 };
 
 import { authorizationService, type AuthorizationActor } from "../services/authorization.js";
+import { boardAuthService } from "../services/board-auth.js";
 import { getHeartbeatRunReadDecisions } from "../services/heartbeat-run-privacy.js";
 import { canActorReadCase } from "../services/case-access.js";
 
 interface UpgradeContext {
   actor: AuthorizationActor;
   apiKeyId?: string;
+  boardKeyId?: string;
+  boardKeyRestricted?: boolean;
   companyId: string;
   actorType: "board" | "agent";
   actorId: string;
@@ -222,6 +225,44 @@ async function authorizeUpgrade(
     };
   }
 
+  const boardAuth = boardAuthService(db);
+  const boardKey = await boardAuth.findBoardApiKeyByToken(token);
+  if (boardKey) {
+    const access = await boardAuth.resolveBoardAccess(boardKey.userId);
+    if (!access.user) return null;
+    const scopedCompanyIds = boardKey.companyId
+      ? access.companyIds.filter((id) => id === boardKey.companyId)
+      : access.companyIds;
+    const scopedMemberships = boardKey.companyId
+      ? access.memberships.filter((m) => m.companyId === boardKey.companyId)
+      : access.memberships;
+    const hasKeyRestriction = Boolean(
+      boardKey.companyId || boardKey.lockedProfile || boardKey.scopes,
+    );
+    const isInstanceAdmin = hasKeyRestriction ? false : access.isInstanceAdmin;
+    if (!isInstanceAdmin && !scopedCompanyIds.includes(companyId)) {
+      return null;
+    }
+    await boardAuth.touchBoardApiKey(boardKey.id);
+    return {
+      companyId,
+      actorType: "board",
+      actorId: boardKey.userId,
+      boardKeyId: boardKey.id,
+      boardKeyRestricted: hasKeyRestriction,
+      actor: {
+        type: "board",
+        userId: boardKey.userId,
+        source: "board_key",
+        companyIds: scopedCompanyIds,
+        memberships: scopedMemberships,
+        isInstanceAdmin,
+        ignoreInstanceAdmin: hasKeyRestriction ? true : undefined,
+        keyId: boardKey.id,
+      },
+    };
+  }
+
   const tokenHash = hashToken(token);
   const key = await db
     .select()
@@ -327,11 +368,24 @@ export function setupLiveEventsWebSocketServer(
             .where(and(eq(agentApiKeys.id, context!.apiKeyId), isNull(agentApiKeys.revokedAt))).limit(1);
           return active.length > 0;
         }
+        if (context!.boardKeyId) {
+          const activeBoardKey = await db
+            .select({ id: boardApiKeys.id, expiresAt: boardApiKeys.expiresAt })
+            .from(boardApiKeys)
+            .where(and(eq(boardApiKeys.id, context!.boardKeyId), isNull(boardApiKeys.revokedAt)))
+            .limit(1);
+          const keyRow = activeBoardKey[0];
+          if (!keyRow || (keyRow.expiresAt && keyRow.expiresAt.getTime() <= Date.now())) {
+            return false;
+          }
+        }
         const membership = await db.select({ id: companyMemberships.id }).from(companyMemberships)
           .where(and(eq(companyMemberships.companyId, context!.companyId), eq(companyMemberships.principalType, "user"),
             eq(companyMemberships.principalId, context!.actorId), eq(companyMemberships.status, "active"))).limit(1);
-        const admin = context!.actor.source !== "cloud_tenant" && await db.select({ id: instanceUserRoles.id }).from(instanceUserRoles)
-          .where(and(eq(instanceUserRoles.userId, context!.actorId), eq(instanceUserRoles.role, "instance_admin"))).limit(1).then(rows => rows.length > 0);
+        const admin = context!.actor.source !== "cloud_tenant"
+          && !context!.boardKeyRestricted
+          && await db.select({ id: instanceUserRoles.id }).from(instanceUserRoles)
+            .where(and(eq(instanceUserRoles.userId, context!.actorId), eq(instanceUserRoles.role, "instance_admin"))).limit(1).then(rows => rows.length > 0);
         return membership.length > 0 || admin;
       });
       if (!principalActive) return null;

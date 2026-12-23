@@ -169,6 +169,7 @@ export type SanitizedCaseView = {
 const SCENE_RE = /^[a-z][a-z0-9_-]{0,47}$/;
 const STEP_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
 const VERSION_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const PENDING_LOCK_TTL_MS = 5 * 60_000;
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
   const n = Number(raw);
@@ -189,11 +190,48 @@ export function detectSensitiveLeak(text: string): string | null {
   if (/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/.test(value)) return "jwt";
   if (/\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis):\/\/\S+/i.test(value)) return "db_uri";
   if (/\bcli_[a-f0-9]{16,}\b/i.test(value)) return "feishu_app_id";
-  if (/(?:银行卡号|身份证号|手机号|联系电话|收款账户|回单号|支付单号|退款号)\s*[:=：＝]\s*\S+/.test(value))
+  if (
+    /(?:银行卡号|身份证号|手机号|联系电话|收款账户|请求账户|到账账户|账户|充值流水|入账凭证|回单号|支付单号|退款号|请求单号|回执原单号|回执支付单号|回执退款号)\s*[:=：＝]\s*\S+/.test(
+      value,
+    )
+  )
     return "pii_or_account";
+  if (/\b\d{16,19}\b/.test(value)) return "bank_card_or_id";
   if (/[¥￥$€£]\s*\d|(?:RMB|USD|CNY)\s*\d/i.test(value)) return "raw_currency";
   if (/[分元]\s*[:=：＝]\s*[-+]?\d/.test(value)) return "raw_amount_field";
   return null;
+}
+
+export type FlowCallerContext = {
+  userId?: string;
+  agentId?: string;
+  roleKey?: string;
+  roleKeys?: string[];
+  isAdmin?: boolean;
+};
+
+function callerHasRole(caller: FlowCallerContext | undefined, requiredRole: string): boolean {
+  if (caller?.isAdmin) return true;
+  const roles = new Set<string>(
+    [...(caller?.roleKeys ?? []), ...(caller?.roleKey ? [caller.roleKey] : [])]
+      .map((r) => r.trim())
+      .filter(Boolean),
+  );
+  return roles.has(requiredRole);
+}
+
+function callerMatchesGrants(
+  caller: EntityAuthContext | FlowCallerContext | undefined,
+  grants: string[],
+): boolean {
+  if (grants.length === 0) return true;
+  if (caller?.isAdmin) return true;
+  const roles = new Set<string>(
+    [...(caller?.roleKeys ?? []), ...(caller?.roleKey ? [caller.roleKey] : [])]
+      .map((r) => r.trim())
+      .filter(Boolean),
+  );
+  return grants.some((g) => roles.has(g));
 }
 
 export function computeHandoffHash(stepCode: string, summary: string, outputs: unknown): string {
@@ -356,15 +394,15 @@ export function buildSanitizedDraftContext(
   incomingHandoff: HandoffEnvelope | null;
 } {
   const allowedMaterials: Record<string, string> = {};
-  const whitelist = step.draftAllowedFields
-    ? new Set(step.draftAllowedFields)
-    : step.requiredFields
-      ? new Set(step.requiredFields)
-      : null;
+  // Fail CLOSED: only explicitly whitelisted `draftAllowedFields` or `requiredFields`
+  // cross into LLM draft context; omitting both yields an empty whitelist!
+  const whitelist = new Set<string>(
+    step.draftAllowedFields ?? step.requiredFields ?? [],
+  );
 
   for (const [key, entry] of Object.entries(materials)) {
     if (key.startsWith("__")) continue;
-    if (whitelist && !whitelist.has(key)) continue;
+    if (!whitelist.has(key)) continue;
     const candidate = `${key}=${entry.value}`;
     if (detectSensitiveLeak(candidate)) continue;
     allowedMaterials[key] = entry.value;
@@ -435,30 +473,36 @@ export class FlowEngine {
     key: string | undefined,
     action: string,
     argsFingerprint: unknown,
-  ): Promise<{ reserved: false; replay?: T } | { reserved: true; key: string }> {
+  ): Promise<
+    | { reserved: false; replay?: T }
+    | { reserved: true; key: string; lockTimestamp: string; existingCaseId: string | null }
+  > {
     const cleanKey = key?.trim();
     if (!cleanKey) return { reserved: false };
     const argsHash = stableHash({ action, argsFingerprint });
+    const nowIso = new Date(this.now()).toISOString();
 
     const inserted = await this.ctx.db.execute(
       `INSERT INTO ${table(this.ctx, "flow_idempotency")}
-       (company_id, idempotency_key, case_id, action, status, args_hash, result)
-       VALUES ($1, $2, NULL, $3, 'pending', $4, '{}'::jsonb)
+       (company_id, idempotency_key, case_id, action, status, args_hash, result, created_at)
+       VALUES ($1, $2, NULL, $3, 'pending', $4, '{}'::jsonb, $5::timestamptz)
        ON CONFLICT (company_id, idempotency_key) DO NOTHING`,
-      [companyId, cleanKey, action, argsHash],
+      [companyId, cleanKey, action, argsHash, nowIso],
     );
 
     if (inserted.rowCount === 1) {
-      return { reserved: true, key: cleanKey };
+      return { reserved: true, key: cleanKey, lockTimestamp: nowIso, existingCaseId: null };
     }
 
     const existing = await this.ctx.db.query<{
+      case_id: string | null;
       action: string;
       status: string;
       args_hash: string;
       result: unknown;
+      created_at?: string;
     }>(
-      `SELECT action, status, args_hash, result FROM ${table(this.ctx, "flow_idempotency")}
+      `SELECT case_id, action, status, args_hash, result, created_at FROM ${table(this.ctx, "flow_idempotency")}
        WHERE company_id = $1 AND idempotency_key = $2`,
       [companyId, cleanKey],
     );
@@ -474,32 +518,72 @@ export class FlowEngine {
     if (row.status === "completed") {
       return { reserved: false, replay: asRecord<T>(row.result, null as unknown as T) };
     }
+    // Crash recovery: reclaim orphaned `pending` reservations older than PENDING_LOCK_TTL_MS
+    // for the same action/arguments, carrying over any `case_id` created prior to crash.
+    const createdMs = row.created_at ? Date.parse(String(row.created_at)) : NaN;
+    if (Number.isFinite(createdMs) && this.now() - createdMs >= PENDING_LOCK_TTL_MS) {
+      const cutoffIso = new Date(this.now() - PENDING_LOCK_TTL_MS).toISOString();
+      const reclaimed = await this.ctx.db.execute(
+        `UPDATE ${table(this.ctx, "flow_idempotency")}
+         SET created_at = $1::timestamptz
+         WHERE company_id = $2 AND idempotency_key = $3 AND status = 'pending' AND created_at <= $4::timestamptz`,
+        [nowIso, companyId, cleanKey, cutoffIso],
+      );
+      if (reclaimed.rowCount === 1) {
+        return {
+          reserved: true,
+          key: cleanKey,
+          lockTimestamp: nowIso,
+          existingCaseId: row.case_id ? String(row.case_id) : null,
+        };
+      }
+    }
     throw new Error(
       `Idempotency key "${cleanKey}" is currently in progress; inspect case state before retrying.`,
+    );
+  }
+
+  private async bindIdempotencyCase(
+    companyId: string,
+    key: string | undefined,
+    lockTimestamp: string | undefined,
+    caseId: string,
+  ): Promise<void> {
+    if (!key || !lockTimestamp) return;
+    await this.ctx.db.execute(
+      `UPDATE ${table(this.ctx, "flow_idempotency")}
+       SET case_id = $1
+       WHERE company_id = $2 AND idempotency_key = $3 AND status = 'pending' AND created_at = $4::timestamptz`,
+      [caseId, companyId, key, lockTimestamp],
     );
   }
 
   private async commitIdempotency(
     companyId: string,
     key: string | undefined,
+    lockTimestamp: string | undefined,
     caseId: string,
     result: unknown,
   ): Promise<void> {
-    if (!key) return;
+    if (!key || !lockTimestamp) return;
     await this.ctx.db.execute(
       `UPDATE ${table(this.ctx, "flow_idempotency")}
        SET case_id = $1, status = 'completed', result = $2::jsonb
-       WHERE company_id = $3 AND idempotency_key = $4`,
-      [caseId, JSON.stringify(result), companyId, key],
+       WHERE company_id = $3 AND idempotency_key = $4 AND status = 'pending' AND created_at = $5::timestamptz`,
+      [caseId, JSON.stringify(result), companyId, key, lockTimestamp],
     );
   }
 
-  private async releaseIdempotency(companyId: string, key: string | undefined): Promise<void> {
-    if (!key) return;
+  private async releaseIdempotency(
+    companyId: string,
+    key: string | undefined,
+    lockTimestamp: string | undefined,
+  ): Promise<void> {
+    if (!key || !lockTimestamp) return;
     await this.ctx.db.execute(
       `DELETE FROM ${table(this.ctx, "flow_idempotency")}
-       WHERE company_id = $1 AND idempotency_key = $2 AND status = 'pending'`,
-      [companyId, key],
+       WHERE company_id = $1 AND idempotency_key = $2 AND status = 'pending' AND created_at = $3::timestamptz`,
+      [companyId, key, lockTimestamp],
     );
   }
 
@@ -635,6 +719,7 @@ export class FlowEngine {
       inputText?: string;
       referenceSourceId?: string;
       createTrackingIssue?: boolean;
+      autoOrchestrate?: boolean;
       auth?: EntityAuthContext;
     },
   ) {
@@ -647,15 +732,34 @@ export class FlowEngine {
         version: input.version ?? null,
         referenceSourceId: input.referenceSourceId ?? null,
         entityRefs: input.entityRefs ?? null,
+        materials: input.materials ?? null,
+        inputText: input.inputText ?? null,
       },
     );
     if (!reservation.reserved && reservation.replay) {
       return { ...reservation.replay, idempotentReplay: true };
     }
     const reservedKey = reservation.reserved ? reservation.key : undefined;
+    const lockTimestamp = reservation.reserved ? reservation.lockTimestamp : undefined;
     let committedCase = false;
 
     try {
+      // Crash recovery: if a prior worker created a case before dying and before committing
+      // idempotency, resume that exact case instead of creating a duplicate!
+      if (reservation.reserved && reservation.existingCaseId) {
+        const existingRow = await this.loadCaseRow(companyId, reservation.existingCaseId);
+        const existingSpec = await this.loadDefinitionSpec(companyId, existingRow.definitionId);
+        committedCase = true;
+        const resumed = await this.advanceDeterministic(
+          companyId,
+          existingRow.id,
+          existingSpec,
+          input.autoOrchestrate !== false,
+        );
+        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, existingRow.id, resumed);
+        return resumed;
+      }
+
       const defRows = input.version
         ? await this.ctx.db.query<{
             id: string;
@@ -701,6 +805,7 @@ export class FlowEngine {
       });
       const nowIso = new Date(this.now()).toISOString();
       const materials: Record<string, MaterialEntry> = {};
+      const boundSources: Record<string, number> = {};
 
       if (input.entityRefs && this.entities) {
         const resolved = await this.entities.lookup(companyId, input.entityRefs, input.auth);
@@ -714,6 +819,9 @@ export class FlowEngine {
             sourceRev: rev,
             updatedAt: nowIso,
           };
+        }
+        for (const [srcId, rev] of Object.entries(resolved.sourceIds ?? {})) {
+          boundSources[srcId] = rev;
         }
       }
 
@@ -735,13 +843,10 @@ export class FlowEngine {
         const src = srcRows[0];
         if (!src) throw new Error(`Reference Feishu source ${input.referenceSourceId} not found`);
         const srcGrants = asRecord<string[]>(src.grants, []);
-        if (srcGrants.length > 0 && !input.auth?.isAdmin) {
-          const callerRole = input.auth?.roleKey?.trim();
-          if (!callerRole || !srcGrants.includes(callerRole)) {
-            throw new Error(
-              `Not authorized to use restricted reference source ${input.referenceSourceId}`,
-            );
-          }
+        if (!callerMatchesGrants(input.auth, srcGrants)) {
+          throw new Error(
+            `Not authorized to use restricted reference source ${input.referenceSourceId}`,
+          );
         }
         if (src.review_required) {
           throw new Error(
@@ -753,9 +858,17 @@ export class FlowEngine {
           throw new Error("Reference source lease has expired or been revoked; sync before starting.");
         }
         referenceRev = src.rev;
+        boundSources[input.referenceSourceId] = src.rev;
         for (const [k, v] of Object.entries(parseStructuredText(src.body))) {
           materials[k] = { value: v, origin: "feishu", sourceRev: src.rev, updatedAt: nowIso };
         }
+      }
+      if (Object.keys(boundSources).length > 0) {
+        materials.__bound_sources = {
+          value: JSON.stringify(boundSources),
+          origin: "feishu",
+          updatedAt: nowIso,
+        };
       }
 
       if (input.inputText) {
@@ -772,17 +885,27 @@ export class FlowEngine {
 
       const caseId = randomUUID();
       let linkedIssueId: string | null = null;
-      if (input.createTrackingIssue) {
-        const issue = await this.ctx.issues.create({
-          companyId,
-          title: `[流程] ${defRow.name} (${defRow.version})`,
-          description: `由 Zhimai Org 插件创建的业务流程案例 ${caseId}（场景 ${defRow.scene}@${defRow.version}）。`,
-          status: "in_progress",
-          priority: "medium",
-          originKind: `plugin:${this.ctx.manifest.id}:flow_case`,
-          originId: caseId,
-        });
-        linkedIssueId = issue.id;
+      const firstStep = spec.steps[0];
+      const mappedInitialAgentId = firstStep
+        ? await this.resolveRoleAgentId(companyId, firstStep.role)
+        : null;
+      if (
+        input.createTrackingIssue ||
+        (input.autoOrchestrate !== false && mappedInitialAgentId)
+      ) {
+        if (typeof this.ctx.issues?.create === "function") {
+          const issue = await this.ctx.issues.create({
+            companyId,
+            title: `[流程] ${defRow.name} (${defRow.version})`,
+            description: `由 Zhimai Org 插件创建的业务流程案例 ${caseId}（场景 ${defRow.scene}@${defRow.version}）。`,
+            status: "in_progress",
+            priority: "medium",
+            ...(mappedInitialAgentId ? { assigneeAgentId: mappedInitialAgentId } : {}),
+            originKind: `plugin:${this.ctx.manifest.id}:flow_case`,
+            originId: caseId,
+          });
+          linkedIssueId = issue.id;
+        }
       }
 
       await this.ctx.db.execute(
@@ -804,9 +927,15 @@ export class FlowEngine {
         ],
       );
       committedCase = true;
+      await this.bindIdempotencyCase(companyId, reservedKey, lockTimestamp, caseId);
 
-      const view = await this.advanceDeterministic(companyId, caseId, spec);
-      await this.commitIdempotency(companyId, reservedKey, caseId, view);
+      const view = await this.advanceDeterministic(
+        companyId,
+        caseId,
+        spec,
+        input.autoOrchestrate !== false,
+      );
+      await this.commitIdempotency(companyId, reservedKey, lockTimestamp, caseId, view);
       await this.events?.emit(companyId, "flow.started", "flow_case", caseId, {
         scene: defRow.scene,
         state: view.case.state,
@@ -814,7 +943,7 @@ export class FlowEngine {
       return view;
     } catch (err) {
       if (!committedCase) {
-        await this.releaseIdempotency(companyId, reservedKey);
+        await this.releaseIdempotency(companyId, reservedKey, lockTimestamp);
       }
       throw err;
     }
@@ -873,6 +1002,7 @@ export class FlowEngine {
       proof?: string;
       approvalId?: string;
       draftText?: string;
+      caller?: FlowCallerContext;
     },
   ) {
     const reservation = await this.reserveIdempotency<Awaited<ReturnType<FlowEngine["readCase"]>>>(
@@ -882,7 +1012,12 @@ export class FlowEngine {
       {
         caseId: input.caseId,
         expectedRev: input.expectedRev,
+        expectedUpstreamHash: input.expectedUpstreamHash ?? null,
+        materials: input.materials ?? null,
+        inputText: input.inputText ?? null,
         decision: input.decision ?? null,
+        proof: input.proof ?? null,
+        approvalId: input.approvalId ?? null,
         draftText: input.draftText ?? null,
       },
     );
@@ -890,6 +1025,7 @@ export class FlowEngine {
       return { ...reservation.replay, idempotentReplay: true };
     }
     const reservedKey = reservation.reserved ? reservation.key : undefined;
+    const lockTimestamp = reservation.reserved ? reservation.lockTimestamp : undefined;
     let committedMutation = false;
 
     try {
@@ -908,7 +1044,7 @@ export class FlowEngine {
         await this.updateCaseOptimistic(row, { state: "stopped", message: "已停止流程派发。" });
         committedMutation = true;
         const view = await this.readCase(companyId, row.id);
-        await this.commitIdempotency(companyId, reservedKey, row.id, view);
+        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
         await this.events?.emit(companyId, "flow.stopped", "flow_case", row.id, { scene: row.scene });
         return view;
       }
@@ -955,10 +1091,11 @@ export class FlowEngine {
         if (suppliedCount === 0) {
           throw new Error("Supply at least one structured material field (materials or key=value inputText).");
         }
+        await this.assertBoundSourcesStillValid(companyId, row, input.caller);
         await this.updateCaseOptimistic(row, { materials: nextMaterials, message: "" });
         committedMutation = true;
         const view = await this.advanceDeterministic(companyId, row.id, spec);
-        await this.commitIdempotency(companyId, reservedKey, row.id, view);
+        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
         return view;
       }
 
@@ -966,6 +1103,12 @@ export class FlowEngine {
         if (row.state !== "review" || currentStep.mode !== "gate") {
           throw new Error(`Step ${currentStep.code} is not awaiting gate confirmation (state=${row.state})`);
         }
+        if (input.caller && !input.caller.isAdmin && currentStep.role && !callerHasRole(input.caller, currentStep.role)) {
+          throw new Error(
+            `Caller is not authorized to confirm step ${currentStep.code} owned by role "${currentStep.role}".`,
+          );
+        }
+        await this.assertBoundSourcesStillValid(companyId, row, input.caller);
         const allowedOptions = currentStep.options ?? ["通过", "退回", "转人工"];
         const decision = (input.decision ?? "").trim();
         const proof = (input.proof ?? "").trim();
@@ -1058,7 +1201,7 @@ export class FlowEngine {
             : rewindStep && rewindStep.mode === "compute"
               ? await this.readCase(companyId, row.id)
               : await this.advanceDeterministic(companyId, row.id, spec);
-        await this.commitIdempotency(companyId, reservedKey, row.id, view);
+        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
         await this.events?.emit(
           companyId,
           returnedForRework ? "flow.step_returned" : "flow.step_confirmed",
@@ -1077,6 +1220,12 @@ export class FlowEngine {
         if (row.state !== "draft_pending" || currentStep.mode !== "draft") {
           throw new Error(`Step ${currentStep.code} is not awaiting draft submission (state=${row.state})`);
         }
+        if (input.caller && !input.caller.isAdmin && currentStep.role && !callerHasRole(input.caller, currentStep.role)) {
+          throw new Error(
+            `Caller is not authorized to submit draft for step ${currentStep.code} owned by role "${currentStep.role}".`,
+          );
+        }
+        await this.assertBoundSourcesStillValid(companyId, row, input.caller);
         const draftText = (input.draftText ?? "").trim();
         if (!draftText || draftText.length > 4000) {
           throw new Error("draftText must be 1..4000 characters.");
@@ -1121,7 +1270,7 @@ export class FlowEngine {
           nextIndex >= spec.steps.length
             ? await this.readCase(companyId, row.id)
             : await this.advanceDeterministic(companyId, row.id, spec);
-        await this.commitIdempotency(companyId, reservedKey, row.id, view);
+        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
         await this.events?.emit(companyId, "flow.step_drafted", "flow_case", row.id, {
           stepCode: currentStep.code,
           nextState: view.case.state,
@@ -1132,7 +1281,7 @@ export class FlowEngine {
       throw new Error(`Unsupported action: ${String(input.action)}`);
     } catch (err) {
       if (!committedMutation) {
-        await this.releaseIdempotency(companyId, reservedKey);
+        await this.releaseIdempotency(companyId, reservedKey, lockTimestamp);
       }
       throw err;
     }
@@ -1148,6 +1297,7 @@ export class FlowEngine {
       actor?: string;
       idempotencyKey?: string;
       entityRefs?: EntityRefs;
+      caller?: FlowCallerContext;
     },
   ) {
     const reservation = await this.reserveIdempotency<Awaited<ReturnType<FlowEngine["readCase"]>>>(
@@ -1158,12 +1308,16 @@ export class FlowEngine {
         caseId: input.caseId,
         expectedRev: input.expectedRev,
         decision: input.decision,
+        proof: input.proof,
+        actor: input.actor ?? null,
+        entityRefs: input.entityRefs ?? null,
       },
     );
     if (!reservation.reserved && reservation.replay) {
       return { ...reservation.replay, idempotentReplay: true };
     }
     const reservedKey = reservation.reserved ? reservation.key : undefined;
+    const lockTimestamp = reservation.reserved ? reservation.lockTimestamp : undefined;
     let committedMutation = false;
 
     try {
@@ -1235,32 +1389,64 @@ export class FlowEngine {
           rewindStep.mode === "compute"
             ? await this.readCase(companyId, row.id)
             : await this.advanceDeterministic(companyId, row.id, spec);
-        await this.commitIdempotency(companyId, reservedKey, row.id, view);
+        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
         return view;
       }
 
       // CAS-first on `accept` BEFORE recording decision memory so losing concurrent calls NEVER duplicate memories!
+      await this.assertBoundSourcesStillValid(companyId, row, input.caller);
+      const proofLeak = detectSensitiveLeak(proof);
+      if (proofLeak) {
+        throw new Error(
+          `Delivery proof rejected by sensitive data guard (${proofLeak}). Remove secrets, raw amounts, or account IDs.`,
+        );
+      }
+
+      let verifiedActor: string;
+      if (input.caller && !input.caller.isAdmin) {
+        const boundIdentity =
+          input.caller.userId?.trim() ||
+          (input.caller.agentId?.trim() ? `agent:${input.caller.agentId.trim()}` : "");
+        if (!boundIdentity) {
+          throw new Error("Verified caller identity is required to accept delivery.");
+        }
+        verifiedActor = boundIdentity;
+      } else {
+        verifiedActor = input.actor?.trim() || input.caller?.userId?.trim() || "operator";
+      }
       const memoryId = this.memories ? randomUUID() : undefined;
       const delivery: FlowDelivery = {
         decision: "accept",
         proof,
-        actor: input.actor?.trim() || "operator",
+        actor: verifiedActor,
         at: nowIso,
         rev: row.rev + 1,
         ...(memoryId ? { memoryId } : {}),
       };
       await this.updateCaseOptimistic(row, {
         delivery,
+        activeApprovalId: null,
         message: "已确认验收交付并沉淀决策记忆。",
       });
       committedMutation = true;
+      if (row.linkedIssueId && typeof this.ctx.issues?.update === "function") {
+        try {
+          await this.ctx.issues.update(row.linkedIssueId, { status: "done" }, companyId);
+        } catch {
+          // Best-effort tracking issue closure.
+        }
+      }
 
       if (this.memories && memoryId) {
         const stepHighlights = steps
           .filter((s) => s.kind === "checked" || s.kind === "confirmed" || s.kind === "draft")
           .map((s) => {
             const handoff = s.structuredOutput.handoff as HandoffEnvelope | undefined;
-            return `${s.stepCode}: ${handoff?.sanitizedSummary ?? s.summary.slice(0, 120)}`;
+            const rawSummary = handoff?.sanitizedSummary ?? s.summary.slice(0, 120);
+            const safeSummary = detectSensitiveLeak(rawSummary)
+              ? `${s.stepCode} 已核验（敏感数值保留于本地账本）`
+              : rawSummary;
+            return `${s.stepCode}: ${safeSummary}`;
           })
           .slice(-6)
           .join(" | ");
@@ -1294,17 +1480,22 @@ export class FlowEngine {
       });
 
       const view = await this.readCase(companyId, row.id);
-      await this.commitIdempotency(companyId, reservedKey, row.id, view);
+      await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
       return view;
     } catch (err) {
       if (!committedMutation) {
-        await this.releaseIdempotency(companyId, reservedKey);
+        await this.releaseIdempotency(companyId, reservedKey, lockTimestamp);
       }
       throw err;
     }
   }
 
-  private async advanceDeterministic(companyId: string, caseId: string, spec: FlowDefinitionSpec) {
+  private async advanceDeterministic(
+    companyId: string,
+    caseId: string,
+    spec: FlowDefinitionSpec,
+    autoOrchestrate = true,
+  ) {
     let row = await this.loadCaseRow(companyId, caseId);
 
     while (row.nextIndex < spec.steps.length) {
@@ -1384,6 +1575,9 @@ export class FlowEngine {
           state: "review",
           message: `${step.code} 待人工核验：${gatePrompt}`,
         });
+        if (autoOrchestrate) {
+          await this.orchestrateGateConfirmation(companyId, caseId, step, gatePrompt);
+        }
         return this.readCase(companyId, caseId);
       }
 
@@ -1392,6 +1586,9 @@ export class FlowEngine {
           state: "draft_pending",
           message: `${step.code} 待起草（请调用 zhimai_flow_read 获取脱敏上下文，生成草稿后调用 zhimai_flow_submit action=draft）。`,
         });
+        if (autoOrchestrate) {
+          await this.orchestrateDraftWakeup(companyId, caseId, step);
+        }
         return this.readCase(companyId, caseId);
       }
     }
@@ -1400,6 +1597,230 @@ export class FlowEngine {
       await this.updateCaseOptimistic(row, { state: "done", message: "流程步骤已全部完成，待验收。" });
     }
     return this.readCase(companyId, caseId);
+  }
+
+  private async resolveRoleAgentId(companyId: string, roleKey: string): Promise<string | null> {
+    try {
+      const rows = await this.ctx.db.query<{ agent_id: string | null }>(
+        `SELECT agent_id FROM ${table(this.ctx, "org_identities")}
+         WHERE company_id = $1 AND role_key = $2 AND status = 'active'`,
+        [companyId, roleKey],
+      );
+      return rows[0]?.agent_id ? String(rows[0].agent_id) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async ensureTrackingIssue(
+    companyId: string,
+    row: FlowCaseRecord,
+    assigneeAgentId: string | null,
+  ): Promise<string | null> {
+    if (row.linkedIssueId) return row.linkedIssueId;
+    if (typeof this.ctx.issues?.create !== "function") return null;
+    try {
+      const created = await this.ctx.issues.create({
+        companyId,
+        title: `[流程] ${row.name} (${row.definitionVersion})`,
+        description: `由 @zhimai/plugin-org 自动编排的业务流程案例 ${row.id}（场景 ${row.scene}@${row.definitionVersion}）。`,
+        status: "in_progress",
+        priority: "medium",
+        ...(assigneeAgentId ? { assigneeAgentId } : {}),
+        originKind: `plugin:${this.ctx.manifest.id}:flow_case`,
+        originId: row.id,
+      });
+      const updated = await this.ctx.db.execute(
+        `UPDATE ${table(this.ctx, "flow_cases")}
+         SET linked_issue_id = $1, updated_at = now()
+         WHERE company_id = $2 AND id = $3 AND linked_issue_id IS NULL`,
+        [created.id, companyId, row.id],
+      );
+      if (updated.rowCount === 1) {
+        return created.id;
+      }
+      const winner = await this.loadCaseRow(companyId, row.id);
+      return winner.linkedIssueId ?? created.id;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Invariant #2 ("客户端关闭，业务流程仍能推进"):
+   * When a flow lands on a `draft` step whose role maps to a company-owned AI agent
+   * (`org_identities.agent_id`), assign the tracking issue, post a STRICTLY DESENSITIZED
+   * draft prompt comment, and wake the agent server-side via `ctx.issues.requestWakeup`.
+   */
+  private async orchestrateDraftWakeup(
+    companyId: string,
+    caseId: string,
+    step: FlowStepSpec,
+  ): Promise<void> {
+    const agentId = await this.resolveRoleAgentId(companyId, step.role);
+    const row = await this.loadCaseRow(companyId, caseId);
+    if (!agentId && !row.linkedIssueId) return;
+    const issueId = await this.ensureTrackingIssue(companyId, row, agentId);
+    if (!issueId) return;
+
+    try {
+      if (agentId && typeof this.ctx.issues?.update === "function") {
+        await this.ctx.issues.update(
+          issueId,
+          { assigneeAgentId: agentId, status: "in_progress" },
+          companyId,
+        );
+      }
+      if (typeof this.ctx.issues?.createComment === "function") {
+        const steps = await this.loadSteps(companyId, caseId);
+        const safeCtx = buildSanitizedDraftContext(step, row.materials, steps);
+        const safeKeys = Object.keys(safeCtx.allowedMaterials);
+        const comment = [
+          `[自动派发] 案例 \`${row.id}\`（rev=${row.rev}）已进入起草节点 **${step.code} ${step.name}**（责任岗位：${step.roleName} / \`${step.role}\`）。`,
+          `可用脱敏字段：${safeKeys.length > 0 ? safeKeys.join("、") : "（见 zhimai_flow_read）"}`,
+          `请调用 \`zhimai_flow_read\` 获取脱敏上下文，完成后调用 \`zhimai_flow_submit\`（\`action="draft"\`, \`expectedRev=${row.rev}\`）。`,
+        ].join("\n");
+        await this.ctx.issues.createComment(issueId, comment, companyId);
+      }
+      if (agentId && typeof this.ctx.issues?.requestWakeup === "function") {
+        await this.ctx.issues.requestWakeup(issueId, companyId, {
+          reason: "flow_draft_pending",
+          contextSource: this.ctx.manifest.id,
+          idempotencyKey: `wake:${row.id}:${step.code}:${row.rev}`,
+        });
+        await this.events?.emit(companyId, "flow.agent_woken", "flow_case", row.id, {
+          stepCode: step.code,
+          roleKey: step.role,
+          agentId,
+          issueId,
+        });
+      }
+    } catch {
+      // Best-effort orchestration: persisted flow state remains authoritative.
+    }
+  }
+
+  /**
+   * When a flow lands on a `gate` step and has a tracking issue, create a native Paperclip
+   * confirmation card (`requestConfirmation`) and persist its ID in `active_approval_id`.
+   */
+  private async orchestrateGateConfirmation(
+    companyId: string,
+    caseId: string,
+    step: FlowStepSpec,
+    gatePrompt: string,
+  ): Promise<void> {
+    const row = await this.loadCaseRow(companyId, caseId);
+    const issueId =
+      row.linkedIssueId ??
+      (typeof this.ctx.issues?.requestConfirmation === "function"
+        ? await this.ensureTrackingIssue(companyId, row, null)
+        : null);
+    if (!issueId) return;
+    try {
+      if (typeof this.ctx.issues?.update === "function") {
+        await this.ctx.issues.update(issueId, { status: "in_review" }, companyId);
+      }
+      if (typeof this.ctx.issues?.requestConfirmation === "function") {
+        const options = step.options ?? ["通过", "退回", "转人工"];
+        const card = await this.ctx.issues.requestConfirmation(
+          issueId,
+          {
+            title: `[核验] ${row.name} · ${step.code} ${step.name}`,
+            summary: gatePrompt.slice(0, 900),
+            idempotencyKey: `gate:${row.id}:${step.code}:${row.rev}`,
+            payload: {
+              version: 1,
+              prompt: `请核验节点 ${step.code}（${step.name}），并填写可追溯核验凭证后提交（可选：${options.join(" / ")}）。`,
+              acceptLabel: options[0] ?? "通过",
+              rejectLabel: options.includes("退回") ? "退回" : "拒绝",
+              rejectRequiresReason: true,
+              detailsMarkdown: `案例 ID：\`${row.id}\` | 场景：\`${row.scene}@${row.definitionVersion}\` | 责任岗位：${step.roleName} (\`${step.role}\`)`,
+            },
+          },
+          companyId,
+        );
+        if (card?.id) {
+          const updated = await this.ctx.db.execute(
+            `UPDATE ${table(this.ctx, "flow_cases")}
+             SET active_approval_id = $1, updated_at = now()
+             WHERE company_id = $2 AND id = $3 AND rev = $4 AND state = 'review'`,
+            [card.id, companyId, row.id, row.rev],
+          );
+          if (updated.rowCount === 1) {
+            await this.events?.emit(companyId, "flow.confirmation_requested", "flow_case", row.id, {
+              stepCode: step.code,
+              issueId,
+              confirmationId: card.id,
+            });
+          }
+        }
+      }
+    } catch {
+      // Best-effort confirmation card creation.
+    }
+  }
+
+  private async assertBoundSourcesStillValid(
+    companyId: string,
+    row: FlowCaseRecord,
+    caller?: FlowCallerContext,
+  ): Promise<void> {
+    const bound: Record<string, number | null> = {};
+    if (row.referenceSourceId) {
+      bound[row.referenceSourceId] = row.referenceRev;
+    }
+    const rawBound = row.materials.__bound_sources?.value;
+    if (rawBound) {
+      try {
+        const parsed = JSON.parse(rawBound) as Record<string, unknown>;
+        for (const [srcId, rev] of Object.entries(parsed)) {
+          if (typeof srcId === "string" && srcId.trim()) {
+            bound[srcId] = typeof rev === "number" ? rev : null;
+          }
+        }
+      } catch {
+        // Ignore malformed legacy metadata
+      }
+    }
+
+    for (const [sourceId, expectedRev] of Object.entries(bound)) {
+      const rows = await this.ctx.db.query<{
+        rev: number;
+        lease_until_ms: string | number;
+        review_required: boolean;
+        grants: unknown;
+      }>(
+        `SELECT rev, lease_until_ms, review_required, grants FROM ${table(this.ctx, "feishu_sources")}
+         WHERE company_id = $1 AND id = $2`,
+        [companyId, sourceId],
+      );
+      const src = rows[0];
+      if (!src) {
+        throw new Error(`Reference Feishu source ${sourceId} was deleted; cannot advance case.`);
+      }
+      if (src.review_required) {
+        throw new Error(
+          `Reference Feishu source ${sourceId} changed after lease expiry; admin must acknowledge review before advancing.`,
+        );
+      }
+      if (Number(src.lease_until_ms) <= this.now()) {
+        throw new Error(
+          `Reference Feishu source ${sourceId} was revoked or expired mid-flight; re-sync before advancing.`,
+        );
+      }
+      if (expectedRev != null && Number(src.rev) !== expectedRev) {
+        throw new Error(
+          `Reference Feishu source ${sourceId} changed mid-flight (case bound to rev ${expectedRev}, live rev ${src.rev}); refresh case materials before advancing.`,
+        );
+      }
+      const srcGrants = asRecord<string[]>(src.grants, []);
+      if (caller && !callerMatchesGrants(caller, srcGrants)) {
+        throw new Error(
+          `Caller is no longer authorized for restricted Feishu source ${sourceId} bound to this case.`,
+        );
+      }
+    }
   }
 
   private async loadCaseRow(companyId: string, caseId: string): Promise<FlowCaseRecord> {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
@@ -21,7 +22,11 @@ type MemTables = {
   business_entities: Array<Record<string, unknown>>;
   flow_idempotency: Array<Record<string, unknown>>;
   org_admins: Array<Record<string, unknown>>;
+  org_identities: Array<Record<string, unknown>>;
+  company_events: Array<Record<string, unknown>>;
+  agents: Array<{ id: string; company_id: string }>;
   stepSeq: number;
+  eventSeq: number;
 };
 
 function attachInMemoryDb(
@@ -35,7 +40,11 @@ function attachInMemoryDb(
     business_entities: [],
     flow_idempotency: [],
     org_admins: [],
+    org_identities: [],
+    company_events: [],
+    agents: [],
     stepSeq: 0,
+    eventSeq: 0,
   };
 
   ctx.db.query = async (sql: string, params: unknown[] = []) => {
@@ -96,7 +105,35 @@ function attachInMemoryDb(
     if (q.includes(".org_admins")) {
       return tables.org_admins.filter((r) => r.company_id === params[0] && r.user_id === params[1]);
     }
-    if (q.includes(".decision_memories") || q.includes(".company_events") || q.includes(".org_identities")) {
+    if (q.includes("public.agents")) {
+      return tables.agents.filter((r) => r.id === params[0] && r.company_id === params[1]);
+    }
+    if (q.includes(".org_identities") && q.includes("AND agent_id = $2")) {
+      return tables.org_identities.filter(
+        (r) =>
+          r.company_id === params[0] &&
+          r.agent_id === params[1] &&
+          (!q.includes("status = 'active'") || r.status === "active"),
+      );
+    }
+    if (q.includes(".org_identities") && q.includes("AND role_key = $2")) {
+      return tables.org_identities.filter(
+        (r) =>
+          r.company_id === params[0] &&
+          r.role_key === params[1] &&
+          (!q.includes("status = 'active'") || r.status === "active"),
+      );
+    }
+    if (q.includes(".org_identities")) {
+      return tables.org_identities.filter((r) => r.company_id === params[0]);
+    }
+    if (q.includes(".company_events")) {
+      return tables.company_events
+        .filter((r) => r.company_id === params[0] && Number(r.seq) > Number(params[1]))
+        .sort((a, b) => Number(a.seq) - Number(b.seq))
+        .slice(0, Number(params[2] ?? 50));
+    }
+    if (q.includes(".decision_memories")) {
       return [];
     }
 
@@ -124,6 +161,28 @@ function attachInMemoryDb(
         active_approval_id: null, manual_transfer: false, delivery: null, message: "", rev: 1,
         created_at: nowIso, updated_at: nowIso,
       });
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".flow_cases") && q.includes("SET linked_issue_id = $1")) {
+      const target = tables.flow_cases.find(
+        (r) => r.company_id === params[1] && r.id === params[2] && r.linked_issue_id == null,
+      );
+      if (!target) return { rowCount: 0 };
+      target.linked_issue_id = params[0];
+      target.updated_at = nowIso;
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".flow_cases") && q.includes("SET active_approval_id = $1")) {
+      const target = tables.flow_cases.find(
+        (r) =>
+          r.company_id === params[1] &&
+          r.id === params[2] &&
+          Number(r.rev) === Number(params[3]) &&
+          r.state === "review",
+      );
+      if (!target) return { rowCount: 0 };
+      target.active_approval_id = params[0];
+      target.updated_at = nowIso;
       return { rowCount: 1 };
     }
     if (q.startsWith("UPDATE") && q.includes(".flow_cases")) {
@@ -165,7 +224,9 @@ function attachInMemoryDb(
       return { rowCount: 1 };
     }
     if (q.startsWith("UPDATE") && q.includes(".feishu_sources") && q.includes("SET title = $1")) {
-      const row = tables.feishu_sources.find((r) => r.company_id === params[8] && r.id === params[9]);
+      const row = tables.feishu_sources.find(
+        (r) => r.company_id === params[8] && r.id === params[9] && Number(r.rev) === Number(params[10]),
+      );
       if (!row) return { rowCount: 0 };
       row.title = params[0]; row.body = params[1]; row.content_hash = params[2];
       row.rev = params[3]; row.lease_until_ms = params[4]; row.last_verified_ms = params[5];
@@ -174,7 +235,9 @@ function attachInMemoryDb(
       return { rowCount: 1 };
     }
     if (q.startsWith("UPDATE") && q.includes(".feishu_sources") && q.includes("SET body = ''")) {
-      const row = tables.feishu_sources.find((r) => r.company_id === params[2] && r.id === params[3]);
+      const row = tables.feishu_sources.find(
+        (r) => r.company_id === params[2] && r.id === params[3] && Number(r.rev) === Number(params[4]),
+      );
       if (!row) return { rowCount: 0 };
       row.body = ""; row.content_hash = ""; row.lease_until_ms = 0;
       row.next_sync_ms = params[0]; row.backoff_attempts = Number(row.backoff_attempts) + 1;
@@ -211,6 +274,13 @@ function attachInMemoryDb(
       else tables.business_entities.push(row);
       return { rowCount: 1 };
     }
+    if (q.startsWith("DELETE FROM") && q.includes(".business_entities") && q.includes("source_rev < $3")) {
+      const before = tables.business_entities.length;
+      tables.business_entities = tables.business_entities.filter(
+        (r) => !(r.company_id === params[0] && r.source_id === params[1] && Number(r.source_rev) < Number(params[2])),
+      );
+      return { rowCount: before - tables.business_entities.length };
+    }
     if (q.startsWith("DELETE FROM") && q.includes(".business_entities")) {
       const before = tables.business_entities.length;
       tables.business_entities = tables.business_entities.filter(
@@ -225,13 +295,43 @@ function attachInMemoryDb(
       if (exists) return { rowCount: 0 };
       tables.flow_idempotency.push({
         company_id: params[0], idempotency_key: params[1], case_id: null,
-        action: params[2], status: "pending", args_hash: params[3], result: "{}", created_at: nowIso,
+        action: params[2], status: "pending", args_hash: params[3], result: "{}",
+        created_at: params[4] ?? nowIso,
       });
       return { rowCount: 1 };
     }
-    if (q.startsWith("UPDATE") && q.includes(".flow_idempotency")) {
+    if (q.startsWith("UPDATE") && q.includes(".flow_idempotency") && q.includes("SET created_at = $1")) {
+      const cutoffMs = Date.parse(String(params[3]));
       const row = tables.flow_idempotency.find(
-        (r) => r.company_id === params[2] && r.idempotency_key === params[3],
+        (r) =>
+          r.company_id === params[1] &&
+          r.idempotency_key === params[2] &&
+          r.status === "pending" &&
+          Date.parse(String(r.created_at)) <= cutoffMs,
+      );
+      if (!row) return { rowCount: 0 };
+      row.created_at = params[0];
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".flow_idempotency") && q.includes("SET case_id = $1 WHERE")) {
+      const row = tables.flow_idempotency.find(
+        (r) =>
+          r.company_id === params[1] &&
+          r.idempotency_key === params[2] &&
+          r.status === "pending" &&
+          String(r.created_at) === String(params[3]),
+      );
+      if (!row) return { rowCount: 0 };
+      row.case_id = params[0];
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".flow_idempotency") && q.includes("SET case_id = $1, status = 'completed'")) {
+      const row = tables.flow_idempotency.find(
+        (r) =>
+          r.company_id === params[2] &&
+          r.idempotency_key === params[3] &&
+          r.status === "pending" &&
+          String(r.created_at) === String(params[4]),
       );
       if (!row) return { rowCount: 0 };
       row.case_id = params[0]; row.status = "completed"; row.result = params[1];
@@ -240,7 +340,13 @@ function attachInMemoryDb(
     if (q.startsWith("DELETE FROM") && q.includes(".flow_idempotency")) {
       const before = tables.flow_idempotency.length;
       tables.flow_idempotency = tables.flow_idempotency.filter(
-        (r) => !(r.company_id === params[0] && r.idempotency_key === params[1] && r.status === "pending"),
+        (r) =>
+          !(
+            r.company_id === params[0] &&
+            r.idempotency_key === params[1] &&
+            r.status === "pending" &&
+            (!params[2] || String(r.created_at) === String(params[2]))
+          ),
       );
       return { rowCount: before - tables.flow_idempotency.length };
     }
@@ -265,7 +371,32 @@ function attachInMemoryDb(
       row.handed_over_to = params[0];
       return { rowCount: 1 };
     }
-    if (q.includes(".company_events") || q.includes(".decision_memories")) {
+    if (q.startsWith("INSERT INTO") && q.includes(".org_identities")) {
+      const idx = tables.org_identities.findIndex(
+        (r) => r.company_id === params[1] && r.role_key === params[2],
+      );
+      const row = {
+        id: params[0], company_id: params[1], role_key: params[2],
+        display_name: params[3], agent_id: params[4], status: "active", owned_by_company: true,
+      };
+      if (idx >= 0) tables.org_identities[idx] = row;
+      else tables.org_identities.push(row);
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("INSERT INTO") && q.includes(".company_events")) {
+      tables.eventSeq += 1;
+      tables.company_events.push({
+        seq: tables.eventSeq,
+        company_id: params[0],
+        event_type: params[1],
+        entity_type: params[2],
+        entity_id: params[3],
+        payload: params[4],
+        created_at: nowIso,
+      });
+      return { rowCount: 1 };
+    }
+    if (q.includes(".decision_memories")) {
       return { rowCount: 1 };
     }
 
@@ -283,10 +414,20 @@ async function setupHarness(deps: { fetchFn?: typeof fetch; now?: () => number }
   const tables = attachInMemoryDb(harness.ctx as unknown as { db: { namespace: string; query: unknown; execute: unknown } });
   const plugin = createZhimaiOrgPlugin(deps);
   await plugin.definition.setup(harness.ctx);
-  const runTool = async (name: string, params: unknown, companyId = COMPANY_A) => {
-    return harness.executeTool(name, params, {
+  const runTool = async (
+    name: string,
+    params: Record<string, unknown>,
+    companyId = COMPANY_A,
+    opts: { agentId?: string; asAdmin?: boolean } = {},
+  ) => {
+    const asAdmin = opts.asAdmin ?? (opts.agentId ? false : !("__mcpCallerIsAdmin" in params));
+    const effectiveParams =
+      asAdmin && !("__mcpCallerIsAdmin" in params)
+        ? { __mcpCallerIsAdmin: true, __mcpCallerUserId: "test-admin", ...params }
+        : params;
+    return harness.executeTool(name, effectiveParams, {
       companyId,
-      agentId: "",
+      agentId: opts.agentId ?? "",
       runId: "",
       projectId: "",
     });
@@ -568,10 +709,11 @@ describe("@zhimai/plugin-org", () => {
       });
     }) as unknown as typeof fetch;
 
-    const { harness, runTool } = await setupHarness({ fetchFn: mockFetch, now: () => currentTime });
+    const { harness, tables, runTool } = await setupHarness({ fetchFn: mockFetch, now: () => currentTime });
     harness.ctx.secrets.resolve = async () => "sec";
 
-    const connected = await runTool("zhimai_feishu_connect", {
+    // P0-3 regression: restricted Feishu source with non-empty `grants` MUST reject `syncToWiki: true`!
+    const badWikiGrant = await runTool("zhimai_feishu_connect", {
       sourceKey: "sop-shipping",
       sourceType: "docx",
       title: "发货规范",
@@ -581,17 +723,39 @@ describe("@zhimai/plugin-org", () => {
       grants: ["logistics", "care"],
       syncToWiki: true,
     });
+    expect(badWikiGrant.error).toContain("cannot enable syncToWiki");
+
+    const connected = await runTool("zhimai_feishu_connect", {
+      sourceKey: "sop-shipping",
+      sourceType: "docx",
+      title: "发货规范",
+      token: "docx_abc123",
+      appIdSecretRef: { type: "secret_ref", secretId: "app_1" },
+      appSecretRef: { type: "secret_ref", secretId: "sec_1" },
+      grants: ["logistics", "care"],
+      syncToWiki: false,
+    });
     expect(connected.error).toBeUndefined();
     const sourceId = (connected.data as { sourceId: string }).sourceId;
 
-    // P0 #3 regression: omitting roleKey MUST fail CLOSED on both zhimai_feishu_read AND zhimai_entity_lookup!
-    const omitRoleRead = await runTool("zhimai_feishu_read", { sourceId });
+    // P0-2 regression: unmapped non-admin/agent fails CLOSED AND error MUST NOT disclose grant names!
+    const omitRoleRead = await runTool("zhimai_feishu_read", { sourceId, __mcpCallerIsAdmin: false });
     expect(omitRoleRead.error).toContain("Not authorized");
-    const omitRoleEntity = await runTool("zhimai_entity_lookup", { customer: "CUST-SEC-1" });
+    expect(omitRoleRead.error).not.toContain("logistics");
+    const omitRoleEntity = await runTool("zhimai_entity_lookup", { customer: "CUST-SEC-1", __mcpCallerIsAdmin: false });
     expect(omitRoleEntity.error).toContain("Not authorized");
+    expect(omitRoleEntity.error).not.toContain("logistics");
 
-    // Authorized role succeeds on both!
-    const okEntity = await runTool("zhimai_entity_lookup", { customer: "CUST-SEC-1", roleKey: "logistics" });
+    // Server-verified agent mapped to `logistics` via `org_identities` succeeds WITHOUT self-asserted `roleKey`!
+    tables.agents.push({ id: "agent-logistics-1", company_id: COMPANY_A });
+    await runTool("zhimai_org_identity_register", {
+      roleKey: "logistics",
+      displayName: "物流专员 AI",
+      agentId: "agent-logistics-1",
+    });
+    const okEntity = await runTool("zhimai_entity_lookup", { customer: "CUST-SEC-1" }, COMPANY_A, {
+      agentId: "agent-logistics-1",
+    });
     expect(okEntity.error).toBeUndefined();
 
     // Advance 5 min + hit 429 -> grace preserved!
@@ -609,11 +773,19 @@ describe("@zhimai/plugin-org", () => {
     expect(afterData.status).toBe("review_required");
     expect(afterData.grantsPreserved).toBe(2);
 
-    // P2 #12 regression: non-admin or missing/wrong expectedContentHash MUST be rejected!
+    // P2 #12 & P0-1 regression: non-admin OR agent spoofing `__mcpCallerIsAdmin: true` MUST be rejected!
     const nonAdminAck = await runTool("zhimai_feishu_sync", {
       sourceId, acknowledgeReview: true, expectedContentHash: afterData.contentHash, __mcpCallerIsAdmin: false,
     });
     expect(nonAdminAck.error).toContain("Only a company administrator");
+
+    const spoofedAgentAck = await runTool(
+      "zhimai_feishu_sync",
+      { sourceId, acknowledgeReview: true, expectedContentHash: afterData.contentHash, __mcpCallerIsAdmin: true },
+      COMPANY_A,
+      { agentId: "agent-logistics-1" },
+    );
+    expect(spoofedAgentAck.error).toContain("Only a company administrator");
 
     const wrongHashAck = await runTool("zhimai_feishu_sync", {
       sourceId, acknowledgeReview: true, expectedContentHash: "deadbeef", __mcpCallerIsAdmin: true,
@@ -629,7 +801,9 @@ describe("@zhimai/plugin-org", () => {
     mode = "denied";
     const revoked = await runTool("zhimai_feishu_sync", { sourceId });
     expect((revoked.data as { status: string }).status).toBe("revoked");
-    const afterRevokeEntity = await runTool("zhimai_entity_lookup", { customer: "CUST-SEC-1", roleKey: "logistics" });
+    const afterRevokeEntity = await runTool("zhimai_entity_lookup", { customer: "CUST-SEC-1" }, COMPANY_A, {
+      agentId: "agent-logistics-1",
+    });
     expect((afterRevokeEntity.data as { entities: unknown[] }).entities).toHaveLength(0);
   });
 
@@ -662,6 +836,20 @@ describe("@zhimai/plugin-org", () => {
     });
     expect(okHandover.error).toBeUndefined();
     expect((okHandover.data as { activeAdmin: string }).activeAdmin).toBe("successor-2");
+
+    // P0-1 regression: an AI agent spoofing `__mcpCallerIsAdmin: true` & `__mcpCallerUserId` MUST be blocked!
+    const agentHijack = await runTool(
+      "zhimai_admin_handover",
+      {
+        fromUserId: "successor-2",
+        toUserId: "rogue-admin",
+        __mcpCallerUserId: "successor-2",
+        __mcpCallerIsAdmin: true,
+      },
+      COMPANY_A,
+      { agentId: "agent-rogue-1" },
+    );
+    expect(agentHijack.error).toContain("Only an authenticated company administrator");
   });
 
   it("detects real secrets while allowing ISO dates and unified parser handles bullets + colons", () => {
@@ -670,5 +858,398 @@ describe("@zhimai/plugin-org", () => {
     expect(detectSensitiveLeak("uri=mongodb+srv://user:pass@host/db")).toBe("db_uri");
     expect(detectSensitiveLeak("日期=2026-12-23，结论=已核平")).toBeNull();
     expect(parseStructuredText("- 字段A：值1\n字段A=值2\n* 字段B：暂无")).toEqual({ 字段A: "值2" });
+  });
+
+  it("orchestrates server-side AI wakeup, native confirmation cards, real-time events, and closes tracking issue on delivery", async () => {
+    const { harness, tables, runTool } = await setupHarness();
+
+    const createdIssues: Array<Record<string, unknown>> = [];
+    const updatedIssues: Array<{ issueId: string; patch: Record<string, unknown> }> = [];
+    const comments: Array<{ issueId: string; body: string }> = [];
+    const wakeups: Array<{ issueId: string; companyId: string; opts: Record<string, unknown> }> = [];
+    const confirmations: Array<{ issueId: string; input: Record<string, unknown> }> = [];
+    const emittedBusEvents: Array<{ name: string; companyId: string; payload: unknown }> = [];
+    const emittedStreamEvents: Array<{ channel: string; event: unknown }> = [];
+
+    const ctx = harness.ctx as unknown as {
+      issues: Record<string, unknown>;
+      events: Record<string, unknown>;
+      streams: Record<string, unknown>;
+    };
+    ctx.issues = {
+      ...ctx.issues,
+      create: async (input: Record<string, unknown>) => {
+        const id = `issue-${createdIssues.length + 1}`;
+        createdIssues.push({ id, ...input });
+        return { id };
+      },
+      update: async (issueId: string, patch: Record<string, unknown>) => {
+        updatedIssues.push({ issueId, patch });
+        return { id: issueId, ...patch };
+      },
+      createComment: async (issueId: string, body: string) => {
+        comments.push({ issueId, body });
+        return { id: `comment-${comments.length}` };
+      },
+      requestWakeup: async (issueId: string, companyId: string, opts: Record<string, unknown>) => {
+        wakeups.push({ issueId, companyId, opts });
+        return { queued: true };
+      },
+      requestConfirmation: async (issueId: string, input: Record<string, unknown>) => {
+        const id = `confirm-${confirmations.length + 1}`;
+        confirmations.push({ issueId, input });
+        return { id };
+      },
+    };
+    ctx.events = {
+      ...ctx.events,
+      emit: async (name: string, companyId: string, payload: unknown) => {
+        emittedBusEvents.push({ name, companyId, payload });
+      },
+    };
+    ctx.streams = {
+      ...ctx.streams,
+      open: () => {},
+      emit: (channel: string, event: unknown) => {
+        emittedStreamEvents.push({ channel, event });
+      },
+    };
+
+    // Seed company agents in public.agents and bind company-owned AI colleagues for `ops` & `lead` roles.
+    tables.agents.push(
+      { id: "agent-ops-001", company_id: COMPANY_A },
+      { id: "agent-lead-001", company_id: COMPANY_A },
+      { id: "agent-finance-001", company_id: COMPANY_A },
+    );
+    const reg = await runTool("zhimai_org_identity_register", {
+      roleKey: "ops",
+      displayName: "运营总助 AI",
+      agentId: "agent-ops-001",
+      __mcpCallerIsAdmin: true,
+    });
+    expect(reg.error).toBeUndefined();
+    await runTool("zhimai_org_identity_register", {
+      roleKey: "lead",
+      displayName: "负责人 AI",
+      agentId: "agent-lead-001",
+      __mcpCallerIsAdmin: true,
+    });
+    await runTool("zhimai_org_identity_register", {
+      roleKey: "finance",
+      displayName: "财务 AI",
+      agentId: "agent-finance-001",
+      __mcpCallerIsAdmin: true,
+    });
+
+    await runTool("zhimai_flow_install", {
+      version: "v1",
+      plans: [
+        {
+          scene: "autonomous-ops",
+          name: "服务端自主推进流程",
+          steps: [
+            {
+              code: "D01",
+              name: "AI 起草复盘",
+              mode: "draft",
+              role: "ops",
+              roleName: "运营总助",
+              draftAllowedFields: ["期间", "主题"],
+            },
+            {
+              code: "G02",
+              name: "主管核验签字",
+              mode: "gate",
+              role: "lead",
+              roleName: "负责人",
+              options: ["通过", "退回"],
+            },
+          ],
+        },
+      ],
+    });
+
+    const started = await runTool("zhimai_flow_start", {
+      scene: "autonomous-ops",
+      materials: { 期间: "2026-12", 主题: "大促复盘", 实付分: "888888" },
+      __mcpCallerIsAdmin: true,
+    });
+    expect(started.error).toBeUndefined();
+    const sData = started.data as { case: { id: string; rev: number; linkedIssueId: string; state: string } };
+    expect(sData.case.state).toBe("draft_pending");
+    expect(sData.case.linkedIssueId).toBe("issue-1");
+    expect(wakeups).toHaveLength(1);
+    expect(wakeups[0]!.issueId).toBe("issue-1");
+    expect(wakeups[0]!.opts.reason).toBe("flow_draft_pending");
+    // Desensitization check on automatic dispatch comment: MUST NOT leak raw fen amount!
+    expect(comments).toHaveLength(1);
+    expect(comments[0]!.body).not.toContain("888888");
+    expect(emittedBusEvents.some((e) => e.name === "flow.agent_woken")).toBe(true);
+    expect(emittedStreamEvents.some((e) => e.channel === `org-events:${COMPANY_A}`)).toBe(true);
+
+    // P0-2 regression: unmapped member (omitted role) AND wrong-role agent (`finance`) CANNOT submit `ops` draft!
+    const unmappedDraft = await runTool("zhimai_flow_submit", {
+      caseId: sData.case.id,
+      expectedRev: sData.case.rev,
+      action: "draft",
+      draftText: "未授权成员省略 roleKey 试图提交草稿。",
+      __mcpCallerIsAdmin: false,
+    });
+    expect(unmappedDraft.error).toContain("not authorized to submit draft");
+
+    const wrongRoleDraft = await runTool(
+      "zhimai_flow_submit",
+      {
+        caseId: sData.case.id,
+        expectedRev: sData.case.rev,
+        action: "draft",
+        draftText: "非授权岗位越权提交草稿。",
+      },
+      COMPANY_A,
+      { agentId: "agent-finance-001" },
+    );
+    expect(wrongRoleDraft.error).toContain("not authorized to submit draft");
+
+    // Authorized `ops` agent submits draft (server resolves role via org_identities) -> advances to G02 gate -> triggers confirmation card!
+    const drafted = await runTool(
+      "zhimai_flow_submit",
+      {
+        caseId: sData.case.id,
+        expectedRev: sData.case.rev,
+        action: "draft",
+        draftText: "2026-12 大促复盘初稿完成，口径核验通过。",
+      },
+      COMPANY_A,
+      { agentId: "agent-ops-001" },
+    );
+    expect(drafted.error).toBeUndefined();
+    const afterDraft = drafted.data as {
+      case: { id: string; rev: number; state: string; activeApprovalId: string | null };
+    };
+    expect(afterDraft.case.state).toBe("review");
+    expect(afterDraft.case.activeApprovalId).toBe("confirm-1");
+    expect(confirmations).toHaveLength(1);
+    expect(emittedBusEvents.some((e) => e.name === "flow.confirmation_requested")).toBe(true);
+
+    // Wrong-role agent (`ops`) CANNOT confirm `lead` gate!
+    const wrongRoleConfirm = await runTool(
+      "zhimai_flow_submit",
+      {
+        caseId: afterDraft.case.id,
+        expectedRev: afterDraft.case.rev,
+        action: "confirm",
+        decision: "通过",
+        proof: "越权核验尝试",
+      },
+      COMPANY_A,
+      { agentId: "agent-ops-001" },
+    );
+    expect(wrongRoleConfirm.error).toContain("not authorized to confirm step G02");
+
+    // Authorized `lead` agent confirms -> done!
+    const confirmed = await runTool(
+      "zhimai_flow_submit",
+      {
+        caseId: afterDraft.case.id,
+        expectedRev: afterDraft.case.rev,
+        action: "confirm",
+        decision: "通过",
+        proof: "负责人核对复盘结论与口径一致，同意签收。",
+      },
+      COMPANY_A,
+      { agentId: "agent-lead-001" },
+    );
+    expect(confirmed.error).toBeUndefined();
+    const doneCase = (confirmed.data as { case: { id: string; rev: number; state: string } }).case;
+    expect(doneCase.state).toBe("done");
+
+    // P1-1 regression: delivery proof containing raw currency/account MUST be rejected before memory recording!
+    const leakyDelivery = await runTool("zhimai_flow_deliver", {
+      caseId: doneCase.id,
+      expectedRev: doneCase.rev,
+      decision: "accept",
+      proof: "已核验实付分=150000，同意签收。",
+      __mcpCallerUserId: "oauth-lead-user",
+      __mcpCallerIsAdmin: false,
+    });
+    expect(leakyDelivery.error).toContain("sensitive data guard");
+
+    const delivered = await runTool("zhimai_flow_deliver", {
+      caseId: doneCase.id,
+      expectedRev: doneCase.rev,
+      decision: "accept",
+      proof: "最终交付核验无误。",
+      actor: "spoofed-ceo-name",
+      __mcpCallerUserId: "oauth-lead-user",
+      __mcpCallerIsAdmin: false,
+    });
+    expect(delivered.error).toBeUndefined();
+    // Non-admin actor MUST be pinned to verified OAuth caller, NOT spoofed `actor` string!
+    expect((delivered.data as { case: { delivery: { actor: string } } }).case.delivery.actor).toBe(
+      "oauth-lead-user",
+    );
+    // Linked Paperclip tracking issue MUST be closed (`status: "done"`).
+    expect(updatedIssues.some((u) => u.issueId === "issue-1" && u.patch.status === "done")).toBe(true);
+    expect(tables.company_events.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("bridges unrestricted syncToWiki into Paperclip issue documents, deletes on 403 revoke, blocks mid-flight revoked cases, and reclaims stale pending idempotency locks", async () => {
+    let currentTime = 1_700_000_000_000;
+    let denied = false;
+    const mockFetch = (async (url: string) => {
+      if (url.includes("/tenant_access_token/internal")) {
+        return new Response(JSON.stringify({ code: 0, tenant_access_token: "tok_wiki" }), { status: 200 });
+      }
+      if (denied) {
+        return new Response(JSON.stringify({ code: 91403, msg: "revoked" }), { status: 403 });
+      }
+      return new Response(
+        JSON.stringify({ code: 0, data: { content: "- 客户编号：CUST-WIKI\n- 口径：大促标准版" } }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const { harness, tables, runTool } = await setupHarness({
+      fetchFn: mockFetch,
+      now: () => currentTime,
+    });
+    harness.ctx.secrets.resolve = async () => "sec";
+
+    const wikiDocs = new Map<string, { title: string; body: string }>();
+    const wikiIssues: Array<{ id: string; originId: string; status: string }> = [];
+    const ctx = harness.ctx as unknown as { issues: Record<string, unknown> };
+    ctx.issues = {
+      ...ctx.issues,
+      list: async (filter: { originId?: string }) =>
+        wikiIssues.filter((i) => !filter.originId || i.originId === filter.originId),
+      create: async (input: { originId?: string }) => {
+        const rec = { id: `wiki-issue-${wikiIssues.length + 1}`, originId: String(input.originId ?? ""), status: "in_progress" };
+        wikiIssues.push(rec);
+        return rec;
+      },
+      update: async (issueId: string, patch: { status?: string }) => {
+        const rec = wikiIssues.find((i) => i.id === issueId);
+        if (rec && patch.status) rec.status = patch.status;
+        return rec;
+      },
+      documents: {
+        upsert: async (input: { issueId: string; key: string; title: string; body: string }) => {
+          wikiDocs.set(`${input.issueId}:${input.key}`, { title: input.title, body: input.body });
+          return { key: input.key };
+        },
+        delete: async (issueId: string, key: string) => {
+          wikiDocs.delete(`${issueId}:${key}`);
+        },
+      },
+    };
+
+    // Unrestricted (`grants: []`) company knowledge source safely bridges to LLM Wiki!
+    const conn = await runTool("zhimai_feishu_connect", {
+      sourceKey: "wiki-policy",
+      sourceType: "docx",
+      title: "大促口径规范",
+      token: "docx_wiki_1",
+      appIdSecretRef: { type: "secret_ref", secretId: "a" },
+      appSecretRef: { type: "secret_ref", secretId: "s" },
+      grants: [],
+      syncToWiki: true,
+    });
+    expect(conn.error).toBeUndefined();
+    const connData = conn.data as { sourceId: string; wikiDocumentSynced: boolean; wikiIssueId: string };
+    expect(connData.wikiDocumentSynced).toBe(true);
+    expect(connData.wikiIssueId).toBe("wiki-issue-1");
+    expect(wikiDocs.get("wiki-issue-1:feishu-source")?.body).toContain("大促标准版");
+
+    // Start a case hydrated via `entityRefs` (NOT direct `referenceSourceId`) to test P1-2 entity revocation binding!
+    await runTool("zhimai_flow_install", {
+      version: "v1",
+      plans: [
+        {
+          scene: "ref-revoke-test",
+          name: "飞书撤权中断测试",
+          steps: [
+            { code: "D01", name: "起草", mode: "draft", role: "ops", roleName: "运营", draftAllowedFields: ["口径"] },
+          ],
+        },
+      ],
+    });
+    const started = await runTool("zhimai_flow_start", {
+      scene: "ref-revoke-test",
+      entityRefs: { customer: "CUST-WIKI" },
+    });
+    expect(started.error).toBeUndefined();
+    const caseInfo = (started.data as { case: { id: string; rev: number } }).case;
+
+    // Now revoke Feishu permission (403) -> MUST delete wiki document, cancel tracking issue, AND block in-flight entity-hydrated case on BOTH `supply` and `draft`!
+    denied = true;
+    const revoked = await runTool("zhimai_feishu_sync", { sourceId: connData.sourceId });
+    expect((revoked.data as { status: string }).status).toBe("revoked");
+    expect(wikiDocs.has("wiki-issue-1:feishu-source")).toBe(false);
+    expect(wikiIssues[0]!.status).toBe("cancelled");
+
+    const blockedSupply = await runTool("zhimai_flow_submit", {
+      caseId: caseInfo.id,
+      expectedRev: caseInfo.rev,
+      action: "supply",
+      materials: { 补充字段: "尝试绕过撤权" },
+    });
+    expect(blockedSupply.error).toContain("revoked or expired mid-flight");
+
+    const blockedMidFlight = await runTool("zhimai_flow_submit", {
+      caseId: caseInfo.id,
+      expectedRev: caseInfo.rev,
+      action: "draft",
+      draftText: "撤权后试图继续提交的草稿",
+    });
+    expect(blockedMidFlight.error).toContain("revoked or expired mid-flight");
+
+    // Crashed-worker orphaned `pending` idempotency lock (>5 min old) with matching args MUST be reclaimed cleanly!
+    const matchingStartHash = createHash("sha256")
+      .update(
+        JSON.stringify({
+          action: "start",
+          argsFingerprint: {
+            scene: "ref-revoke-test",
+            version: null,
+            referenceSourceId: null,
+            entityRefs: null,
+            materials: null,
+            inputText: null,
+          },
+        }),
+      )
+      .digest("hex");
+    tables.flow_idempotency.push({
+      company_id: COMPANY_A,
+      idempotency_key: "crashed-worker-key",
+      case_id: null,
+      action: "start",
+      status: "pending",
+      args_hash: matchingStartHash,
+      result: "{}",
+      created_at: new Date(currentTime - 10 * 60_000).toISOString(),
+    });
+    const reclaimed = await runTool("zhimai_flow_start", {
+      scene: "ref-revoke-test",
+      idempotencyKey: "crashed-worker-key",
+    });
+    expect(reclaimed.error).toBeUndefined();
+
+    // Fresh (< 5 min) `pending` lock with matching args MUST still reject duplicate concurrent execution!
+    tables.flow_idempotency.push({
+      company_id: COMPANY_A,
+      idempotency_key: "active-worker-key",
+      case_id: null,
+      action: "start",
+      status: "pending",
+      args_hash: matchingStartHash,
+      result: "{}",
+      created_at: new Date(currentTime - 10_000).toISOString(),
+    });
+    const inProgress = await runTool("zhimai_flow_start", {
+      scene: "ref-revoke-test",
+      idempotencyKey: "active-worker-key",
+    });
+    expect(inProgress.error).toContain("currently in progress");
   });
 });

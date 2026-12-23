@@ -21,7 +21,7 @@ import type { McpPrincipal } from "./oauth.js";
  */
 
 const ADMIN_TOOL_SUFFIX_RE =
-  /(?:^|_|-)(?:admin_handover|admin_bootstrap|org_identity_register)$/i;
+  /(?:^|_|-)(?:admin_handover|admin_bootstrap|org_identity_register|feishu_connect|flow_install)$/i;
 
 const MUTATION_VERB_RE =
   /(?:^|_|-)(?:set|update|create|delete|remove|write|edit|patch|put|post|install|start|submit|deliver|connect|sync|register|handover|bootstrap|reset|revoke|approve|reject|stop|clear|mark|ingest|lint|refresh|upsert|append|archive|disable|enable)(?:$|_|-)/i;

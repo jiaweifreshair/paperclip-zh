@@ -11,6 +11,7 @@ import {
 } from "./client.js";
 import type { BusinessEntityStore } from "../entities/store.js";
 import type { CompanyEventStream } from "../events/stream.js";
+import { detectSensitiveLeak } from "../flows/engine.js";
 
 const SYNC_PERIOD_MS = 5 * 60_000;
 const LEASE_WINDOW_MS = 10 * 60_000;
@@ -191,23 +192,32 @@ export class FeishuSyncService {
     );
     const id = existing[0] ? String(existing[0].id) : randomUUID();
     const grants = [...new Set((input.grants ?? []).map((g) => g.trim()).filter(Boolean))];
+    const syncToWiki = Boolean(input.syncToWiki);
+    if (syncToWiki && grants.length > 0) {
+      throw new Error(
+        "Restricted Feishu sources with non-empty grants cannot enable syncToWiki (company-wide LLM Wiki is readable by all members).",
+      );
+    }
 
     if (existing[0]) {
       await this.ctx.db.execute(
         `UPDATE ${table(this.ctx)}
          SET source_type = $1, title = $2, grants = $3::jsonb, sync_to_wiki = $4,
-             config = $5::jsonb, updated_at = now()
+             config = $5::jsonb, rev = rev + 1, updated_at = now()
          WHERE company_id = $6 AND id = $7`,
         [
           input.sourceType,
           input.title?.trim() ?? String(existing[0].title ?? ""),
           JSON.stringify(grants),
-          Boolean(input.syncToWiki),
+          syncToWiki,
           JSON.stringify(config),
           companyId,
           id,
         ],
       );
+      if (!syncToWiki || grants.length > 0) {
+        await this.revokePaperclipWikiDocument(companyId, id);
+      }
     } else {
       await this.ctx.db.execute(
         `INSERT INTO ${table(this.ctx)}
@@ -220,7 +230,7 @@ export class FeishuSyncService {
           input.sourceType,
           input.title?.trim() ?? "",
           JSON.stringify(grants),
-          Boolean(input.syncToWiki),
+          syncToWiki,
           JSON.stringify(config),
         ],
       );
@@ -259,7 +269,7 @@ export class FeishuSyncService {
     const now = this.now();
 
     if (options.acknowledgeReview) {
-      if (options.callerIsAdmin === false) {
+      if (!options.callerIsAdmin) {
         throw new Error("Only a company administrator can acknowledge post-expiry Feishu review.");
       }
       if (!options.expectedContentHash?.trim()) {
@@ -298,7 +308,7 @@ export class FeishuSyncService {
       const leaseUntilMs = now + LEASE_WINDOW_MS;
       const nextSyncMs = now + SYNC_PERIOD_MS;
 
-      await this.ctx.db.execute(
+      const updated = await this.ctx.db.execute(
         `UPDATE ${table(this.ctx)}
          SET title = $1,
              body = $2,
@@ -311,7 +321,7 @@ export class FeishuSyncService {
              last_error = NULL,
              review_required = $8,
              updated_at = now()
-         WHERE company_id = $9 AND id = $10`,
+         WHERE company_id = $9 AND id = $10 AND rev = $11`,
         [
           fetched.title || current.title,
           fetched.body,
@@ -323,8 +333,19 @@ export class FeishuSyncService {
           reviewRequired,
           companyId,
           sourceId,
+          current.rev,
         ],
       );
+      if (updated.rowCount !== 1) {
+        return {
+          status: "conflict" as const,
+          sourceId,
+          rev: current.rev,
+          error: "Concurrent update or revocation detected during Feishu sync; retry.",
+          leaseUntilMs: current.leaseUntilMs,
+          grantsPreserved: current.grants.length,
+        };
+      }
 
       let indexedEntities = 0;
       if (!reviewRequired && this.entities) {
@@ -339,12 +360,31 @@ export class FeishuSyncService {
         indexedEntities = syncedEntities.length;
       }
 
+      // Stage 4/5: Only unrestricted (`grants.length === 0`), reviewed, leak-free sources
+      // may sync into company-wide Paperclip issue documents for LLM Wiki ingestion.
+      let wikiDocumentSynced = false;
+      let wikiIssueId: string | null = null;
+      const wikiBlockedLeak = current.syncToWiki ? detectSensitiveLeak(fetched.body) : null;
+      if (current.syncToWiki && current.grants.length === 0 && !reviewRequired && !wikiBlockedLeak) {
+        wikiIssueId = await this.syncDocumentToPaperclipWiki(
+          companyId,
+          sourceId,
+          current.sourceKey,
+          fetched.title || current.title || current.sourceKey,
+          fetched.body,
+          nextRev,
+        );
+        wikiDocumentSynced = Boolean(wikiIssueId);
+      } else if (current.syncToWiki) {
+        await this.revokePaperclipWikiDocument(companyId, sourceId);
+      }
+
       await this.events?.emit(
         companyId,
         reviewRequired ? "feishu.review_required" : "feishu.synced",
         "feishu_source",
         sourceId,
-        { rev: nextRev, changed, indexedEntities, contentHash: nextHash },
+        { rev: nextRev, changed, indexedEntities, contentHash: nextHash, wikiDocumentSynced, wikiIssueId },
       );
 
       return {
@@ -357,6 +397,8 @@ export class FeishuSyncService {
         grantsPreserved: current.grants.length,
         reviewRequired,
         indexedEntities,
+        wikiDocumentSynced,
+        wikiIssueId,
       };
     } catch (err) {
       const apiErr =
@@ -378,11 +420,17 @@ export class FeishuSyncService {
                last_error = $2,
                rev = rev + 1,
                updated_at = now()
-           WHERE company_id = $3 AND id = $4`,
-          [now + MAX_BACKOFF_MS, apiErr.message, companyId, sourceId],
+           WHERE company_id = $3 AND id = $4 AND rev = $5`,
+          [now + MAX_BACKOFF_MS, apiErr.message, companyId, sourceId, current.rev],
         );
-        // Immediately revoke indexed business entities so 403/404 data cannot leak!
+        // Immediately revoke indexed business entities AND any synced Paperclip wiki document!
         await this.entities?.revokeBySource(companyId, sourceId);
+        if (current.syncToWiki) {
+          await this.revokePaperclipWikiDocument(companyId, sourceId);
+        }
+        await this.events?.emit(companyId, "feishu.revoked", "feishu_source", sourceId, {
+          error: apiErr.message,
+        });
         return {
           status: "revoked" as const,
           sourceId,
@@ -442,7 +490,7 @@ export class FeishuSyncService {
     companyId: string,
     sourceId: string,
     roleKey?: string,
-    options: { callerIsAdmin?: boolean } = {},
+    options: { callerIsAdmin?: boolean; callerRoles?: string[] } = {},
   ) {
     const rows = await this.ctx.db.query<Record<string, unknown>>(
       `SELECT * FROM ${table(this.ctx)} WHERE company_id = $1 AND id = $2`,
@@ -451,13 +499,15 @@ export class FeishuSyncService {
     if (!rows[0]) throw new Error(`Feishu source ${sourceId} not found`);
     const src = mapSource(rows[0]);
 
-    // Fail CLOSED: restricted sources require either company admin or an authorized roleKey.
+    // Fail CLOSED: restricted sources require either company admin or an authorized server-verified role.
     if (src.grants.length > 0 && !options.callerIsAdmin) {
-      const normalizedRole = roleKey?.trim();
-      if (!normalizedRole || !src.grants.includes(normalizedRole)) {
-        throw new Error(
-          `Not authorized to read restricted Feishu source ${sourceId} (role "${normalizedRole ?? ""}" not in grants)`,
-        );
+      const effectiveRoles = new Set<string>(
+        [...(options.callerRoles ?? []), ...(roleKey ? [roleKey] : [])]
+          .map((r) => r.trim())
+          .filter(Boolean),
+      );
+      if (!src.grants.some((g) => effectiveRoles.has(g))) {
+        throw new Error(`Not authorized to read restricted Feishu source ${sourceId}`);
       }
     }
     if (src.reviewRequired) {
@@ -506,5 +556,91 @@ export class FeishuSyncService {
       results.push(await this.syncSource(row.company_id, row.id));
     }
     return results;
+  }
+
+  private async syncDocumentToPaperclipWiki(
+    companyId: string,
+    sourceId: string,
+    sourceKey: string,
+    title: string,
+    body: string,
+    rev: number,
+  ): Promise<string | null> {
+    if (
+      typeof this.ctx.issues?.list !== "function" ||
+      typeof this.ctx.issues?.create !== "function" ||
+      typeof this.ctx.issues?.documents?.upsert !== "function"
+    ) {
+      return null;
+    }
+    const originKind: `plugin:${string}` = `plugin:${this.ctx.manifest.id}:feishu_source`;
+    try {
+      const existing = await this.ctx.issues.list({
+        companyId,
+        originKind,
+        originId: sourceId,
+        includePluginOperations: true,
+        limit: 1,
+      });
+      let issueId = existing[0]?.id ?? null;
+      if (!issueId) {
+        const created = await this.ctx.issues.create({
+          companyId,
+          title: `[飞书知识源] ${title}`,
+          description: `由 @zhimai/plugin-org 托管的飞书知识同步源（sourceKey=${sourceKey}, sourceId=${sourceId}）。最新核验版本已写入附件文档供 LLM Wiki 自动蒸馏。`,
+          status: "in_progress",
+          priority: "low",
+          originKind,
+          originId: sourceId,
+        });
+        issueId = created.id;
+      }
+      await this.ctx.issues.documents.upsert({
+        issueId,
+        key: "feishu-source",
+        title: `${title} (rev ${rev})`,
+        body,
+        format: "markdown",
+        changeSummary: `Synced verified Feishu source ${sourceKey} revision ${rev}`,
+        companyId,
+      });
+      return issueId;
+    } catch {
+      return null;
+    }
+  }
+
+  private async revokePaperclipWikiDocument(companyId: string, sourceId: string): Promise<void> {
+    if (
+      typeof this.ctx.issues?.list !== "function" ||
+      typeof this.ctx.issues?.documents?.delete !== "function"
+    ) {
+      return;
+    }
+    const originKind: `plugin:${string}` = `plugin:${this.ctx.manifest.id}:feishu_source`;
+    try {
+      const existing = await this.ctx.issues.list({
+        companyId,
+        originKind,
+        originId: sourceId,
+        includePluginOperations: true,
+        limit: 1,
+      });
+      const issueId = existing[0]?.id;
+      if (!issueId) return;
+      await this.ctx.issues.documents.delete(issueId, "feishu-source", companyId);
+      if (typeof this.ctx.issues.update === "function") {
+        await this.ctx.issues.update(
+          issueId,
+          {
+            status: "cancelled",
+            description: `飞书知识源（sourceId=${sourceId}）已在飞书侧撤权（403/404），对应文档已自动清除。`,
+          },
+          companyId,
+        );
+      }
+    } catch {
+      // Best-effort cleanup of wiki document on revocation.
+    }
   }
 }

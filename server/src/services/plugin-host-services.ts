@@ -51,7 +51,7 @@ import { budgetService } from "./budgets.js";
 import { issueApprovalService } from "./issue-approvals.js";
 import { approvalService } from "./approvals.js";
 import { getStorageService } from "../storage/index.js";
-import { subscribeCompanyLiveEvents } from "./live-events.js";
+import { publishLiveEvent, subscribeCompanyLiveEvents } from "./live-events.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { pluginRegistryService } from "./plugin-registry.js";
@@ -1771,6 +1771,33 @@ export function buildHostServices(
           await ensurePluginAvailableForCompany(params.companyId);
         }
         await scopedBus.emit(params.name, params.companyId, params.payload);
+        // Broadcast a content-free company-scoped live signal so connected desktop/web
+        // clients refresh immediately without exposing arbitrary plugin payloads over WS.
+        // Strictly reject wildcards (`"*"`) or non-UUID companyIds to prevent global broadcast.
+        if (
+          typeof params.companyId === "string" &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.companyId)
+        ) {
+          const rec =
+            params.payload && typeof params.payload === "object" && !Array.isArray(params.payload)
+              ? (params.payload as Record<string, unknown>)
+              : null;
+          const cap = (v: unknown) => (typeof v === "string" && v.length > 0 ? v.slice(0, 128) : undefined);
+          const entityType = cap(rec?.entityType);
+          const entityId = cap(rec?.entityId);
+          const occurredAt = cap(rec?.occurredAt);
+          publishLiveEvent({
+            companyId: params.companyId,
+            type: "plugin.ui.updated",
+            payload: {
+              pluginKey: pluginKey.slice(0, 128),
+              eventName: String(params.name ?? "").slice(0, 128),
+              ...(entityType ? { entityType } : {}),
+              ...(entityId ? { entityId } : {}),
+              ...(occurredAt ? { occurredAt } : {}),
+            },
+          });
+        }
       },
       async subscribe(params: { eventPattern: string; filter?: Record<string, unknown> | null }) {
         const handler = async (event: import("@paperclipai/plugin-sdk").PluginEvent) => {

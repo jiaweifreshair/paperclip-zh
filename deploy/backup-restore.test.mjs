@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
+  buildPgEnvFromUrl,
   createEncryptedSnapshot,
   encryptBundle,
   restoreToBlankHost,
@@ -38,6 +39,17 @@ test("Stage 1: encrypted v2 binary backup survives total loss of original host a
       JSON.stringify({ scenes: ["admit", "creative", "live", "return", "trade"] }),
     );
 
+    // Simulate `/paperclip` data volume containing secrets master.key + LLM Wiki markdown!
+    const paperclipVolDir = path.join(work, "paperclip-vol");
+    await mkdir(path.join(paperclipVolDir, "secrets"), { recursive: true });
+    await mkdir(path.join(paperclipVolDir, "wiki/default/wiki"), { recursive: true });
+    const fakeMasterKey = randomBytes(32).toString("base64");
+    await writeFile(path.join(paperclipVolDir, "secrets/master.key"), fakeMasterKey, { mode: 0o600 });
+    await writeFile(
+      path.join(paperclipVolDir, "wiki/default/wiki/index.md"),
+      "# Company LLM Wiki Index\n- [[refund-policy]]\n",
+    );
+
     const masterKey = randomBytes(32).toString("hex");
     const pgState = {
       companies: [{ id: "c-1", name: "三尾鱼" }],
@@ -54,20 +66,36 @@ test("Stage 1: encrypted v2 binary backup survives total loss of original host a
       pgSnapshot: pgState,
       mongoSnapshot: mongoState,
       assetsDir: assetsSrcDir,
+      paperclipDir: paperclipVolDir,
     });
     assert.equal(snap.manifest.schema, "zhimai-org-backup/v2");
+    assert.equal(snap.manifest.digests.hasSecretsMasterKey, true);
+    assert.equal(snap.manifest.digests.paperclipDataCount, 2);
 
     await rm(originalHostBackupDir, { recursive: true, force: true });
     await rm(assetsSrcDir, { recursive: true, force: true });
+    await rm(paperclipVolDir, { recursive: true, force: true });
 
+    const restoredPaperclipVol = path.join(blankMachineDir, "paperclip-restored");
     const restored = await restoreToBlankHost({
       manifestPath: snap.offsiteManifestPath,
       targetDir: blankMachineDir,
+      paperclipTargetDir: restoredPaperclipVol,
       masterKey,
     });
 
     assert.equal(restored.snapshotId, snap.snapshotId);
     assert.equal(restored.restoredAssetsCount, 3);
+    assert.equal(restored.restoredPaperclipCount, 2);
+    assert.equal(restored.hasSecretsMasterKey, true);
+    assert.equal(
+      await readFile(path.join(restoredPaperclipVol, "secrets/master.key"), "utf8"),
+      fakeMasterKey,
+    );
+    assert.match(
+      await readFile(path.join(restoredPaperclipVol, "wiki/default/wiki/index.md"), "utf8"),
+      /Company LLM Wiki Index/,
+    );
     assert.deepEqual(JSON.parse(await readFile(restored.restoredPgPath, "utf8")), pgState);
     assert.deepEqual(JSON.parse(await readFile(restored.restoredMongoPath, "utf8")), mongoState);
     assert.match(
@@ -191,6 +219,52 @@ test("Stage 1 security: rejects archiveFile traversal, backslash/symlink zip-sli
         }),
       /symlinked path/i,
     );
+    // 5. P1-5 & P2-2 regressions: PG env pollution stripping, empty DB rejection, strict CLI parseArgs, symlinked root dir, and master.key validation.
+    const prevHost = process.env.PGHOST;
+    process.env.PGHOST = "ambient-evil-host";
+    try {
+      const env = buildPgEnvFromUrl("postgresql://paperclip:pw@127.0.0.1:5432/zhimai_org");
+      assert.equal(env.PGHOST, "127.0.0.1");
+      assert.equal(env.PGDATABASE, "zhimai_org");
+      assert.throws(() => buildPgEnvFromUrl("postgresql://paperclip@127.0.0.1:5432/"), /explicit database name/);
+      assert.throws(() => buildPgEnvFromUrl("http://127.0.0.1:5432/zhimai"), /Unsupported PostgreSQL URL protocol/);
+    } finally {
+      if (prevHost === undefined) delete process.env.PGHOST;
+      else process.env.PGHOST = prevHost;
+    }
+
+    // Strict CLI flag parsing must reject missing value before `--apply-pg` instead of executing pg_restore.
+    await assert.rejects(() =>
+      execFileAsync(
+        process.execPath,
+        [CLI_SCRIPT, "restore", "--manifest", backupRes.offsite, "--target", "--apply-pg"],
+        { env: { ...process.env, ZHIMAI_BACKUP_KEY: masterKey, DATABASE_URL: "postgresql://u@127.0.0.1:1/db" } },
+      ),
+    );
+
+    // Symlinked targetDir root must be rejected on restore.
+    const symlinkRootTarget = path.join(work, "symlink-root");
+    await symlink(work, symlinkRootTarget);
+    await assert.rejects(
+      () =>
+        restoreToBlankHost({
+          manifestPath: backupRes.offsite,
+          targetDir: symlinkRootTarget,
+          masterKey,
+        }),
+      /symlinked/,
+    );
+
+    // Unrelated 0-byte `wiki/master.key` must NOT set `hasSecretsMasterKey: true`.
+    const decoyVol = path.join(work, "decoy-paperclip-vol");
+    await mkdir(path.join(decoyVol, "wiki"), { recursive: true });
+    await writeFile(path.join(decoyVol, "wiki/master.key"), "");
+    const decoySnap = await createEncryptedSnapshot({
+      outDir: path.join(work, "decoy-out"),
+      masterKey,
+      paperclipDir: decoyVol,
+    });
+    assert.equal(decoySnap.manifest.digests.hasSecretsMasterKey, false);
   } finally {
     await rm(work, { recursive: true, force: true });
   }

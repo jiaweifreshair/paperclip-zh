@@ -8,9 +8,11 @@
  *   WITH the encrypted archive so losing the original machine NEVER bricks recovery.
  * - Binary length-prefixed framing (`zhimai-org-backup/v2`) avoids V8 string length crashes
  *   on large DB dumps while remaining backwards-compatible with `v1` restores.
- * - Zero secrets on subprocess argv: PG credentials pass via env vars, Mongo URI passes via a
- *   mode-0600 temporary config file, and backup keys should come from env or `--key-file`.
- * - Strict path traversal & symlink checks on `manifest.archiveFile` and every restored asset.
+ * - Captures PostgreSQL + optional MongoDB + `/paperclip` data volume (including
+ *   `secrets/master.key` and `plugin-llm-wiki` local Markdown folders) + company Skills/Catalog.
+ * - Optional `--apply-pg` automatically runs `pg_restore` onto a blank host via env vars
+ *   (zero secrets on subprocess `argv`).
+ * - Strict path traversal & symlink checks on `manifest.archiveFile` and every restored file.
  */
 
 import {
@@ -21,13 +23,14 @@ import {
   scryptSync,
 } from "node:crypto";
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import {
   copyFile,
   lstat,
   mkdir,
   readdir,
   readFile,
+  rename,
   unlink,
   writeFile,
 } from "node:fs/promises";
@@ -37,6 +40,7 @@ import { pathToFileURL } from "node:url";
 
 const execFileAsync = promisify(execFile);
 const BINARY_MAGIC = Buffer.from("ZMBK02\0\0", "ascii");
+const SKIP_DIR_NAMES = new Set(["node_modules", ".git", ".cache"]);
 
 export function sha256Buffer(buf) {
   return createHash("sha256").update(buf).digest("hex");
@@ -140,8 +144,23 @@ function resolveSafeAssetPath(rootDir, relPath) {
   return dest;
 }
 
+async function assertPathNotSymlink(targetPath, label) {
+  try {
+    const info = await lstat(targetPath);
+    if (info.isSymbolicLink()) {
+      throw new Error(`Refusing to restore through symlinked ${label}: ${targetPath}`);
+    }
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return;
+    }
+    throw err;
+  }
+}
+
 async function assertNoSymlinkInHierarchy(rootDir, destPath) {
   const resolvedRoot = path.resolve(rootDir);
+  await assertPathNotSymlink(resolvedRoot, "root directory");
   const rel = path.relative(resolvedRoot, destPath);
   const parts = rel.split(path.sep).filter(Boolean);
   let cursor = resolvedRoot;
@@ -161,24 +180,66 @@ async function assertNoSymlinkInHierarchy(rootDir, destPath) {
   }
 }
 
-function buildPgEnvFromUrl(pgUrl) {
+async function writeFileAtomic0600(destPath, data) {
+  await assertPathNotSymlink(destPath, "output file");
+  const tmpPath = `${destPath}.${randomBytes(8).toString("hex")}.tmp`;
+  try {
+    await writeFile(tmpPath, data, { mode: 0o600, flag: "wx" });
+    await rename(tmpPath, destPath);
+  } catch (err) {
+    await unlink(tmpPath).catch(() => {});
+    throw err;
+  }
+}
+
+const AMBIENT_PG_ENV_KEYS = [
+  "PGHOST",
+  "PGHOSTADDR",
+  "PGPORT",
+  "PGUSER",
+  "PGPASSWORD",
+  "PGDATABASE",
+  "PGSSLMODE",
+  "PGSERVICE",
+  "PGSERVICEFILE",
+  "PGPASSFILE",
+  "PGOPTIONS",
+  "PGSSLROOTCERT",
+  "PGSSLCERT",
+  "PGSSLKEY",
+  "PGAPPNAME",
+];
+
+export function buildPgEnvFromUrl(pgUrl) {
   const parsed = new URL(pgUrl);
+  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+    throw new Error(`Unsupported PostgreSQL URL protocol: ${parsed.protocol}`);
+  }
+  const dbName = decodeURIComponent(parsed.pathname.replace(/^\/+/, "")).trim();
+  if (!dbName) {
+    throw new Error("PostgreSQL URL must specify an explicit database name (refusing implicit default).");
+  }
   const env = { ...process.env };
-  if (parsed.hostname) env.PGHOST = parsed.hostname;
+  for (const key of AMBIENT_PG_ENV_KEYS) {
+    delete env[key];
+  }
+  const hostFromQuery = parsed.searchParams.get("host");
+  if (hostFromQuery) env.PGHOST = hostFromQuery;
+  else if (parsed.hostname) env.PGHOST = parsed.hostname;
   if (parsed.port) env.PGPORT = parsed.port;
   if (parsed.username) env.PGUSER = decodeURIComponent(parsed.username);
   if (parsed.password) env.PGPASSWORD = decodeURIComponent(parsed.password);
-  const dbName = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
-  if (dbName) env.PGDATABASE = dbName;
+  env.PGDATABASE = dbName;
   const sslMode = parsed.searchParams.get("sslmode");
   if (sslMode) env.PGSSLMODE = sslMode;
   return env;
 }
 
-async function runPgDumpSafe(pgUrl) {
+async function runPgDumpSafe(pgUrl, pgDumpBin = "pg_dump") {
   try {
-    const { stdout } = await execFileAsync("pg_dump", ["-Fc", "--no-acl", "--no-owner"], {
-      env: buildPgEnvFromUrl(pgUrl),
+    const env = buildPgEnvFromUrl(pgUrl);
+    const { stdout } = await execFileAsync(pgDumpBin, ["-Fc", "--no-acl", "--no-owner"], {
+      env,
       encoding: "buffer",
       maxBuffer: 512 * 1024 * 1024,
     });
@@ -186,6 +247,32 @@ async function runPgDumpSafe(pgUrl) {
   } catch (err) {
     const code = err && typeof err === "object" && "code" in err ? err.code : "unknown";
     throw new Error(`pg_dump failed (code=${String(code)}; credentials redacted)`);
+  }
+}
+
+async function runPgRestoreSafe(pgUrl, dumpPath, pgRestoreBin = "pg_restore") {
+  try {
+    const env = buildPgEnvFromUrl(pgUrl);
+    await execFileAsync(
+      pgRestoreBin,
+      [
+        "--clean",
+        "--if-exists",
+        "--single-transaction",
+        "--no-owner",
+        "--no-acl",
+        "-d",
+        env.PGDATABASE,
+        path.resolve(dumpPath),
+      ],
+      {
+        env,
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? err.code : "unknown";
+    throw new Error(`pg_restore failed (code=${String(code)}; credentials redacted)`);
   }
 }
 
@@ -208,15 +295,21 @@ async function runMongoDumpSafe(mongoUri) {
   }
 }
 
-async function collectFilesRecursive(rootDir, baseRel = "") {
+async function collectFilesRecursive(rootDir, baseRel = "", warnings = []) {
   const entries = await readdir(rootDir, { withFileTypes: true });
   const files = [];
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    const abs = path.join(rootDir, entry.name);
     const rel = baseRel ? `${baseRel}/${entry.name}` : entry.name;
-    if (entry.isSymbolicLink()) continue;
+    if (entry.isSymbolicLink()) {
+      if (/(?:^|\/)secrets(?:\/|$)/.test(rel)) {
+        warnings.push(`Skipped symlinked secret entry during backup: ${rel}`);
+      }
+      continue;
+    }
+    if (entry.isDirectory() && SKIP_DIR_NAMES.has(entry.name)) continue;
+    const abs = path.join(rootDir, entry.name);
     if (entry.isDirectory()) {
-      files.push(...(await collectFilesRecursive(abs, rel)));
+      files.push(...(await collectFilesRecursive(abs, rel, warnings)));
     } else if (entry.isFile()) {
       const content = await readFile(abs);
       files.push({
@@ -241,11 +334,14 @@ function unpackBundle(plaintext) {
   if (plaintext.byteLength >= 12 && plaintext.subarray(0, 8).equals(BINARY_MAGIC)) {
     const headerLen = plaintext.readUInt32BE(8);
     const headerEnd = 12 + headerLen;
+    if (!Number.isSafeInteger(headerLen) || headerEnd > plaintext.byteLength) {
+      throw new Error("Corrupt binary backup header length");
+    }
     const meta = JSON.parse(plaintext.subarray(12, headerEnd).toString("utf8"));
     let offset = headerEnd;
     const readChunk = (bytes) => {
-      if (offset + bytes > plaintext.byteLength) {
-        throw new Error("Truncated binary backup payload");
+      if (!Number.isSafeInteger(bytes) || bytes < 0 || offset + bytes > plaintext.byteLength) {
+        throw new Error("Truncated or corrupt binary backup payload");
       }
       const slice = plaintext.subarray(offset, offset + bytes);
       offset += bytes;
@@ -258,7 +354,12 @@ function unpackBundle(plaintext) {
       sha256: item.sha256,
       buffer: readChunk(item.bytes),
     }));
-    return { pgBuf, mongoBuf, assets };
+    const paperclipData = (meta.paperclipData ?? []).map((item) => ({
+      rel: item.rel,
+      sha256: item.sha256,
+      buffer: readChunk(item.bytes),
+    }));
+    return { pgBuf, mongoBuf, assets, paperclipData };
   }
 
   // Legacy v1 JSON payload compatibility.
@@ -271,11 +372,34 @@ function unpackBundle(plaintext) {
       sha256: file.sha256,
       buffer: Buffer.from(file.base64, "base64"),
     })),
+    paperclipData: [],
   };
 }
 
+async function restoreFileTree(files, destRoot, expectedTreeSha256, label) {
+  await assertPathNotSymlink(destRoot, `${label} root directory`);
+  await mkdir(destRoot, { recursive: true, mode: 0o700 });
+  const restoredTree = [];
+  for (const file of files) {
+    const dest = resolveSafeAssetPath(destRoot, file.rel);
+    await assertNoSymlinkInHierarchy(destRoot, dest);
+    await mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
+    const hash = sha256Buffer(file.buffer);
+    if (hash !== file.sha256) throw new Error(`${label} digest mismatch: ${file.rel}`);
+    await writeFileAtomic0600(dest, file.buffer);
+    restoredTree.push([file.rel, hash]);
+  }
+  if (expectedTreeSha256 !== undefined) {
+    const treeHash = sha256Buffer(Buffer.from(JSON.stringify(restoredTree)));
+    if (treeHash !== expectedTreeSha256) {
+      throw new Error(`Restored ${label} tree digest mismatch`);
+    }
+  }
+  return restoredTree;
+}
+
 /**
- * Create a self-contained, encrypted, cross-DB + asset backup snapshot.
+ * Create a self-contained, encrypted, cross-DB + `/paperclip` + Skills/Catalog backup snapshot.
  */
 export async function createEncryptedSnapshot({
   outDir,
@@ -284,8 +408,10 @@ export async function createEncryptedSnapshot({
   pgSnapshot,
   mongoSnapshot,
   pgUrl,
+  pgDumpBin,
   mongoUri,
   assetsDir,
+  paperclipDir,
 }) {
   if (!masterKey || masterKey.length < 16) {
     throw new Error("masterKey (min 16 chars or 64-hex key) is required");
@@ -300,7 +426,7 @@ export async function createEncryptedSnapshot({
   if (pgSnapshot !== undefined) {
     pgBytes = Buffer.isBuffer(pgSnapshot) ? pgSnapshot : Buffer.from(JSON.stringify(pgSnapshot));
   } else if (pgUrl) {
-    pgBytes = await runPgDumpSafe(pgUrl);
+    pgBytes = await runPgDumpSafe(pgUrl, pgDumpBin);
   }
 
   let mongoBytes = null;
@@ -312,7 +438,13 @@ export async function createEncryptedSnapshot({
     mongoBytes = await runMongoDumpSafe(mongoUri);
   }
 
-  const assets = assetsDir ? await collectFilesRecursive(assetsDir) : [];
+  const warnings = [];
+  const assets = assetsDir ? await collectFilesRecursive(assetsDir, "", warnings) : [];
+  const paperclipData = paperclipDir ? await collectFilesRecursive(paperclipDir, "", warnings) : [];
+  const hasSecretsMasterKey = paperclipData.some(
+    (f) => /(?:^|\/)secrets\/master\.key$/.test(f.rel) && f.bytes >= 32,
+  );
+  for (const w of warnings) console.error(`Warning: ${w}`);
   const createdAt = new Date().toISOString();
 
   const headerMeta = {
@@ -322,11 +454,13 @@ export async function createEncryptedSnapshot({
     postgresBytes: pgBytes ? pgBytes.byteLength : null,
     mongoBytes: mongoBytes ? mongoBytes.byteLength : null,
     assets: assets.map((a) => ({ rel: a.rel, sha256: a.sha256, bytes: a.bytes })),
+    paperclipData: paperclipData.map((a) => ({ rel: a.rel, sha256: a.sha256, bytes: a.bytes })),
   };
   const binaryChunks = [
     ...(pgBytes ? [pgBytes] : []),
     ...(mongoBytes ? [mongoBytes] : []),
     ...assets.map((a) => a.buffer),
+    ...paperclipData.map((a) => a.buffer),
   ];
 
   const digests = {
@@ -336,6 +470,11 @@ export async function createEncryptedSnapshot({
     assetsTreeSha256: sha256Buffer(
       Buffer.from(JSON.stringify(assets.map((a) => [a.rel, a.sha256]))),
     ),
+    paperclipDataCount: paperclipData.length,
+    paperclipDataTreeSha256: sha256Buffer(
+      Buffer.from(JSON.stringify(paperclipData.map((a) => [a.rel, a.sha256]))),
+    ),
+    hasSecretsMasterKey,
   };
 
   const plaintext = packBinaryBundle(headerMeta, binaryChunks);
@@ -374,8 +513,18 @@ export async function createEncryptedSnapshot({
 /**
  * Restore an encrypted backup onto a completely blank host/directory using ONLY
  * the manifest + ciphertext + masterKey (zero dependency on the old host machine).
+ *
+ * When `applyPgUrl` is provided, automatically runs `pg_restore` against the target
+ * blank PostgreSQL database using safe environment variables (zero credentials on argv).
  */
-export async function restoreToBlankHost({ manifestPath, targetDir, masterKey }) {
+export async function restoreToBlankHost({
+  manifestPath,
+  targetDir,
+  masterKey,
+  paperclipTargetDir,
+  applyPgUrl,
+  pgRestoreBin,
+}) {
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   if (!["zhimai-org-backup/v1", "zhimai-org-backup/v2"].includes(manifest.schema)) {
     throw new Error(`Unsupported backup schema: ${manifest.schema}`);
@@ -390,18 +539,31 @@ export async function restoreToBlankHost({ manifestPath, targetDir, masterKey })
     throw new Error("Backup ciphertext integrity check failed (SHA-256 mismatch)");
   }
 
-  const plaintext = decryptBundle(ciphertext, manifest.envelope, masterKey);
-  const { pgBuf, mongoBuf, assets } = unpackBundle(plaintext);
+  if (manifest.schema === "zhimai-org-backup/v2") {
+    if (
+      typeof manifest.digests?.assetsTreeSha256 !== "string" ||
+      !/^[0-9a-f]{64}$/i.test(manifest.digests.assetsTreeSha256) ||
+      typeof manifest.digests?.paperclipDataTreeSha256 !== "string" ||
+      !/^[0-9a-f]{64}$/i.test(manifest.digests.paperclipDataTreeSha256)
+    ) {
+      throw new Error("Invalid or missing v2 backup tree digests in manifest");
+    }
+  }
 
+  const plaintext = decryptBundle(ciphertext, manifest.envelope, masterKey);
+  const { pgBuf, mongoBuf, assets, paperclipData } = unpackBundle(plaintext);
+
+  await assertPathNotSymlink(targetDir, "target directory");
   await mkdir(targetDir, { recursive: true, mode: 0o700 });
 
   let restoredPgPath = null;
+  let pgApplied = false;
   if (pgBuf) {
     if (sha256Buffer(pgBuf) !== manifest.digests.postgres) {
       throw new Error("Restored PostgreSQL snapshot digest mismatch");
     }
     restoredPgPath = path.join(targetDir, "postgres.dump");
-    await writeFile(restoredPgPath, pgBuf, { mode: 0o600 });
+    await writeFileAtomic0600(restoredPgPath, pgBuf);
   }
 
   let restoredMongoPath = null;
@@ -410,37 +572,49 @@ export async function restoreToBlankHost({ manifestPath, targetDir, masterKey })
       throw new Error("Restored MongoDB snapshot digest mismatch");
     }
     restoredMongoPath = path.join(targetDir, "mongo.archive.gz");
-    await writeFile(restoredMongoPath, mongoBuf, { mode: 0o600 });
+    await writeFileAtomic0600(restoredMongoPath, mongoBuf);
   }
 
   const restoredAssetsDir = path.join(targetDir, "assets");
-  await mkdir(restoredAssetsDir, { recursive: true, mode: 0o700 });
-  const restoredTree = [];
-  for (const file of assets) {
-    const dest = resolveSafeAssetPath(restoredAssetsDir, file.rel);
-    await assertNoSymlinkInHierarchy(restoredAssetsDir, dest);
-    await mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
-    const hash = sha256Buffer(file.buffer);
-    if (hash !== file.sha256) throw new Error(`Asset digest mismatch: ${file.rel}`);
-    await writeFile(dest, file.buffer, { mode: 0o600 });
-    restoredTree.push([file.rel, hash]);
+  const restoredAssetsTree = await restoreFileTree(
+    assets,
+    restoredAssetsDir,
+    manifest.digests.assetsTreeSha256,
+    "asset",
+  );
+
+  let restoredPaperclipDir = null;
+  let restoredPaperclipCount = 0;
+  if (paperclipData.length > 0 || manifest.digests.paperclipDataTreeSha256) {
+    restoredPaperclipDir = paperclipTargetDir ?? path.join(targetDir, "paperclip-data");
+    const restoredPcTree = await restoreFileTree(
+      paperclipData,
+      restoredPaperclipDir,
+      manifest.digests.paperclipDataTreeSha256,
+      "paperclip-data",
+    );
+    restoredPaperclipCount = restoredPcTree.length;
   }
-  const treeHash = sha256Buffer(Buffer.from(JSON.stringify(restoredTree)));
-  if (treeHash !== manifest.digests.assetsTreeSha256) {
-    throw new Error("Restored assets tree digest mismatch");
+
+  if (applyPgUrl && restoredPgPath) {
+    await runPgRestoreSafe(applyPgUrl, restoredPgPath, pgRestoreBin);
+    pgApplied = true;
   }
 
   const summary = {
     snapshotId: manifest.snapshotId,
     restoredPgPath,
+    pgApplied,
     restoredMongoPath,
-    restoredAssetsCount: restoredTree.length,
+    restoredAssetsCount: restoredAssetsTree.length,
+    restoredPaperclipDir,
+    restoredPaperclipCount,
+    hasSecretsMasterKey: Boolean(manifest.digests.hasSecretsMasterKey),
     verifiedDigests: manifest.digests,
   };
-  await writeFile(
+  await writeFileAtomic0600(
     path.join(targetDir, "restore-receipt.json"),
     JSON.stringify(summary, null, 2) + "\n",
-    { mode: 0o600 },
   );
   return summary;
 }
@@ -451,46 +625,88 @@ const isCliEntry =
 
 if (isCliEntry) {
   const [cmd, ...rest] = process.argv.slice(2);
-  const arg = (flag) => {
-    const i = rest.indexOf(flag);
-    return i >= 0 ? rest[i + 1] : undefined;
-  };
-  const keyFile = arg("--key-file");
-  const cliKey = arg("--key");
-  if (cliKey) {
+  let parsedArgs;
+  try {
+    parsedArgs = parseArgs({
+      args: rest,
+      strict: true,
+      allowPositionals: false,
+      options: {
+        out: { type: "string" },
+        offsite: { type: "string" },
+        "pg-url": { type: "string" },
+        "mongo-uri": { type: "string" },
+        assets: { type: "string" },
+        "paperclip-dir": { type: "string" },
+        "paperclip-target": { type: "string" },
+        manifest: { type: "string" },
+        target: { type: "string" },
+        "key-file": { type: "string" },
+        key: { type: "string" },
+        "apply-pg": { type: "boolean", default: false },
+      },
+    });
+  } catch (err) {
+    console.error(`Invalid CLI arguments: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+  const vals = parsedArgs.values;
+  if (vals.key) {
     console.error("Warning: prefer ZHIMAI_BACKUP_KEY env var or --key-file instead of --key in argv.");
   }
-  const masterKey = keyFile
-    ? (await readFile(keyFile, "utf8")).trim()
-    : (process.env.ZHIMAI_BACKUP_KEY ?? cliKey ?? "");
+  const masterKey = vals["key-file"]
+    ? (await readFile(vals["key-file"], "utf8")).trim()
+    : (process.env.ZHIMAI_BACKUP_KEY ?? vals.key ?? "");
 
   if (cmd === "backup") {
+    const paperclipDir = vals["paperclip-dir"];
     const res = await createEncryptedSnapshot({
-      outDir: arg("--out") ?? "./backups",
-      offsiteDir: arg("--offsite"),
+      outDir: vals.out ?? "./backups",
+      offsiteDir: vals.offsite,
       masterKey,
-      pgUrl: process.env.DATABASE_URL ?? arg("--pg-url"),
-      mongoUri: process.env.MONGODB_URI ?? arg("--mongo-uri"),
-      assetsDir: arg("--assets"),
+      pgUrl: process.env.DATABASE_URL ?? vals["pg-url"],
+      mongoUri: process.env.MONGODB_URI ?? vals["mongo-uri"],
+      assetsDir: vals.assets,
+      paperclipDir,
     });
+    if (paperclipDir && !res.manifest.digests.hasSecretsMasterKey) {
+      console.error(
+        "Warning: --paperclip-dir did not contain a valid secrets/master.key (>=32 bytes). Ensure PAPERCLIP_SECRETS_MASTER_KEY is separately backed up so DB secrets remain decryptable.",
+      );
+    }
     console.log(
       JSON.stringify({
         ok: true,
         snapshotId: res.snapshotId,
         manifest: res.manifestPath,
         offsite: res.offsiteManifestPath,
+        hasSecretsMasterKey: res.manifest.digests.hasSecretsMasterKey,
+        paperclipDataCount: res.manifest.digests.paperclipDataCount,
       }),
     );
   } else if (cmd === "restore") {
-    const manifestPath = arg("--manifest");
-    const targetDir = arg("--target");
+    const manifestPath = vals.manifest;
+    const targetDir = vals.target;
     if (!manifestPath || !targetDir) {
       console.error(
-        "Usage: ZHIMAI_BACKUP_KEY=... backup-restore.mjs restore --manifest <path> --target <dir>",
+        "Usage: ZHIMAI_BACKUP_KEY=... backup-restore.mjs restore --manifest <path> --target <dir> [--paperclip-target <dir>] [--apply-pg]",
       );
       process.exit(1);
     }
-    const res = await restoreToBlankHost({ manifestPath, targetDir, masterKey });
+    const applyPgUrl = vals["apply-pg"]
+      ? (process.env.DATABASE_URL ?? vals["pg-url"])
+      : undefined;
+    if (vals["apply-pg"] && !applyPgUrl) {
+      console.error("--apply-pg requires DATABASE_URL env var (or --pg-url).");
+      process.exit(1);
+    }
+    const res = await restoreToBlankHost({
+      manifestPath,
+      targetDir,
+      masterKey,
+      paperclipTargetDir: vals["paperclip-target"],
+      applyPgUrl,
+    });
     console.log(JSON.stringify({ ok: true, ...res }));
   } else {
     console.error("Usage: backup-restore.mjs <backup|restore> [options]");

@@ -189,7 +189,7 @@ async function main() {
           id: `grant-${companyId}`,
           companyId,
           userId: `user-${companyId}`,
-          scopes: ["paperclip:read", "paperclip:write", "offline_access"],
+          scopes: ["paperclip:read", "paperclip:write", "paperclip:configure", "offline_access"],
           purpose: "personal",
           resource: mcpUrl,
         } as McpPrincipal["grant"],
@@ -198,6 +198,7 @@ async function main() {
           source: "mcp_oauth",
           userId: `user-${companyId}`,
           companyIds: [companyId],
+          memberships: [{ companyId, membershipRole: "owner", status: "active" }],
           isInstanceAdmin: false,
         } as McpPrincipal["actor"],
         company: {

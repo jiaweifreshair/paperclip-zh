@@ -135,6 +135,8 @@ describe("Public MCP Plugin Tool Bridge", () => {
     expect(classifyPluginToolTier("acme.plugin:reset_poll")).toBe("write");
     expect(classifyPluginToolTier("zhimai.plugin-org:zhimai_admin_handover")).toBe("admin");
     expect(classifyPluginToolTier("zhimai.plugin-org:zhimai_admin_bootstrap")).toBe("admin");
+    expect(classifyPluginToolTier("zhimai.plugin-org:zhimai_flow_install")).toBe("admin");
+    expect(classifyPluginToolTier("zhimai.plugin-org:zhimai_feishu_connect")).toBe("admin");
   });
 
   it("enforces OAuth scope, downgraded viewer blocking, admin configure gate, caller spoofing prevention, and collision disambiguation", async () => {

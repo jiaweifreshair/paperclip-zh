@@ -173,13 +173,43 @@ function attachFullStore(
       if (exists) return { rowCount: 0 };
       store.flow_idempotency.push({
         company_id: params[0], idempotency_key: params[1], case_id: null,
-        action: params[2], status: "pending", args_hash: params[3], result: "{}", created_at: now,
+        action: params[2], status: "pending", args_hash: params[3], result: "{}",
+        created_at: params[4] ?? now,
       });
       return { rowCount: 1 };
     }
-    if (q.startsWith("UPDATE") && q.includes(".flow_idempotency")) {
+    if (q.startsWith("UPDATE") && q.includes(".flow_idempotency") && q.includes("SET created_at = $1")) {
+      const cutoffMs = Date.parse(String(params[3]));
       const row = store.flow_idempotency.find(
-        (r) => r.company_id === params[2] && r.idempotency_key === params[3],
+        (r) =>
+          r.company_id === params[1] &&
+          r.idempotency_key === params[2] &&
+          r.status === "pending" &&
+          Date.parse(String(r.created_at)) <= cutoffMs,
+      );
+      if (!row) return { rowCount: 0 };
+      row.created_at = params[0];
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".flow_idempotency") && q.includes("SET case_id = $1 WHERE")) {
+      const row = store.flow_idempotency.find(
+        (r) =>
+          r.company_id === params[1] &&
+          r.idempotency_key === params[2] &&
+          r.status === "pending" &&
+          String(r.created_at) === String(params[3]),
+      );
+      if (!row) return { rowCount: 0 };
+      row.case_id = params[0];
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".flow_idempotency") && q.includes("SET case_id = $1, status = 'completed'")) {
+      const row = store.flow_idempotency.find(
+        (r) =>
+          r.company_id === params[2] &&
+          r.idempotency_key === params[3] &&
+          r.status === "pending" &&
+          String(r.created_at) === String(params[4]),
       );
       if (!row) return { rowCount: 0 };
       row.case_id = params[0]; row.status = "completed"; row.result = params[1];
@@ -188,9 +218,22 @@ function attachFullStore(
     if (q.startsWith("DELETE FROM") && q.includes(".flow_idempotency")) {
       const before = store.flow_idempotency.length;
       store.flow_idempotency = store.flow_idempotency.filter(
-        (r) => !(r.company_id === params[0] && r.idempotency_key === params[1] && r.status === "pending"),
+        (r) =>
+          !(
+            r.company_id === params[0] &&
+            r.idempotency_key === params[1] &&
+            r.status === "pending" &&
+            (!params[2] || String(r.created_at) === String(params[2]))
+          ),
       );
       return { rowCount: before - store.flow_idempotency.length };
+    }
+    if (q.startsWith("DELETE FROM") && q.includes(".business_entities") && q.includes("source_rev < $3")) {
+      const before = store.business_entities.length;
+      store.business_entities = store.business_entities.filter(
+        (r) => !(r.company_id === params[0] && r.source_id === params[1] && Number(r.source_rev) < Number(params[2])),
+      );
+      return { rowCount: before - store.business_entities.length };
     }
     if (q.startsWith("INSERT INTO") && q.includes(".business_entities")) {
       const idx = store.business_entities.findIndex(
@@ -240,6 +283,28 @@ function attachFullStore(
       });
       return { rowCount: 1 };
     }
+    if (q.startsWith("UPDATE") && q.includes(".flow_cases") && q.includes("SET linked_issue_id = $1")) {
+      const target = store.flow_cases.find(
+        (r) => r.company_id === params[1] && r.id === params[2] && r.linked_issue_id == null,
+      );
+      if (!target) return { rowCount: 0 };
+      target.linked_issue_id = params[0];
+      target.updated_at = now;
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".flow_cases") && q.includes("SET active_approval_id = $1")) {
+      const target = store.flow_cases.find(
+        (r) =>
+          r.company_id === params[1] &&
+          r.id === params[2] &&
+          Number(r.rev) === Number(params[3]) &&
+          r.state === "review",
+      );
+      if (!target) return { rowCount: 0 };
+      target.active_approval_id = params[0];
+      target.updated_at = now;
+      return { rowCount: 1 };
+    }
     if (q.startsWith("UPDATE") && q.includes(".flow_cases")) {
       const target = store.flow_cases.find(
         (r) => r.company_id === params[9] && r.id === params[10] && Number(r.rev) === Number(params[11]),
@@ -278,7 +343,9 @@ function attachFullStore(
       return { rowCount: 1 };
     }
     if (q.startsWith("UPDATE") && q.includes(".feishu_sources") && q.includes("SET title = $1")) {
-      const row = store.feishu_sources.find((r) => r.company_id === params[8] && r.id === params[9]);
+      const row = store.feishu_sources.find(
+        (r) => r.company_id === params[8] && r.id === params[9] && Number(r.rev) === Number(params[10]),
+      );
       if (!row) return { rowCount: 0 };
       row.title = params[0]; row.body = params[1]; row.content_hash = params[2];
       row.rev = params[3]; row.lease_until_ms = params[4]; row.last_verified_ms = params[5];
@@ -371,10 +438,11 @@ describe("Six-Stage Architecture Acceptance Criteria", () => {
     // Simulate SERVER RESTART + CLIENT CLOSED: brand-new service instance over same persisted DB!
     const svcAfterRestart = createServices(store);
 
-    // Replaying both start & step1 with same idempotencyKey returns cached committed view without duplicating!
+    // Replaying both start & step1 with same idempotencyKey + identical args returns cached committed view without duplicating!
     const replayedStart = await svcAfterRestart.flows.startCase(COMPANY_A, {
       scene: "restart-proof",
       idempotencyKey: "idem-start-1",
+      materials: { 摘要: "初始材料" },
     });
     expect((replayedStart as { idempotentReplay?: boolean }).idempotentReplay).toBe(true);
     expect(store.flow_cases).toHaveLength(1);

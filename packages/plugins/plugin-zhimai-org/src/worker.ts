@@ -27,10 +27,36 @@ function obj(params: unknown): Record<string, unknown> {
     : {};
 }
 
-function callerInfo(p: Record<string, unknown>) {
+type ResolvedCaller = {
+  callerUserId: string;
+  callerAgentId: string;
+  callerRoles: string[];
+  callerIsAdmin: boolean;
+};
+
+async function resolveCallerContext(
+  p: Record<string, unknown>,
+  runCtx: ToolRunContext,
+  governance: OrgGovernanceService,
+): Promise<ResolvedCaller> {
+  const agentId = runCtx.agentId?.trim() ?? "";
+  // Security invariant (P0-1 / P0-2): When invoked by an AI agent (non-empty `runCtx.agentId`),
+  // NEVER trust `__mcpCaller*` keys or self-asserted `roleKey`; resolve authoritative company
+  // roles strictly from `org_identities` mapped to `runCtx.agentId`.
+  if (agentId) {
+    const roles = await governance.resolveAgentRoles(runCtx.companyId, agentId);
+    return {
+      callerUserId: "",
+      callerAgentId: agentId,
+      callerRoles: roles,
+      callerIsAdmin: false,
+    };
+  }
+  const callerRole = typeof p.__mcpCallerRole === "string" ? p.__mcpCallerRole.trim() : "";
   return {
-    callerUserId: typeof p.__mcpCallerUserId === "string" ? p.__mcpCallerUserId : "",
-    callerRole: typeof p.__mcpCallerRole === "string" ? p.__mcpCallerRole : "",
+    callerUserId: typeof p.__mcpCallerUserId === "string" ? p.__mcpCallerUserId.trim() : "",
+    callerAgentId: "",
+    callerRoles: callerRole ? [callerRole] : [],
     callerIsAdmin: p.__mcpCallerIsAdmin === true,
   };
 }
@@ -69,13 +95,17 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       ctx.tools.register(
         "zhimai_flow_install",
         toolMeta("zhimai_flow_install"),
-        wrap((p, runCtx) =>
-          flows.installDefinitions(
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
+          if (!caller.callerIsAdmin) {
+            throw new Error("Only an authenticated company administrator can install or upgrade flow definitions.");
+          }
+          return flows.installDefinitions(
             runCtx.companyId,
             String(p.version ?? ""),
             (p.plans as FlowDefinitionSpec[]) ?? [],
-          ),
-        ),
+          );
+        }),
       );
 
       ctx.tools.register(
@@ -98,7 +128,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         "zhimai_flow_start",
         toolMeta("zhimai_flow_start"),
         wrap(async (p, runCtx) => {
-          const caller = callerInfo(p);
+          const caller = await resolveCallerContext(p, runCtx, governance);
           const view = await flows.startCase(runCtx.companyId, {
             scene: String(p.scene ?? ""),
             version: typeof p.version === "string" ? p.version : undefined,
@@ -115,8 +145,10 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
             referenceSourceId:
               typeof p.referenceSourceId === "string" ? p.referenceSourceId : undefined,
             createTrackingIssue: Boolean(p.createTrackingIssue),
+            autoOrchestrate:
+              typeof p.autoOrchestrate === "boolean" ? p.autoOrchestrate : true,
             auth: {
-              roleKey: typeof p.roleKey === "string" ? p.roleKey : undefined,
+              roleKeys: caller.callerRoles,
               isAdmin: caller.callerIsAdmin,
             },
           });
@@ -133,8 +165,9 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       ctx.tools.register(
         "zhimai_flow_submit",
         toolMeta("zhimai_flow_submit"),
-        wrap(async (p, runCtx) =>
-          sanitizeCaseView(
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
+          return sanitizeCaseView(
             await flows.submitStep(runCtx.companyId, {
               caseId: String(p.caseId ?? ""),
               expectedRev: Number(p.expectedRev),
@@ -151,16 +184,23 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
               proof: typeof p.proof === "string" ? p.proof : undefined,
               approvalId: typeof p.approvalId === "string" ? p.approvalId : undefined,
               draftText: typeof p.draftText === "string" ? p.draftText : undefined,
+              caller: {
+                userId: caller.callerUserId || undefined,
+                agentId: caller.callerAgentId || undefined,
+                roleKeys: caller.callerRoles,
+                isAdmin: caller.callerIsAdmin,
+              },
             }),
-          ),
-        ),
+          );
+        }),
       );
 
       ctx.tools.register(
         "zhimai_flow_deliver",
         toolMeta("zhimai_flow_deliver"),
-        wrap(async (p, runCtx) =>
-          sanitizeCaseView(
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
+          return sanitizeCaseView(
             await flows.decideDelivery(runCtx.companyId, {
               caseId: String(p.caseId ?? ""),
               expectedRev: Number(p.expectedRev),
@@ -172,16 +212,26 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
                 p.entityRefs && typeof p.entityRefs === "object"
                   ? (p.entityRefs as EntityRefs)
                   : undefined,
+              caller: {
+                userId: caller.callerUserId || undefined,
+                agentId: caller.callerAgentId || undefined,
+                roleKeys: caller.callerRoles,
+                isAdmin: caller.callerIsAdmin,
+              },
             }),
-          ),
-        ),
+          );
+        }),
       );
 
       ctx.tools.register(
         "zhimai_feishu_connect",
         toolMeta("zhimai_feishu_connect"),
-        wrap((p, runCtx) =>
-          feishu.connect(runCtx.companyId, {
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
+          if (!caller.callerIsAdmin) {
+            throw new Error("Only an authenticated company administrator can configure Feishu knowledge sources.");
+          }
+          return feishu.connect(runCtx.companyId, {
             sourceKey: String(p.sourceKey ?? ""),
             sourceType: String(p.sourceType ?? "") as FeishuSourceType,
             region: p.region === "intl" ? ("intl" as FeishuRegion) : p.region === "cn" ? ("cn" as FeishuRegion) : undefined,
@@ -194,15 +244,15 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
             appSecretRef: p.appSecretRef,
             grants: Array.isArray(p.grants) ? p.grants.map(String) : undefined,
             syncToWiki: Boolean(p.syncToWiki),
-          }),
-        ),
+          });
+        }),
       );
 
       ctx.tools.register(
         "zhimai_feishu_sync",
         toolMeta("zhimai_feishu_sync"),
-        wrap((p, runCtx) => {
-          const caller = callerInfo(p);
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
           return feishu.syncSource(runCtx.companyId, String(p.sourceId ?? ""), {
             acknowledgeReview: Boolean(p.acknowledgeReview),
             expectedContentHash:
@@ -215,13 +265,13 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       ctx.tools.register(
         "zhimai_feishu_read",
         toolMeta("zhimai_feishu_read"),
-        wrap((p, runCtx) => {
-          const caller = callerInfo(p);
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
           return feishu.readSource(
             runCtx.companyId,
             String(p.sourceId ?? ""),
-            typeof p.roleKey === "string" ? p.roleKey : undefined,
-            { callerIsAdmin: caller.callerIsAdmin },
+            undefined,
+            { callerIsAdmin: caller.callerIsAdmin, callerRoles: caller.callerRoles },
           );
         }),
       );
@@ -229,8 +279,8 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       ctx.tools.register(
         "zhimai_org_identity_register",
         toolMeta("zhimai_org_identity_register"),
-        wrap((p, runCtx) => {
-          const caller = callerInfo(p);
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
           if (!caller.callerIsAdmin) {
             throw new Error("Only an authenticated company administrator can register org AI identities.");
           }
@@ -245,8 +295,8 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       ctx.tools.register(
         "zhimai_admin_bootstrap",
         toolMeta("zhimai_admin_bootstrap"),
-        wrap((p, runCtx) => {
-          const caller = callerInfo(p);
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
           return governance.bootstrapAdmin(runCtx.companyId, {
             callerUserId: caller.callerUserId,
             callerIsAdmin: caller.callerIsAdmin,
@@ -257,8 +307,8 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       ctx.tools.register(
         "zhimai_admin_handover",
         toolMeta("zhimai_admin_handover"),
-        wrap((p, runCtx) => {
-          const caller = callerInfo(p);
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
           return governance.handoverAdmin(
             runCtx.companyId,
             String(p.fromUserId ?? ""),
@@ -271,8 +321,8 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       ctx.tools.register(
         "zhimai_entity_lookup",
         toolMeta("zhimai_entity_lookup"),
-        wrap((p, runCtx) => {
-          const caller = callerInfo(p);
+        wrap(async (p, runCtx) => {
+          const caller = await resolveCallerContext(p, runCtx, governance);
           return entities.lookup(
             runCtx.companyId,
             {
@@ -282,7 +332,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
               session: typeof p.session === "string" ? p.session : undefined,
             },
             {
-              roleKey: typeof p.roleKey === "string" ? p.roleKey : undefined,
+              roleKeys: caller.callerRoles,
               isAdmin: caller.callerIsAdmin,
             },
           );
@@ -333,9 +383,16 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         return events.poll(companyId, Number(params.afterSeq ?? 0), Number(params.limit ?? 50));
       });
 
-      ctx.actions.register("feishu-sync-due", async (params) => {
-        const companyId = typeof params.companyId === "string" ? params.companyId : undefined;
-        return { synced: await feishu.syncDue(companyId) };
+      ctx.actions.register("feishu-sync-due", async (params, actorCtx) => {
+        if (actorCtx?.actor?.type === "agent") {
+          throw new Error("Agents cannot trigger bulk Feishu sync actions directly.");
+        }
+        const companyId = typeof params.companyId === "string" ? params.companyId.trim() : "";
+        if (!companyId) {
+          throw new Error("companyId is required for feishu-sync-due");
+        }
+        const results = await feishu.syncDue(companyId);
+        return { syncedCount: results.length };
       });
     },
   });

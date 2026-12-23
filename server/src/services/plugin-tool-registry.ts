@@ -422,7 +422,24 @@ export function createPluginToolRegistry(
         );
       }
 
-      // 5. Dispatch the executeTool RPC call to the worker
+      // 5. Strip internal host-injected `__mcpCaller*` keys on agent/non-OAuth invocations
+      // so agents or direct callers can never spoof OAuth admin/user identity into plugins.
+      let sanitizedParameters = parameters;
+      if (
+        runContext.agentId &&
+        parameters &&
+        typeof parameters === "object" &&
+        !Array.isArray(parameters)
+      ) {
+        const cleaned: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(parameters as Record<string, unknown>)) {
+          if (key.startsWith("__mcpCaller")) continue;
+          cleaned[key] = value;
+        }
+        sanitizedParameters = cleaned;
+      }
+
+      // 6. Dispatch the executeTool RPC call to the worker
       log.debug(
         { pluginId, pluginDbId: dbId, toolName, namespacedName, agentId: runContext.agentId, runId: runContext.runId },
         "executing tool via plugin worker",
@@ -430,7 +447,7 @@ export function createPluginToolRegistry(
 
       const rpcParams: ExecuteToolParams = {
         toolName,
-        parameters,
+        parameters: sanitizedParameters,
         runContext,
       };
 

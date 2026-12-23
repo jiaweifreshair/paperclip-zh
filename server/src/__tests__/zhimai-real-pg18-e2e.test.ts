@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -350,7 +350,30 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
         });
         expect(installedA.outcome).toBe("ok");
 
-        // Stage 3: Idempotent start + simulated server restart with fresh FlowEngine over REAL PG18!
+        // Verify crashed-worker orphaned `pending` idempotency lock (>5 min old) is cleanly reclaimed on REAL PG18!
+        const staleStartHash = createHash("sha256")
+          .update(
+            JSON.stringify({
+              action: "start",
+              argsFingerprint: {
+                scene: "admit",
+                version: null,
+                referenceSourceId: null,
+                entityRefs: { customer: "CUST-REAL-01" },
+                materials: null,
+                inputText: null,
+              },
+            }),
+          )
+          .digest("hex");
+        await primary.sql.unsafe(
+          `INSERT INTO ${NAMESPACE}.flow_idempotency
+           (company_id, idempotency_key, case_id, action, status, args_hash, result, created_at)
+           VALUES ($1, $2, NULL, 'start', 'pending', $3, '{}'::jsonb, $4::timestamptz)`,
+          [COMPANY_A, "pg18-restart-admit-1", staleStartHash, new Date(fakeNow - 10 * 60_000).toISOString()],
+        );
+
+        // Stage 3: Idempotent start reclaims stale pending lock + simulated server restart with fresh FlowEngine over REAL PG18!
         const startIdem = await mcpCall("token-company-a", "zhimai_flow_start", {
           scene: "admit",
           idempotencyKey: "pg18-restart-admit-1",
@@ -476,7 +499,7 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
         });
         expect((bMemories.data as unknown[]).length).toBe(0);
 
-        // --- STAGE 1 (REAL PG18 pg_dump -> Encrypted Offsite -> Destroy Primary -> Blank PG18 pg_restore) ---
+        // --- STAGE 1 (REAL PG18 pg_dump + /paperclip volume -> Encrypted Offsite -> Destroy Primary -> One-command Blank PG18 --apply-pg restore) ---
         expect(existsSync(path.join(PG_TOOLS_DIR, "pg_dump"))).toBe(true);
         expect(existsSync(path.join(PG_TOOLS_DIR, "pg_restore"))).toBe(true);
         {
@@ -490,6 +513,17 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
           );
           expect(pgDumpBuf.byteLength).toBeGreaterThan(1024);
 
+          // Simulate Paperclip `/paperclip` volume containing secrets/master.key + LLM Wiki files!
+          const paperclipVolDir = path.join(workDir, "paperclip-vol");
+          mkdirSync(path.join(paperclipVolDir, "secrets"), { recursive: true, mode: 0o700 });
+          mkdirSync(path.join(paperclipVolDir, "wiki/default/wiki"), { recursive: true, mode: 0o700 });
+          const fakeSecretsKey = randomBytes(32).toString("base64");
+          writeFileSync(path.join(paperclipVolDir, "secrets/master.key"), fakeSecretsKey, { mode: 0o600 });
+          writeFileSync(
+            path.join(paperclipVolDir, "wiki/default/wiki/index.md"),
+            "# 皓湖公司 LLM Wiki\n- 退款核销口径\n",
+          );
+
           const masterKey = randomBytes(32).toString("hex");
           const oldHostDir = path.join(workDir, "old-host-backups");
           const offsiteDir = path.join(workDir, "offsite-vault");
@@ -499,32 +533,40 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
             masterKey,
             pgSnapshot: pgDumpBuf,
             assetsDir: path.join(ROOT, "皓湖电商运营/skills"),
+            paperclipDir: paperclipVolDir,
           });
+          expect(snap.manifest.digests.hasSecretsMasterKey).toBe(true);
+          expect(snap.manifest.digests.paperclipDataCount).toBe(2);
 
-          // Destroy original host cluster & original backups!
+          // Destroy original host cluster, /paperclip volume, & original backups!
           await primary.stop();
           rmSync(path.join(workDir, "pg-primary"), { recursive: true, force: true });
           rmSync(oldHostDir, { recursive: true, force: true });
+          rmSync(paperclipVolDir, { recursive: true, force: true });
 
-          // Restore onto a brand-new blank PostgreSQL 18 cluster using ONLY offsite vault + masterKey!
+          // Restore onto a brand-new blank PostgreSQL 18 cluster using ONLY offsite vault + masterKey + one-command applyPgUrl!
+          blankRestored = await startTempPgCluster(pgBin, path.join(workDir, "pg-blank-restored"));
           const blankRestoreDir = path.join(workDir, "blank-host-restore");
+          const restoredPaperclipVol = path.join(workDir, "blank-paperclip-vol");
+          const blankPgUrl = `postgresql://paperclip@localhost:5432/postgres?host=${encodeURIComponent(blankRestored.sockDir)}`;
           const restored = await restoreToBlankHost({
             manifestPath: snap.offsiteManifestPath,
             targetDir: blankRestoreDir,
+            paperclipTargetDir: restoredPaperclipVol,
             masterKey,
+            applyPgUrl: blankPgUrl,
+            pgRestoreBin: path.join(PG_TOOLS_DIR, "pg_restore"),
           });
           expect(restored.restoredAssetsCount).toBeGreaterThanOrEqual(20);
-
-          blankRestored = await startTempPgCluster(pgBin, path.join(workDir, "pg-blank-restored"));
-          await execFileAsync(path.join(PG_TOOLS_DIR, "pg_restore"), [
-            "-h", blankRestored.sockDir,
-            "-p", "5432",
-            "-U", "paperclip",
-            "-d", "postgres",
-            "--no-owner",
-            "--no-acl",
-            restored.restoredPgPath,
-          ]);
+          expect(restored.pgApplied).toBe(true);
+          expect(restored.hasSecretsMasterKey).toBe(true);
+          expect(restored.restoredPaperclipCount).toBe(2);
+          expect(readFileSync(path.join(restoredPaperclipVol, "secrets/master.key"), "utf8")).toBe(
+            fakeSecretsKey,
+          );
+          expect(readFileSync(path.join(restoredPaperclipVol, "wiki/default/wiki/index.md"), "utf8")).toContain(
+            "皓湖公司 LLM Wiki",
+          );
 
           // Verify ALL tables & rows survived on the brand-new blank PG18 host!
           const [memCount] = await blankRestored.sql.unsafe(

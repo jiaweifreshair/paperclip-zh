@@ -228,4 +228,19 @@ export class OrgGovernanceService {
       ownedByCompany: Boolean(r.owned_by_company),
     }));
   }
+
+  /**
+   * Resolve the authoritative company-owned role keys bound to an active AI agent.
+   * Never trust self-asserted `roleKey` parameters from tool inputs.
+   */
+  async resolveAgentRoles(companyId: string, agentId: string): Promise<string[]> {
+    const cleanAgent = agentId.trim();
+    if (!cleanAgent) return [];
+    const rows = await this.ctx.db.query<{ role_key: string }>(
+      `SELECT role_key FROM ${tbl(this.ctx, "org_identities")}
+       WHERE company_id = $1 AND agent_id = $2 AND status = 'active'`,
+      [companyId, cleanAgent],
+    );
+    return rows.map((r) => String(r.role_key)).filter(Boolean);
+  }
 }

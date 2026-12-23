@@ -18,6 +18,7 @@ export type EntityRefs = Partial<Record<BusinessEntityType, string>>;
 
 export type EntityAuthContext = {
   roleKey?: string;
+  roleKeys?: string[];
   isAdmin?: boolean;
 };
 
@@ -193,6 +194,12 @@ export class BusinessEntityStore {
         );
       }
     }
+    // Prune entities previously extracted from this Feishu source that were removed in `sourceRev`.
+    await this.ctx.db.execute(
+      `DELETE FROM ${tbl(this.ctx)}
+       WHERE company_id = $1 AND source_id = $2 AND source_rev < $3`,
+      [companyId, sourceId, sourceRev],
+    );
     return indexed;
   }
 
@@ -204,11 +211,18 @@ export class BusinessEntityStore {
     entities: BusinessEntityRow[];
     mergedAttributes: Record<string, string>;
     sourceRevs: Record<string, number>;
+    sourceIds: Record<string, number>;
   }> {
     const entities: BusinessEntityRow[] = [];
     const mergedAttributes: Record<string, string> = {};
     const sourceRevs: Record<string, number> = {};
+    const sourceIds: Record<string, number> = {};
     const now = this.now();
+    const callerRoles = new Set<string>(
+      [...(auth?.roleKeys ?? []), ...(auth?.roleKey ? [auth.roleKey] : [])]
+        .map((r) => r.trim())
+        .filter(Boolean),
+    );
 
     for (const type of ["customer", "product", "session", "order"] as const) {
       const code = refs[type]?.trim();
@@ -220,10 +234,9 @@ export class BusinessEntityStore {
       if (!rows[0]) continue;
       const entity = mapRow(rows[0]);
       if (entity.grants.length > 0 && !auth?.isAdmin) {
-        const callerRole = auth?.roleKey?.trim();
-        if (!callerRole || !entity.grants.includes(callerRole)) {
+        if (!entity.grants.some((g) => callerRoles.has(g))) {
           throw new Error(
-            `Not authorized to access restricted business entity ${type}:${code} (requires one of: ${entity.grants.join(", ")})`,
+            `Not authorized to access restricted business entity ${type}:${code}`,
           );
         }
       }
@@ -239,11 +252,14 @@ export class BusinessEntityStore {
       }
       entities.push(entity);
       sourceRevs[`${type}:${code}`] = entity.sourceRev;
+      if (entity.sourceId) {
+        sourceIds[entity.sourceId] = entity.sourceRev;
+      }
       for (const [k, v] of Object.entries(entity.attributes)) {
         mergedAttributes[k] = v;
       }
     }
 
-    return { entities, mergedAttributes, sourceRevs };
+    return { entities, mergedAttributes, sourceRevs, sourceIds };
   }
 }
