@@ -1,5 +1,8 @@
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
 
+// Exercise the actual first-visit language before switching both ways.
+test.use({ storageState: { cookies: [], origins: [] } });
+
 async function json(response: APIResponse) {
   expect(response.ok(), response.statusText()).toBeTruthy();
   return response.json();

@@ -145,6 +145,12 @@ export default defineConfig({
   fullyParallel: EXECUTION_MODE.fullyParallel,
   use: {
     baseURL: BASE_URL,
+    // These scenarios assert English accessible names. Keep the product's
+    // Chinese first-visit default intact for users and the workbench suite.
+    storageState: {
+      cookies: [],
+      origins: [{ origin: BASE_URL, localStorage: [{ name: "paperclip.workbench.language", value: "en" }] }],
+    },
     headless: true,
     screenshot: "only-on-failure",
     trace: "on-first-retry",
