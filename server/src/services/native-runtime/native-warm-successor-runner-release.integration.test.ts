@@ -9,9 +9,9 @@ import { completionContracts, environmentLeases, environments, heartbeatRunEvent
 import type { NativeExecutionInputV1 } from "@paperclipai/paperclip-runner";
 import { createLocalDiskStorageProvider } from "../../storage/local-disk-provider.js";
 import { createStorageService } from "../../storage/service.js";
+import { buildTestRunnerDaemon } from "../../__tests__/helpers/runner-daemon.js";
 import { describeEmbeddedPostgres, nativeRestartFixture } from "../../__tests__/helpers/native-restart.js";
 import { CONTROL_PLANE_CONFORMANCE_RESULT, CONTROL_PLANE_CONFORMANCE_TERMINAL } from "../../vendor/paperclip-runner/testing.js";
-import { defaultCapabilityRunnerdBinary } from "../../vendor/paperclip-runner/index.js";
 import { PROCESS_IDENTITY_RECORDED, PROCESS_START_REQUESTED } from "../native-process-start-events.js";
 
 type ProviderTransport = ReturnType<NonNullable<NonNullable<Parameters<typeof import("../../vendor/paperclip-runner/index.js").createNativeSessionBackend>[1]>["codexTransportFactory"]>>;
@@ -50,7 +50,11 @@ type Successor = "own_runner" | "owner_clock_ahead" | "own_runner_resumed" | "ow
 describeEmbeddedPostgres("idle warm owner superseded by a successor's Runner", () => {
   const environment = nativeRestartFixture();
   let root: string;
-  beforeAll(async () => { root = await mkdtemp(join(tmpdir(), "warm-successor-runner-")); });
+  let runnerBinary: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "warm-successor-runner-"));
+    runnerBinary = await buildTestRunnerDaemon();
+  }, 660_000);
   afterAll(async () => { state.storage = null; await rm(root, { recursive: true, force: true }); });
 
   async function idleOwnerSupersededBySuccessor(label: string, successorKind: Successor, idleTimeoutMs: number) {
@@ -105,7 +109,7 @@ describeEmbeddedPostgres("idle warm owner superseded by a successor's Runner", (
       .where(eq(heartbeatRuns.id, fixture.runId));
     const owner = await executePaperclipNativeSession({ db: fixture.db, execution, runnerInstanceId: fixture.native.runnerInstanceId,
       useRunnerd: true, runnerIngressAuthorized: true,
-      runnerRemoteBinaryPath: defaultCapabilityRunnerdBinary(), runnerRemoteCodexPath: defaultCapabilityRunnerdBinary(),
+      runnerRemoteBinaryPath: runnerBinary, runnerRemoteCodexPath: runnerBinary,
       runnerExecutionTarget: { kind: "remote", transport: "sandbox", remoteCwd: root, environmentId,
         leaseId: randomUUID(), providerKey: "fixture", effectiveCapabilities: { runnerWebSocketIngress: true },
         sandboxLeaseAcquisition: { outcome: "created", providerLeaseId },

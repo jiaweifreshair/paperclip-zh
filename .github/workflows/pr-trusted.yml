@@ -614,7 +614,8 @@ jobs:
     needs: [gate, test_selection]
     if: ${{ always() && !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.full_ci == 'true' && ((needs.test_selection.outputs.plan || needs.gate.outputs.plan) == '' || fromJSON((needs.test_selection.outputs.plan || needs.gate.outputs.plan)).jobs.general_tests.run) }}
     runs-on: ${{ needs.gate.outputs.runner }}
-    timeout-minutes: 20
+    # Hosted server shards can include a cold build of the real Rust daemon.
+    timeout-minutes: ${{ needs.gate.outputs.runner == 'ubuntu-latest' && 40 || 20 }}
     strategy:
       fail-fast: false
       max-parallel: ${{ needs.gate.outputs.runner == 'ubuntu-latest' && 4 || 256 }}
@@ -628,7 +629,7 @@ jobs:
       PAPERCLIP_CI_PROFILE_JOB: General tests (${{ matrix.group_label }})
       # The reporting-lock policy test skips a Dependabot lockfile, which the
       # policy job verifies and the lockfile refresh admits after merge.
-      PAPERCLIP_CI_PR_AUTHOR: ${{ github.event.pull_request.user.login || github.actor }}
+      PAPERCLIP_CI_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
 
     steps:
       - name: Checkout repository
@@ -894,7 +895,7 @@ jobs:
     env:
       PAPERCLIP_CI_PROFILE: ${{ needs.gate.outputs.profile_ci }}
       PAPERCLIP_CI_PROFILE_JOB: Runner support suite (${{ matrix.shard_label }})
-      PAPERCLIP_CI_PR_AUTHOR: ${{ github.event.pull_request.user.login || github.actor }}
+      PAPERCLIP_CI_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
 
     # The paid Runner workflows depend on this suite: workflow security
     # policy, evidence oracles, cost receipts and controller recovery. It

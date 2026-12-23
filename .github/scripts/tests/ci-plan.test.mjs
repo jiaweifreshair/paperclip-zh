@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
+import { fileURLToPath } from "node:url";
 import { compactHostedEntries, comparisonPaths, HOSTED_SHARD_COUNTS, planSummary, planTasks } from "../ci-plan.mjs";
 import { mergeDiff } from "../ci-diff.mjs";
 import { planLane } from "../../../scripts/ci-typecheck-lane.mjs";
@@ -225,7 +226,7 @@ test("PR workflow keeps Build fast and passes PR-mode context to typecheck and V
   assert.ok(!build.includes("node scripts/verify-grok-npm-install.mjs"), "PR Build must not run the 4-min public npm install verifier");
   assert.ok(!build.includes("warm-public-install-npm-cache.mjs"), "PR Build must not warm the unused public npm install cache");
   assert.ok(build.includes("pnpm --filter @paperclipai/server build:runtime"), "PR Build still verifies production runtime bundle");
-  assert.match(build, /PAPERCLIP_TSC_EMIT_ONLY: \$\{\{ !\(contains\(github\.event\.pull_request\.labels\.\*\.name, 'full-ci'\) \|\| vars\.CI_INCREMENTAL_MODE == 'full'\) && '1' \|\| '' \}\}\n\s+run: pnpm build/, "ordinary PR Build should use emit-only server compile while full-ci and CI_INCREMENTAL_MODE=full clear PAPERCLIP_TSC_EMIT_ONLY");
+  assert.match(build, /PAPERCLIP_TSC_EMIT_ONLY: \$\{\{ !\(contains\(github\.event\.pull_request\.labels\.\*\.name, 'full-ci'\) \|\| vars\.CI_INCREMENTAL_MODE == 'full' \|\| github\.event_name == 'workflow_dispatch'\) && '1' \|\| '' \}\}\n\s+run: pnpm build/, "ordinary PR Build should use emit-only server compile while full-ci, manual runs and CI_INCREMENTAL_MODE=full clear PAPERCLIP_TSC_EMIT_ONLY");
   assert.match(build, /if \[ "\$\{PAPERCLIP_CI_FULL:-\}" = "1" \]; then\n\s+scripts\/server-boot-smoke\.sh/);
   const runnerSupport = workflow.split("\n  verify_runner_e2e_support:\n")[1].split("\n  verify:\n")[0];
   assert.match(runnerSupport, /--shard-index \$\{\{ matrix\.shard_index \}\} --shard-count \$\{\{ matrix\.shard_count \}\}/);
@@ -239,6 +240,7 @@ test("PR workflow keeps Build fast and passes PR-mode context to typecheck and V
     const block = workflow.split(`\n  ${job}:\n`)[1].split(/\n  [a-z0-9_]+:\n/)[0];
     const line = block.match(/PAPERCLIP_CI_FULL:.*/)?.[0];
     assert.ok(line, `${job} must forward PAPERCLIP_CI_FULL`);
+    assert.match(line, /github\.event_name == 'workflow_dispatch'/, `${job} must run in full on manual dispatch`);
     assert.doesNotMatch(line, /profile_ci/, `${job} must keep profile-ci in PR mode rather than forcing PAPERCLIP_CI_FULL`);
   }
   const e2e = workflow.split("\n  e2e_shards:\n")[1].split("\n  e2e:\n")[0];
@@ -259,7 +261,7 @@ test("PR workflow keeps Build fast and passes PR-mode context to typecheck and V
   assert.doesNotMatch(typecheck.split("Restore prebuilt Runner dist")[1].split("Restore incremental typecheck")[0], /restore-keys:/);
 
   const releaseTypecheck = releaseVerify.split("\n  typecheck:\n")[1].split("\n  general_tests:\n")[0];
-  const prIncPrefix = typecheck.match(/key: (typecheck-incremental-v1-.+)-\$\{\{ github\.event\.pull_request\.base\.sha \}\}/)?.[1];
+  const prIncPrefix = typecheck.match(/key: (typecheck-incremental-v1-.+)-\$\{\{ github\.event\.pull_request\.base\.sha \|\| inputs\.base_sha \}\}/)?.[1];
   const releaseIncPrefix = releaseTypecheck.match(/key: (typecheck-incremental-v1-.+)-\$\{\{ github\.sha \}\}/)?.[1];
   assert.ok(prIncPrefix && releaseIncPrefix, "both pr-trusted.yml and release-verify.yml must define typecheck-incremental-v1 prefix");
   assert.equal(prIncPrefix, releaseIncPrefix, "typecheck-incremental-v1 reader and writer prefixes must match exactly");
@@ -416,9 +418,9 @@ test("local planner reads a real Git rename and handles a missing revision conse
     mkdirSync(path.join(directory, "releases"));
     git("mv", "packages/shared/src/input.ts", "releases/v1.md"); git("commit", "-qm", "rename");
     for (const revision of [base, "missing-revision"]) {
-      const result = spawnSync(process.execPath, [new URL("../ci-plan.mjs", import.meta.url).pathname, revision], {
+      const result = spawnSync(process.execPath, [fileURLToPath(new URL("../ci-plan.mjs", import.meta.url)), revision], {
         cwd: directory, encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: "", GITHUB_STEP_SUMMARY: "",
-          CI_TASK_CONFIG: new URL("turbo.json", root).pathname, CI_TASK_MATRIX: new URL(".github/ci-task-matrix.json", root).pathname },
+          CI_TASK_CONFIG: fileURLToPath(new URL("turbo.json", root)), CI_TASK_MATRIX: fileURLToPath(new URL(".github/ci-task-matrix.json", root)) },
       });
       assert.equal(result.status, 0, result.stderr);
       const resultPlan = JSON.parse(result.stdout);
@@ -559,7 +561,7 @@ else process.exit(3);
       const output = path.join(directory, "output");
       writeFileSync(output, "");
       const result = spawnSync("bash", ["-c", shell], { encoding: "utf8", env: {
-        ...process.env, PATH: `${directory}:${process.env.PATH}`, TEST_TRUSTED_ROOT: root.pathname,
+        ...process.env, PATH: `${directory}:${process.env.PATH}`, TEST_TRUSTED_ROOT: fileURLToPath(root),
         RUNNER_TEMP: directory, FULL_CI: "true", PROFILE_CI: "false", FORCE_FULL_CI: "false",
         CI_INCREMENTAL_MODE: "enabled", STACK_JSON: "null", EVENT_BASE_SHA: "b".repeat(40), EVENT_HEAD_SHA: prHead, EVENT_MERGE_SHA: merge,
         TEST_GIT_REPOSITORY: repository,

@@ -8,9 +8,9 @@ import { completionContracts, heartbeatRuns, issues, nativeRunFinalizations } fr
 import type { NativeExecutionInputV1 } from "@paperclipai/paperclip-runner";
 import { createLocalDiskStorageProvider } from "../../storage/local-disk-provider.js";
 import { createStorageService } from "../../storage/service.js";
+import { buildTestRunnerDaemon } from "../../__tests__/helpers/runner-daemon.js";
 import { describeEmbeddedPostgres, nativeRestartFixture } from "../../__tests__/helpers/native-restart.js";
 import { CONTROL_PLANE_CONFORMANCE_RESULT } from "../../vendor/paperclip-runner/testing.js";
-import { defaultCapabilityRunnerdBinary } from "../../vendor/paperclip-runner/index.js";
 
 type ProviderTransport = ReturnType<NonNullable<NonNullable<Parameters<typeof import("../../vendor/paperclip-runner/index.js").createNativeSessionBackend>[1]>["codexTransportFactory"]>>;
 const { FakeCodexTransport } = await import(new URL("../../../../packages/paperclip-runner/src/drivers/codex/codex-app-server-driver.test-support.ts", import.meta.url).href) as { FakeCodexTransport: new () => ProviderTransport };
@@ -49,7 +49,11 @@ import { createReleaseIssueExecution } from "../../modules/wake-queue/applicatio
 describeEmbeddedPostgres("managed warm checkpoint ownership", () => {
   const environment = nativeRestartFixture();
   let root: string;
-  beforeAll(async () => { root = await mkdtemp(join(tmpdir(), "warm-checkpoint-owner-")); });
+  let runnerBinary: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "warm-checkpoint-owner-"));
+    runnerBinary = await buildTestRunnerDaemon();
+  }, 660_000);
   afterAll(async () => { state.storage = null; await rm(root, { recursive: true, force: true }); });
 
   it.each(["normal", "delayed", "instruction_error", "fresh_successor", "wrong_boot", "superseded_owner", "detach_during_close", "detach_during_instruction_error", "detach_during_instruction_error_and_renewal_loss"])("keeps the producing coordinator claim until the managed failed-turn close joins: %s", async scenario => {
@@ -142,7 +146,7 @@ describeEmbeddedPostgres("managed warm checkpoint ownership", () => {
         .where(eq(heartbeatRuns.id, fixture.runId));
       return executePaperclipNativeSession({ db: fixture.db, execution, runnerInstanceId: fixture.native.runnerInstanceId,
         useRunnerd: true, runnerIngressAuthorized: true,
-        runnerRemoteBinaryPath: defaultCapabilityRunnerdBinary(), runnerRemoteCodexPath: defaultCapabilityRunnerdBinary(),
+        runnerRemoteBinaryPath: runnerBinary, runnerRemoteCodexPath: runnerBinary,
         runnerExecutionTarget: { kind: "remote", transport: "sandbox", remoteCwd: root, environmentId,
           leaseId: randomUUID(), providerKey: "fixture", effectiveCapabilities: { runnerWebSocketIngress: true },
           sandboxLeaseAcquisition: { outcome: acquisition, providerLeaseId },
