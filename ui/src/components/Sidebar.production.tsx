@@ -2,15 +2,16 @@ import { isWaitingToStart } from "../lib/agent-queue-wait";
 import {
   Inbox,
   ListChecks,
-  CircleDot,
+  CircleCheck,
   Target,
-  LayoutDashboard,
+  PanelsTopLeft,
   DollarSign,
   History,
   Search,
   SquarePen,
   Network,
   Boxes,
+  Workflow,
   Repeat,
   Layers,
   GitBranch,
@@ -18,10 +19,9 @@ import {
   Settings,
   FolderOpen,
   Unplug,
-  MessagesSquare,
+  Presentation,
   GanttChartSquare,
   LayoutGrid,
-  Compass,
 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -105,9 +105,9 @@ export function Sidebar() {
   // Tasks and Inbox directly beneath it (this shell has no Chat row), and
   // Dashboard moves down into Work.
   const { enabled: responsibilitiesHome } = useResponsibilitiesEnabled();
-  const tasksItem = <SidebarNavItem to="/issues" label="Tasks" icon={CircleDot} />;
+  const tasksItem = <SidebarNavItem to="/issues" label="Tasks" icon={CircleCheck} />;
   // The classic dashboard. With Responsibilities as home that page takes the "Dashboard" name and this row is not shown.
-  const dashboardItem = <SidebarNavItem to="/dashboard" label="Dashboard" icon={LayoutDashboard} liveCount={liveRunCount} />;
+  const dashboardItem = <SidebarNavItem to="/dashboard" label="Dashboard" icon={PanelsTopLeft} liveCount={liveRunCount} />;
 
   const pluginContext = {
     companyId: selectedCompanyId,
@@ -115,7 +115,7 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="w-full h-full min-h-0 border-r border-border bg-background flex flex-col">
+    <aside className="zhimai-sidebar w-full h-full min-h-0 border-r border-border bg-background flex flex-col">
       {/* Top bar: company name, aligned with top sections and borderless.
           Search deliberately does NOT live here:
           the header's spare width goes to the workspace/organization name,
@@ -131,7 +131,7 @@ export function Sidebar() {
           <button
             onClick={() => openNewIssue()}
             data-slot="icon-button"
-            className="flex items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 pointer-coarse:py-1 text-(length:--text-compact) font-medium text-foreground/80 hover:bg-accent/50 hover:text-foreground transition-colors"
+            className="zhimai-sidebar-row flex items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 pointer-coarse:py-1 text-(length:--text-compact) font-medium text-foreground/80 hover:bg-accent/50 hover:text-foreground transition-colors"
           >
             <SquarePen className="h-4 w-4 shrink-0" />
             <span className="truncate">New Task</span>
@@ -139,7 +139,7 @@ export function Sidebar() {
           <SidebarNavItem to="/search" label="Search" icon={Search} />
           {responsibilitiesHome ? (
             <>
-              <SidebarNavItem to="/responsibilities" label="Dashboard" icon={Compass} />
+              <SidebarNavItem to="/responsibilities" label="Dashboard" icon={PanelsTopLeft} />
               {tasksItem}
             </>
           ) : dashboardItem}
@@ -165,7 +165,7 @@ export function Sidebar() {
             <SidebarNavItem to="/status" label="Status" icon={LayoutGrid} textBadge="beta" />
           ) : null}
           {conferenceRoomChatEnabled ? (
-            <SidebarNavItem to="/board-chat" label="Conference Room" icon={MessagesSquare} />
+            <SidebarNavItem to="/board-chat" label="Conference Room" icon={Presentation} />
           ) : null}
         </div>
 
@@ -174,6 +174,7 @@ export function Sidebar() {
           {showCases ? (
             <SidebarNavItem to="/cases" label="Cases" icon={Layers} textBadge="beta" />
           ) : null}
+          <SidebarNavItem to="/business-flows" label="业务流程" icon={Workflow} />
           <SidebarNavItem to="/routines" label="Routines" icon={Repeat} />
           {showGoalsLink ? (
             <SidebarNavItem to="/goals" label="Goals" icon={Target} />

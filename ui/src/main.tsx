@@ -13,6 +13,7 @@ import { ProductAnalyticsGate } from "./components/ProductAnalyticsGate";
 import { ReplayWorkContentVisibility } from "./lib/analytics/replay-work-content";
 import { CompanyProvider, useCompany } from "./context/CompanyContext";
 import { LinkPreviewProvider } from "./context/LinkPreviewContext";
+import { ZhimaiSeatsProvider } from "./context/ZhimaiSeatsProvider";
 import { LiveUpdatesProvider } from "./context/LiveUpdatesProvider";
 import { BreadcrumbProvider } from "./context/BreadcrumbContext";
 import { PanelProvider } from "./context/PanelContext";
@@ -145,6 +146,7 @@ getOrCreatePaperclipReactRoot(window, rootElement).render(
                   <MutationErrorToastBridge />
                   <PrimaryAgentProvider>
                   <LiveUpdatesProvider>
+                  <ZhimaiSeatsProvider>
                     <TooltipProvider>
                       <CompanyAwareBreadcrumbProvider>
                         <SidebarProvider>
@@ -160,6 +162,7 @@ getOrCreatePaperclipReactRoot(window, rootElement).render(
                         </SidebarProvider>
                       </CompanyAwareBreadcrumbProvider>
                     </TooltipProvider>
+                  </ZhimaiSeatsProvider>
                   </LiveUpdatesProvider>
                   </PrimaryAgentProvider>
                 </ToastProvider>

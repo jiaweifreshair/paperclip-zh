@@ -1,3 +1,5 @@
+import { useSeatActivity } from "../context/ZhimaiSeats";
+import { uiText } from "../i18n/workbench";
 import { AdapterMark } from "@/components/AdapterMark";
 import { models as claudeModels } from "@paperclipai/adapter-claude-local";
 import { models as codexModels } from "@paperclipai/adapter-codex-local";
@@ -134,6 +136,7 @@ export interface OrgChartProps {
 
 export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, matchingAgentIds, embedded = false, controlsContainer, actionsRef, enableTaskLayer = false }: OrgChartProps = {}) {
   const { selectedCompanyId } = useCompany();
+  const seatActivity = useSeatActivity();
   const { setBreadcrumbs } = useBreadcrumbs();
   const navigate = useNavigate();
   const location = useLocation();
@@ -585,6 +588,8 @@ export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, mat
         >
           {allNodes.map((node) => {
             const agent = agentMap.get(node.id);
+            const member = seatActivity.get(node.id);
+            const summary = member ? (node.leader ? member.detail : member.status + " · " + member.detail) : agent?.title || uiText(roleLabel(node.role));
             const adapterType = agent ? agentDisplayAdapterType(agent) : undefined;
             const model = composerDefaultModel(agent);
             const modelLabel = (modelLabels.get(model) ?? model.split("/").pop() ?? model)
@@ -638,10 +643,10 @@ export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, mat
                     />
                   )}
                   <div className="org-card-name truncate font-medium text-foreground" title={node.name}>{node.name}</div>
-                  <div className="org-card-title line-clamp-2 text-muted-foreground" title={agent?.title || roleLabel(node.role)}>
-                    {agent?.title || roleLabel(node.role)}
+                  <div className="org-card-title line-clamp-2 text-muted-foreground" title={summary}>
+                    {summary}
                   </div>
-                  {node.leader && <div className="org-card-status truncate text-muted-foreground">{statusLabel}</div>}
+                  {node.leader && <div className="org-card-status truncate text-muted-foreground">{member?.status ?? uiText(statusLabel)}</div>}
                 </div>
                 <div className="org-card-character flex min-h-0 items-center justify-center">
                   {node.leader ? (

@@ -1,3 +1,4 @@
+import { currentLanguage, uiText } from "../i18n/workbench";
 import { AgentIdentity } from "@/components/AgentIdentity";
 import { memo, useMemo } from "react";
 import { Link } from "@/lib/router";
@@ -131,11 +132,11 @@ export function ActiveAgentsPanel({
   return (
     <div>
       <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-        {title}
+        {uiText(title)}
       </h3>
       {runs.length === 0 ? (
         <div className="rounded-xl border border-border p-4">
-          <p className="text-sm text-muted-foreground">{emptyMessage}</p>
+          <p className="text-sm text-muted-foreground">{uiText(emptyMessage)}</p>
         </div>
       ) : (
         <div className={cn("grid grid-cols-1 items-start gap-2 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4", gridClassName)}>
@@ -158,8 +159,8 @@ export function ActiveAgentsPanel({
         <div className="mt-3 flex justify-end text-xs text-muted-foreground">
           <Link to="/dashboard/live" className="hover:text-foreground hover:underline">
             {hiddenRunCount > 0
-              ? `${hiddenRunCount} more active/recent run${hiddenRunCount === 1 ? "" : "s"}`
-              : "View all runs"}
+              ? currentLanguage() === "zh-CN" ? `另有 ${hiddenRunCount} 条运行记录` : `${hiddenRunCount} more active/recent run${hiddenRunCount === 1 ? "" : "s"}`
+              : uiText("View all runs")}
           </Link>
         </div>
       )}
@@ -186,9 +187,9 @@ export const AgentRunCard = memo(function AgentRunCard({
   issueLoadFailed?: boolean;
   className?: string;
 }) {
-  const statusLabel = runStatusLabels[run.status] ?? run.status.replace(/[_-]/g, " ");
+  const statusLabel = uiText(runStatusLabels[run.status] ?? run.status.replace(/[_-]/g, " "));
   const runUrl = `/agents/${run.agentId}/runs/${run.id}`;
-  const timestamp = run.finishedAt
+  const timestamp = currentLanguage() === "zh-CN" ? statusLabel + " · " + relativeTime(run.finishedAt ?? run.startedAt ?? run.createdAt) : run.finishedAt
     ? `Finished ${relativeTime(run.finishedAt)}`
     : run.startedAt ? `Started ${relativeTime(run.startedAt)}` : `Queued ${relativeTime(run.createdAt)}`;
   const taskStatus = issue?.status === "in_review" && issue.externalConversationState === "waiting" ? "idle" : issue?.status ?? "backlog";
@@ -235,7 +236,7 @@ export const AgentRunCard = memo(function AgentRunCard({
         ) : (
           <Link to={runUrl} className="flex items-center gap-1.5 rounded-lg border border-border/60 bg-background/60 px-2.5 py-2 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <Clock3 className="size-4 shrink-0" aria-hidden />
-            <span className="truncate">{run.invocationSource === "timer" ? "Scheduled heartbeat" : "No linked task"}</span>
+            <span className="truncate">{uiText(run.invocationSource === "timer" ? "Scheduled heartbeat" : "No linked task")}</span>
           </Link>
         )}
         <time

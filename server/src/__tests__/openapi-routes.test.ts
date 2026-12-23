@@ -17,6 +17,8 @@ const apiPrefixes: Record<string, string> = {
   "cases.ts": "/api",
   "case-handoffs.ts": "/api",
   "workflows.ts": "/api",
+  "business-flows.ts": "/api",
+  "business-flow-activity.ts": "/api",
   "smoke-lab.ts": "/api",
   "access.ts": "/api",
   "activity.ts": "/api",
@@ -145,6 +147,9 @@ const HTTP_METHODS = new Set([
 const explicitOpenApiCoverageExclusions = new Set<string>();
 
 const explicitOpenApiOperationCoverageExclusions = new Set([
+  // Single-use loopback callback. Only the paired knowledge service can claim
+  // an outstanding ticket. This is not a callable board or agent operation.
+  "GET /api/companies/{companyId}/business-flows/activity-context",
   // Exact Cloud-control signed action; ordinary board/agent credentials cannot invoke it.
   "POST /api/instance/connector-events/wake",
   "POST /api/instance/ephemeral-enrollment/prepare",

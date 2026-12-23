@@ -1,3 +1,4 @@
+import { ZhimaiColleague } from "./icons/zhimai-colleague";
 import { CoordinatorSidebar } from "./CoordinatorSidebar";
 import { isWaitingToStart } from "../lib/agent-queue-wait";
 import { useCoordinatorWorkspaceEnabled } from "@/hooks/useCoordinatorWorkspaceEnabled";
@@ -6,13 +7,14 @@ import {
   ListChecks,
   CircleCheck,
   Target,
-  LayoutDashboard,
+  PanelsTopLeft,
   DollarSign,
   History,
   Search,
   SquarePen,
   Network,
   Boxes,
+  Workflow,
   Repeat,
   Layers,
   GitBranch,
@@ -21,11 +23,9 @@ import {
   FolderOpen,
   Unplug,
   MessagesSquare,
-  MessageCircle,
+  Presentation,
   GanttChartSquare,
   LayoutGrid,
-  Users,
-  Compass,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -125,7 +125,7 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
   // Work. Hidden until the flag is known (no-flash, same as above).
   const { enabled: responsibilitiesHome } = useResponsibilitiesEnabled();
 
-  const chatItem = <SidebarNavItem to="/chats" label="Chat" icon={MessageCircle} badge={unreadChatCount} badgeLabel="unread chats" />;
+  const chatItem = <SidebarNavItem to="/chats" label="Chat" icon={MessagesSquare} badge={unreadChatCount} badgeLabel="unread chats" />;
   // Combined Inbox + Task List: Inbox is a view inside Tasks, so the
   // unread/failed-run badge rides on Tasks.
   const tasksItem = combinedInboxTasks ? (
@@ -153,7 +153,7 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
     />
   ) : null;
   // The classic dashboard. With Responsibilities as home that page takes the "Dashboard" name and this row is not shown.
-  const dashboardItem = <SidebarNavItem to="/dashboard" label="Dashboard" icon={LayoutDashboard} liveCount={liveRunCount} />;
+  const dashboardItem = <SidebarNavItem to="/dashboard" label="Dashboard" icon={PanelsTopLeft} liveCount={liveRunCount} />;
 
   const pluginContext = {
     companyId: selectedCompanyId,
@@ -163,7 +163,7 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
   return (
     <aside
       className={cn(
-        "w-full h-full min-h-0 flex flex-col",
+        "zhimai-sidebar w-full h-full min-h-0 flex flex-col",
         streamlinedUiEnabled
           ? primarySidebarStyles.surface
           : "border-r border-border bg-background",
@@ -184,7 +184,7 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
           <button
             onClick={() => openNewIssue()}
             data-slot="icon-button"
-            className="flex items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 pointer-coarse:py-1 text-(length:--text-compact) font-medium text-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            className="zhimai-sidebar-row flex items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 pointer-coarse:py-1 text-(length:--text-compact) font-medium text-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
           >
             <SquarePen className="h-4 w-4 shrink-0" />
             <span className="truncate">New Task</span>
@@ -192,7 +192,7 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
           <SidebarNavItem to="/search" label="Search" icon={Search} />
           {responsibilitiesHome ? (
             <>
-              <SidebarNavItem to="/responsibilities" label="Dashboard" icon={Compass} />
+              <SidebarNavItem to="/responsibilities" label="Dashboard" icon={PanelsTopLeft} />
               {agentChatEnabled ? chatItem : null}
               {tasksItem}
               {inboxItem}
@@ -217,7 +217,7 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
             <SidebarNavItem to="/status" label="Status" icon={LayoutGrid} textBadge="beta" />
           ) : null}
           {conferenceRoomChatEnabled ? (
-            <SidebarNavItem to="/board-chat" label="Conference Room" icon={MessagesSquare} />
+            <SidebarNavItem to="/board-chat" label="Conference Room" icon={Presentation} />
           ) : null}
         </div>
 
@@ -237,6 +237,7 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
               <SidebarStarredProjects />
             </>
           ) : null}
+          <SidebarNavItem to="/business-flows" label="业务流程" icon={Workflow} />
           <SidebarNavItem to="/routines" label="Routines" icon={Repeat} />
           <SidebarNavItem to="/artifacts" label="Artifacts" icon={Package} />
           {showCases ? (
@@ -274,7 +275,7 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
             label="Org"
             collapsible={{ open: organizationOpen, onOpenChange: setOrganizationOpen }}
           >
-            <SidebarNavItem to="/agents" label="Agents" icon={Users} />
+            <SidebarNavItem to="/agents" label="Agents" icon={ZhimaiColleague} />
             <SidebarNavItem to="/skills" label="Skills" icon={Boxes} />
             <SidebarNavItem to="/apps" label="Plugins" icon={Unplug} />
             <SidebarNavItem to="/activity" label="Audit" icon={History} />

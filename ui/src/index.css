@@ -154,7 +154,7 @@
 }
 
 @theme inline {
-  --font-sans: "InterVariable", "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "InterVariable", system-ui, sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -208,6 +208,89 @@
   --font-mono: var(--font-paper-mono);
 }
 
+/* Keep the board and its portals on the desktop workspace palette. The
+   short color names follow Desktop's organization/workbench.css. */
+:root {
+  --c-ink: #322f2d;
+  --c-sub: #69635e;
+  --c-paper: #fffdfa;
+  --c-rule: #e9e5df;
+  --c-blue: #3349c7;
+  --c-select: #e9e8f9;
+  --c-surface: #fff;
+  --c-green: #257052;
+  --c-desk: #faf8f5;
+  --c-control: #e2dfda;
+  --c-action: #1c1a17;
+  --c-danger: #b91c1c;
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --c-hover: rgb(28 26 23 / 4%);
+  --workspace-tracking: -0.005em;
+  --workspace-leading: 1.45;
+  --workspace-icon-stroke: 1.8;
+  --workspace-menu-icon-stroke: 1.75;
+  --workspace-menu-weight: 450;
+  --workspace-menu-active-weight: 500;
+  --workspace-menu-leading: 1.35;
+  --workspace-control-radius: calc(var(--spacing) * 2.5);
+  --workspace-button-height: calc(var(--spacing) * 9);
+  --workspace-small-button-height: calc(var(--spacing) * 8);
+  --workspace-menu-gutter: calc(var(--spacing) * 2.5);
+  --workspace-menu-padding: calc(var(--spacing) * 2.25);
+  --workspace-menu-height: calc(var(--spacing) * 8.5);
+}
+.dark {
+  --c-ink: #f5eee5;
+  --c-sub: #b9b1aa;
+  --c-paper: #201f23;
+  --c-rule: #3e3b41;
+  --c-blue: #a0adff;
+  --c-select: #343b61;
+  --c-surface: #2e2b31;
+  --c-green: #9cdcc2;
+  --c-desk: #141312;
+  --c-control: #504c53;
+  --c-action: #f2f0ec;
+  --c-danger: #ef6252;
+  --destructive: oklch(0.637 0.237 25.331);
+  --destructive-foreground: oklch(0.985 0 0);
+  --c-hover: rgb(255 255 255 / 5%);
+}
+:root, .dark {
+  --background: var(--c-paper);
+  --background-alt: var(--c-surface);
+  --foreground: var(--c-ink);
+  --card: var(--c-surface);
+  --card-foreground: var(--c-ink);
+  --popover: var(--c-surface);
+  --popover-foreground: var(--c-ink);
+  --primary: var(--c-action);
+  --primary-foreground: var(--c-paper);
+  --collection-filter-active: var(--c-blue);
+  --collection-filter-badge: var(--organization-mark-background);
+  --collection-filter-badge-foreground: var(--organization-mark-ink);
+  --secondary: color-mix(in srgb, var(--c-ink) 7%, var(--c-paper));
+  --secondary-foreground: var(--c-ink);
+  --muted: color-mix(in srgb, var(--c-ink) 5%, var(--c-paper));
+  --muted-highlight: var(--secondary);
+  --muted-foreground: var(--c-sub);
+  --accent: var(--muted);
+  --accent-foreground: var(--c-ink);
+  --border: var(--c-rule);
+  --input: var(--c-control);
+  --ring: var(--c-blue);
+  --sidebar: var(--c-desk);
+  --primary-sidebar-background: var(--c-desk);
+  --sidebar-foreground: var(--c-ink);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--c-select);
+  --sidebar-accent-foreground: var(--c-blue);
+  --sidebar-border: var(--c-rule);
+  --sidebar-ring: var(--ring);
+}
+
 :root {
   --breadcrumb-parent-max-width: 40%;
   color-scheme: light;
@@ -225,30 +308,6 @@
   --composer-effort-press-scale: 1.16;
   --composer-effort-halo: 0 0 0 calc(var(--spacing) * 1.5) color-mix(in oklab, var(--tc-mode-ask) 14%, transparent);
   --radius: 0.5rem;
-  --background: oklch(1 0 0);
-  --background-alt: var(--muted);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --collection-filter-active: var(--color-blue-600);
-  --collection-filter-badge: var(--color-blue-600);
-  --collection-filter-badge-foreground: var(--color-white);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-highlight: var(--muted);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
   --focus-ring-stroke-width: 1px;
   --focus-ring-halo-width: 3px;
   --focus-ring-halo: color-mix(in srgb, var(--ring) 20%, transparent);
@@ -262,15 +321,6 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.985 0 0);
-  --primary-sidebar-background: color-mix(in srgb, var(--border) 50%, var(--background));
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.88 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
   --chip-match-title-bg: oklch(0.97 0.02 265);
   --chip-match-title-fg: oklch(0.4 0.13 265);
   --chip-match-title-border: oklch(0.85 0.05 265);
@@ -564,6 +614,9 @@
   --organization-popover-company-row-height: 44px;
   --organization-popover-action-row-height: 38px;
   --organization-popover-avatar-size: 30px;
+  --organization-mark-background: #253dee;
+  --organization-mark-ink: #fffaf5;
+  --organization-mark-accent: #ffd95b;
   --organization-popover-row-gap: 9px;
   --organization-popover-name-line-height: 17px;
   --organization-popover-prefix-line-height: 13px;
@@ -677,8 +730,6 @@
 }
 
 .dark {
-  --background: oklch(0.205 0 0);
-  --foreground: oklch(0.985 0 0);
   --artifact-shadow-sheet: drop-shadow(0 3.406px 10px rgba(26, 26, 26, 0.18));
   --artifact-shadow-print: 0 3.406px 20px rgba(26, 26, 26, 0.18);
   --artifact-tile-hover: #202020;
@@ -687,31 +738,11 @@
   --artifact-row: #262626;
   --artifact-row-hover: #2c2c2c;
   --side-panel-bg: var(--background);
-  --side-panel-fg: oklch(0.985 0 0);
+  --side-panel-fg: var(--foreground);
   --streamlined-task-detail-bg: var(--background);
   --side-panel-streamlined-tab-hover-bg: var(--side-panel-tab-hover-bg);
   --side-panel-streamlined-tab-active-bg: color-mix(in oklab, color-mix(in oklab, var(--accent) 92%, var(--background)) 97%, var(--foreground) 3%);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --collection-filter-active: var(--color-blue-400);
   --bubble-agent: oklch(0.185 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-highlight: #333333; /* Paper: --dark-color-muted-highlight. */
-  --background-alt: oklch(0.145 0 0); /* Paper: --dark-color-background-alt. */
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.637 0.237 25.331); /* Gallery feedback round 1: user preferred master's original dark destructive red over the preset's softer 0.704 0.191 22.216. */
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
   --scrollbar-thumb: oklch(0.4 0 0);
   --scrollbar-thumb-hover: oklch(0.5 0 0);
   --chart-1: oklch(0.87 0 0);
@@ -719,15 +750,6 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --primary-sidebar-background: var(--muted);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.32 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
   --chip-match-title-bg: oklch(0.27 0.04 265 / 0.5);
   --chip-match-title-fg: oklch(0.78 0.10 265);
   --chip-match-title-border: oklch(0.4 0.06 265);
@@ -843,6 +865,9 @@
   body {
     @apply antialiased bg-background text-foreground;
     font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    line-height: var(--workspace-leading);
+    letter-spacing: var(--workspace-tracking);
     height: 100%;
     overflow: hidden;
   }
@@ -850,6 +875,10 @@
   h2,
   h3 {
     text-wrap: balance;
+  }
+  /* Leave intentional strokes, brand artwork and status glyphs alone. */
+  .lucide[stroke-width="2"] {
+    stroke-width: var(--workspace-icon-stroke);
   }
   /* Prevent double-tap-to-zoom on interactive elements for mobile */
   a,
@@ -1590,6 +1619,26 @@ html:has(.paperclip-app-shell[data-keyboard-open="true"] [data-classic-task-shel
   transition-duration: var(--motion-side-panel-tab);
   transition-timing-function: var(--motion-ease-standard);
 }
+/* Match the desktop control defaults. Explicitly shaped controls (such as
+   round icon buttons) and touch hit targets keep their own geometry. */
+:where([data-slot="button"], [data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]).rounded-md {
+  border-radius: var(--workspace-control-radius);
+}
+:where([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]).bg-transparent.border-input {
+  background-color: var(--c-surface);
+}
+:where([data-slot="button"][data-variant="outline"].bg-background):not(:hover, :active) {
+  background-color: var(--c-surface);
+}
+@media (pointer: fine) {
+  :where([data-slot="button"][data-size="default"]).h-10 {
+    height: var(--workspace-button-height);
+  }
+  :where([data-slot="button"][data-size="sm"]).h-9 {
+    height: var(--workspace-small-button-height);
+  }
+}
+
 /* Sidebar actions cover the trailing live label without moving row content,
    fading into the row surface like the task-detail tab close control. */
 .primary-sidebar-surface {
@@ -3094,7 +3143,7 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
   --hex-737373: #737373; /* ActivityCharts.tsx — run activity 'other' segment tint. */
   --project-none: #64748b; /* Semantic rename of --hex-64748b (DECISION-SHEET.md A3, value unchanged). 'No project assigned' muted-slate fallback (TOKEN-AUDIT.md 1.3) across Routines/MarkdownEditor/RoutineRunVariablesDialog/RoutineList/IssueColumns/editable-sections; also ActivityCharts.tsx status 'backlog'. */
   --project-seed: #6366f1; /* Semantic rename of --hex-6366f1 (DECISION-SHEET.md A3, value unchanged). Project-color-fallback indigo seed default (ProjectDetail/IssueProperties/NewIssueDialog) — new-project-color-picker-seed family per TOKEN-AUDIT.md 1.3. */
-  --liveness-blue: #2563eb; /* DECISION-SHEET.md A6: IssueChatThread.tsx human-message 'liveness blue' bubble (PAP-95 rev 5). Same value as --status-task-in_progress by coincidence, decoupled on purpose so a future status-hue change doesn't drag the chat bubble along. */
+  --liveness-blue: var(--organization-mark-background);
   --app-logo-tile-1: #ff4f00;
   --app-logo-tile-2: #24292f;
   --app-logo-tile-3: #4a154b;
@@ -3145,7 +3194,7 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
      line-height (text-(length:--x) set font-size only) — intentional,
      reviewed on the post-preset contact sheet. */
   --text-nano: 10px;
-  --text-micro: 11px;
+  --text-micro: var(--text-xs);
   --text-compact: 13px;
   /* The onboarding arc's question. A quarter larger than the 36px it was, so
      the step's one question carries the screen it is alone on. Off Tailwind's
@@ -5294,8 +5343,7 @@ html:has(.design-proposal-theme) .design-navigation-group-label {
   }
 }
 
-/* Coordinator workspace: the approved Precision palette with Editorial
-   reading rhythm. This scope leaves the classic interface and its tokens intact. */
+/* Coordinator layout shares the board colors with out-of-tree dialogs. */
 .coordinator-workspace {
   --coordinator-body-size: var(--text-sm);
   --coordinator-body-leading: var(--text-sm--line-height);
@@ -5303,20 +5351,8 @@ html:has(.design-proposal-theme) .design-navigation-group-label {
   --coordinator-card-inset: calc(var(--spacing) * 7);
   --coordinator-card-shadow: 0 5px 22px #00000008;
   --coordinator-composer-shadow: 0 8px 30px #0000000a;
-  --background: #fafafa;
   --task-list-surface: var(--background);
   --task-list-edge-fade-surface: var(--task-list-surface);
-  --foreground: #262626;
-  --card: #ffffff;
-  --card-foreground: var(--foreground);
-  --sidebar: #f1f1f1;
-  --sidebar-accent: #e3e3e3;
-  --sidebar-accent-foreground: #202020;
-  --border: #dedede;
-  --muted: #eeeeee;
-  --muted-foreground: #6d6d6d;
-  --accent: #ebebeb;
-  --accent-foreground: var(--foreground);
   --bubble-human-bg: var(--liveness-blue);
   --bubble-human-fg: var(--color-white);
   --streamlined-task-detail-bg: var(--background);
@@ -5326,17 +5362,6 @@ html:has(.design-proposal-theme) .design-navigation-group-label {
   font-family: var(--font-sans);
 }
 .dark .coordinator-workspace {
-  --background: #191919;
-  --foreground: #ecece8;
-  --card: #222222;
-  --sidebar: #202020;
-  --sidebar-accent: #343432;
-  --sidebar-accent-foreground: #f1f1ed;
-  --border: #3a3a38;
-  --muted: #2a2a28;
-  --muted-foreground: #a5a5a0;
-  --accent: #30302e;
-  --bubble-human-bg: var(--liveness-blue);
   --coordinator-card-shadow: 0 5px 22px #00000020;
   --coordinator-composer-shadow: 0 8px 30px #00000026;
 }
@@ -5354,11 +5379,54 @@ html.dark .coordinator-workspace [data-sidebar-account] { background: var(--prim
   --font-weight-medium: var(--font-weight-normal);
   --font-mono: var(--font-paper-mono);
 }
-html:not(.dark) .coordinator-sidebar {
+/* The company picker has a 16px inset. Keep its avatar aligned with the
+   16px navigation glyphs on both sidebar implementations. */
+.coordinator-sidebar,
+.zhimai-sidebar {
   --design-sidebar-surface: var(--primary-sidebar-background);
-  --design-sidebar-item-foreground: color-mix(in oklab, var(--foreground) 80%, transparent);
-  --design-sidebar-item-highlight: var(--sidebar-accent);
-  --design-sidebar-item-active-foreground: var(--sidebar-accent-foreground);
+  --design-sidebar-item-foreground: var(--sidebar-foreground);
+  --design-sidebar-item-highlight: var(--c-hover);
+  --design-sidebar-item-active-foreground: var(--sidebar-foreground);
+  --design-sidebar-item-height: var(--workspace-menu-height);
+  --design-sidebar-inset: calc(var(--workspace-menu-gutter) - var(--spacing) * 2);
+  background-color: var(--primary-sidebar-background);
+}
+.zhimai-sidebar > :is(nav, div:first-child) {
+  padding-inline: var(--design-sidebar-inset);
+}
+:is(.coordinator-sidebar, .zhimai-sidebar) :is(.zhimai-sidebar-row, .design-sidebar-new-task, .design-sidebar-item) {
+  min-height: var(--workspace-menu-height);
+  padding-block: var(--spacing);
+  padding-inline-start: var(--workspace-menu-padding);
+  font-size: var(--text-sm);
+  font-weight: var(--workspace-menu-weight);
+  line-height: var(--workspace-menu-leading);
+  color: var(--sidebar-foreground);
+}
+:is(.coordinator-sidebar, .zhimai-sidebar) :is(.zhimai-sidebar-row, .design-sidebar-new-task, .design-sidebar-item):hover {
+  background-color: var(--c-hover);
+  color: var(--sidebar-foreground);
+}
+:is(.coordinator-sidebar, .zhimai-sidebar) :is(.zhimai-sidebar-row, .design-sidebar-item):is([aria-current="page"], .bg-sidebar-accent) {
+  background-color: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+  font-weight: var(--workspace-menu-active-weight);
+}
+:is(.coordinator-sidebar, .zhimai-sidebar) :is([data-slot="sidebar-nav-icon"], .design-sidebar-new-task, .zhimai-sidebar-row) > .lucide {
+  stroke-width: var(--workspace-menu-icon-stroke);
+  color: var(--muted-foreground);
+}
+:is(.coordinator-sidebar, .zhimai-sidebar) :is([aria-current="page"], .bg-sidebar-accent) [data-slot="sidebar-nav-icon"] > .lucide {
+  color: currentColor;
+}
+@media (max-height: 820px) and (pointer: fine) {
+  :root { --workspace-menu-height: calc(var(--spacing) * 7.5); }
+}
+@media (max-height: 700px) and (pointer: fine) {
+  :root { --workspace-menu-height: calc(var(--spacing) * 7); }
+}
+@media (pointer: coarse) {
+  :root { --workspace-menu-height: calc(var(--spacing) * 11); }
 }
 .coordinator-workspace [data-conversation-text] { font-size: var(--coordinator-body-size); line-height: var(--coordinator-body-leading); }
 .coordinator-workspace [data-conversation-text="progress"] { font-size: var(--text-sm); line-height: var(--text-sm--line-height); }

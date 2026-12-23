@@ -1,14 +1,14 @@
 {
   "id": "/",
-  "name": "Paperclip",
-  "short_name": "Paperclip",
-  "description": "AI-powered project management and agent coordination platform",
+  "name": "智脉管理端",
+  "short_name": "智脉",
+  "description": "管理 AI 同事、任务和组织协作",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#18181b",
-  "background_color": "#18181b",
+  "theme_color": "#201f23",
+  "background_color": "#201f23",
   "icons": [
     {
       "src": "/android-chrome-192x192.png",

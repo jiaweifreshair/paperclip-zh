@@ -21,7 +21,8 @@ describe("bundled UI font assets", () => {
       expect(css).toContain(`url("/fonts/${fileName}")`);
     }
 
-    expect(css).toContain('--font-sans: "InterVariable"');
+    const stack = css.match(/--font-sans:\s*([^;]+)/)?.[1];
+    expect(stack).toMatch(/^-apple-system, BlinkMacSystemFont, .*"PingFang SC", "Microsoft YaHei", "InterVariable"/);
   });
 
   it("includes redistribution notice text for the bundled Inter files", () => {

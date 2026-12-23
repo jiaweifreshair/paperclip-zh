@@ -28,6 +28,8 @@ import { timeAgo } from "../lib/timeAgo";
 import { cn, formatCents } from "../lib/utils";
 import { SHOW_TASK_PRIORITY_UI } from "../lib/ui-flags";
 import { Bot, CircleDot, DollarSign, ShieldCheck, LayoutDashboard, PauseCircle } from "lucide-react";
+import { useZhimaiWork } from "../context/ZhimaiSeats";
+import { ZhimaiCrewBoard } from "../components/ZhimaiCrewBoard";
 import { ActiveAgentsPanel } from "../components/ActiveAgentsPanel";
 import { ChartCard, RunActivityChart, PriorityChart, IssueStatusChart, SuccessRateChart } from "../components/ActivityCharts";
 import { PageSkeleton } from "../components/PageSkeleton";
@@ -102,6 +104,7 @@ export function derivePausedAgentBanner(agents: Agent[] | undefined): PausedAgen
 
 export function Dashboard() {
   const designSandbox = useDesignSandbox();
+  const crew = useZhimaiWork();
   const { selectedCompanyId, companies } = useCompany();
   const { openOnboarding } = useDialogActions();
   const { setBreadcrumbs } = useBreadcrumbs();
@@ -394,7 +397,8 @@ export function Dashboard() {
         </div>
       )}
 
-      <ActiveAgentsPanel companyId={selectedCompanyId!} dedupeLinkedTasks />
+      <ZhimaiCrewBoard companyId={selectedCompanyId} issues={issues} />
+      {!crew?.seats.length && <ActiveAgentsPanel companyId={selectedCompanyId!} dedupeLinkedTasks />}
 
       {data && (
         <>
@@ -422,7 +426,7 @@ export function Dashboard() {
               appearance={designSandbox ? "card" : "plain"}
               icon={Bot}
               value={data.agents.active + data.agents.running + data.agents.paused + data.agents.error}
-              label="Agents Enabled"
+              label={crew?.seats.length ? "组织同事总数" : "Agents Enabled"}
               to="/agents"
               description={
                 <span>

@@ -80,7 +80,7 @@ export function buildDocumentTitle(breadcrumbs: Breadcrumb[], companyName?: stri
         : breadcrumb.label;
     });
   const companyPart = companyName?.trim() ? [companyName.trim()] : [];
-  const parts = [...pageParts, ...companyPart, "Paperclip"];
+  const parts = [...pageParts, ...companyPart, "智脉管理端"];
   return parts.join(" • ");
 }
 

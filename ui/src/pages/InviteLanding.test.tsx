@@ -98,20 +98,6 @@ describe("InviteLandingPage", () => {
     localStorage.clear();
     container = document.createElement("div");
     document.body.appendChild(container);
-    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
-      configurable: true,
-      value: vi.fn(() => ({
-        fillStyle: "",
-        fillRect: vi.fn(),
-        beginPath: vi.fn(),
-        arc: vi.fn(),
-        fill: vi.fn(),
-      })),
-    });
-    Object.defineProperty(HTMLCanvasElement.prototype, "toDataURL", {
-      configurable: true,
-      value: vi.fn(() => "data:image/png;base64,stub"),
-    });
 
     getInviteMock.mockResolvedValue({
       id: "invite-1",
@@ -1059,7 +1045,7 @@ describe("InviteLandingPage", () => {
     });
   });
 
-  it("falls back to the generated company icon when the invite logo fails to load", async () => {
+  it("falls back to the workspace mark when the invite logo fails to load", async () => {
     const root = createRoot(container);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -1080,7 +1066,7 @@ describe("InviteLandingPage", () => {
     await flushReact();
 
     expect(container.querySelector('img[alt="Acme Robotics logo"]')).toBeNull();
-    expect(container.querySelector('img[aria-hidden="true"]')).not.toBeNull();
+    expect(container.querySelector('svg[data-slot="organization-mark"][aria-hidden="true"]')).not.toBeNull();
 
     await act(async () => {
       root.unmount();

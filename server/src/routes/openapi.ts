@@ -1,3 +1,4 @@
+import { installSchema as businessInstall, policySchema as businessPolicy } from "../services/business-flow-schemas.js";
 import { createAgentSetupProgressSchema, setAgentSetupChecklistSchema, updateAgentSetupItemSchema, finishAgentSetupSchema } from "@paperclipai/shared";
 import {
   agentIdentityPolicySchema,
@@ -14431,6 +14432,24 @@ for (const [method, path, body, summary] of [
   request: { params: path.includes("{companyId}") ? z.object({ companyId: z.string().uuid() }) : z.object({ id: z.string().uuid() }),
     ...(body ? { body: jsonBody(body) } : {}), ...(method === "get" ? { query: path.includes("{companyId}") ? listWorkflowsSchema : readWorkflowQuerySchema } : {}) },
   responses: { [method === "post" ? 201 : 200]: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict } });
+
+for (const [method, path, body, summary] of [
+  ["get", "/api/companies/{companyId}/business-flows", undefined, "List published company plans and their assigned positions"],
+  ["get", "/api/companies/{companyId}/business-flows/activity", undefined, "Read verified work and handoff receipts without business content"],
+  ["get", "/api/companies/{companyId}/business-flows/open-work", undefined, "Count open assignments or list one position's open work"],
+  ["post", "/api/companies/{companyId}/business-flows/install", businessInstall, "Install a versioned set of business plans"],
+  ["patch", "/api/companies/{companyId}/business-flows/{id}", businessPolicy, "Update a business plan policy at a known revision"],
+] as const) registry.registerPath({
+  method, path, tags: ["Workflows"], summary,
+  description: "Local trusted board only. Operations other than listing require a configured local knowledge service. Activity is scoped to the paired company and its authorized positions.",
+  request: {
+    params: path.endsWith("/{id}") ? z.object({ companyId: z.string().uuid(), id: z.string().uuid() }) : z.object({ companyId: z.string().uuid() }),
+    ...(path.endsWith("/open-work") ? { query: z.object({ agentId: z.string().uuid().optional() }) } : {}),
+    ...(body ? { body: jsonBody(body) } : {}),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict,
+    422: r.unprocessable, 502: { description: "Knowledge service or receipt verification unavailable" } },
+});
 
 for (const [method, path, body] of experimentalApiPaths) {
   const query = experimentalApiQueries[`${method.toUpperCase()} ${path}`];

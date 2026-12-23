@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObj
 import { resolveAgentAppearance, type CharacterState } from "@paperclipai/shared";
 import { parseCssTimeMs } from "@/components/task-chat/motion-tokens";
 import { cn } from "@/lib/utils";
+import { useZhimaiSeat } from "@/context/ZhimaiSeats";
+import { hasZhimaiPortrait } from "./ZhimaiPortrait";
 import { characterSlot, orgChartCharacterSlots } from "@/lib/agent-character-slot";
 import { AgentAvatar, avatarSizeClasses, type AgentAvatarProps } from "./AgentAvatar";
 import type { createCharacter } from "@paperclipai/shared/cliplab/runtime";
@@ -16,7 +18,6 @@ function loadCharacterModules() {
 }
 export interface AgentCharacterProps extends Omit<AgentAvatarProps, "pose"> {
   state?: CharacterState;
-  motion?: "auto" | "still";
   transitionStates?: boolean;
   trackingRegion?: RefObject<HTMLElement | null>;
   trackingScope?: "region" | "page";
@@ -25,7 +26,23 @@ export interface AgentCharacterProps extends Omit<AgentAvatarProps, "pose"> {
   /** Org leadership cards may animate together, within a bounded canvas budget. */
   animationGroup?: "hero" | "org-chart";
 }
-export function AgentCharacter({ agent, appearance, size = 256, state = "idle", muted = false, motion = "auto", transitionStates = false, trackingRegion, trackingScope = "region", followCursor = true, followRotation = true, animationGroup = "hero", className, label, name }: AgentCharacterProps) {
+export function AgentCharacter(props: AgentCharacterProps) {
+  const seat = useZhimaiSeat(props.agent?.id);
+  if (seat && hasZhimaiPortrait(seat.role)) {
+    // A bound role uses its desktop sprite (or uploaded avatar) without
+    // acquiring a WebGL slot or layering a character over the portrait.
+    const { agent, appearance, size = 256, name, state, muted, className, label, motion } = props;
+    return (
+      <AgentAvatar
+        agent={agent} appearance={appearance} size={size} name={name} pose={state} muted={muted}
+        className={className} label={label} motion={state === "rest" ? "still" : motion}
+      />
+    );
+  }
+  return <CanvasCharacter {...props} />;
+}
+
+function CanvasCharacter({ agent, appearance, size = 256, state = "idle", muted = false, motion = "auto", transitionStates = false, trackingRegion, trackingScope = "region", followCursor = true, followRotation = true, animationGroup = "hero", className, label, name }: AgentCharacterProps) {
   const identity = useMemo(() => resolveAgentAppearance(appearance ?? agent?.appearance, agent?.id), [appearance, agent?.appearance, agent?.id]);
   const root = useRef<HTMLSpanElement>(null), host = useRef<HTMLSpanElement>(null), player = useRef<Player | null>(null);
   const slotId = useRef(Symbol("agent-character"));

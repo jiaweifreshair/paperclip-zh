@@ -1,3 +1,5 @@
+import { useSeatActivity } from "../context/ZhimaiSeats";
+import { uiText } from "../i18n/workbench";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import { Link, useNavigate } from "@/lib/router";
@@ -176,6 +178,7 @@ const defaultDotColor = "var(--hex-a3a3a3)";
 
 export function OrgChart() {
   const { selectedCompanyId } = useCompany();
+  const seatActivity = useSeatActivity();
   const { setBreadcrumbs } = useBreadcrumbs();
   const navigate = useNavigate();
   // Import is floored server-side on cloud-managed instances (403 cloud_managed), so the
@@ -615,7 +618,7 @@ export function OrgChart() {
                   {/* Agent icon + status dot */}
                   <div className="relative shrink-0">
                     <div className="w-9 h-9 rounded-full bg-muted flex items-center justify-center">
-                      <AgentAvatar agent={agent} size={16} className="h-4.5 w-4.5 text-foreground/70"/>
+                      <AgentAvatar agent={agent ?? { id: node.id, name: node.name }} size={32} />
                     </div>
                     <span
                       className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card"
@@ -628,11 +631,11 @@ export function OrgChart() {
                       {node.name}
                     </span>
                     <span className="text-(length:--text-micro) text-muted-foreground leading-tight mt-0.5">
-                      {agent?.title ?? roleLabel(node.role)}
+                      {seatActivity.get(node.id)?.status ?? agent?.title ?? uiText(roleLabel(node.role))}
                     </span>
                     {agent && (
                       <span className="text-(length:--text-nano) text-muted-foreground/60 font-mono leading-tight mt-1">
-                        {getAdapterLabel(agent.adapterType)}
+                        {seatActivity.get(node.id)?.detail ?? uiText(getAdapterLabel(agent.adapterType))}
                       </span>
                     )}
                     {agent && agent.capabilities && (

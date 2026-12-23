@@ -1,3 +1,4 @@
+import { uiText } from "../i18n/workbench";
 import type { DashboardRunActivityDay, HeartbeatRun } from "@paperclipai/shared";
 
 /* ---- Utilities ---- */
@@ -20,9 +21,9 @@ function emptyRunDay(date: string): DashboardRunActivityDay {
 }
 
 const runSegmentColors = {
-  succeeded: "var(--status-task-icon-done)",
+  succeeded: "var(--c-green)",
   recovered: "var(--status-task-todo)",
-  failed: "var(--status-task-icon-blocked)",
+  failed: "var(--c-danger)",
   other: "var(--hex-737373)",
 } as const;
 
@@ -62,7 +63,7 @@ function ChartLegend({ items }: { items: { color: string; label: string }[] }) {
       {items.map(item => (
         <span key={item.label} className="flex items-center gap-1 text-(length:--text-nano) text-muted-foreground">
           <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
-          {item.label}
+          {uiText(item.label)}
         </span>
       ))}
     </div>
@@ -166,7 +167,7 @@ export function RunActivityChart(props: RunChartProps) {
 }
 
 const priorityColors: Record<string, string> = {
-  critical: "var(--status-task-icon-blocked)",
+  critical: "var(--c-danger)",
   high: "var(--hex-f97316)",
   medium: "var(--hex-eab308)",
   low: "var(--hex-6b7280)",
@@ -230,8 +231,8 @@ const statusColors: Record<string, string> = {
   todo: "var(--status-task-todo)",
   in_progress: "var(--status-task-icon-in_progress)",
   in_review: "var(--status-task-in_review)",
-  done: "var(--status-task-icon-done)",
-  blocked: "var(--status-task-icon-blocked)",
+  done: "var(--c-green)",
+  blocked: "var(--c-danger)",
   cancelled: "var(--status-task-cancelled)",
   backlog: "var(--project-none)",
 };
@@ -310,7 +311,7 @@ export function SuccessRateChart(props: RunChartProps) {
           // rather than dragging it down as failures.
           const effectiveSucceeded = entry.succeeded + entry.recovered;
           const rate = entry.total > 0 ? effectiveSucceeded / entry.total : 0;
-          const color = entry.total === 0 ? undefined : rate >= 0.8 ? "var(--status-task-icon-done)" : rate >= 0.5 ? "var(--hex-eab308)" : "var(--status-task-icon-blocked)";
+          const color = entry.total === 0 ? undefined : rate >= 0.8 ? "var(--c-green)" : rate >= 0.5 ? "var(--hex-eab308)" : "var(--c-danger)";
           return (
             <div key={day} className="flex-1 h-full flex flex-col justify-end" title={`${day}: ${entry.total > 0 ? Math.round(rate * 100) : 0}% (${effectiveSucceeded}/${entry.total})`}>
               {entry.total > 0 ? (

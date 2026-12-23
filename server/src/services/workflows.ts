@@ -1,3 +1,4 @@
+import { planPrefix } from "./business-flows.js";
 import { and, asc, eq } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { workflows, type Db } from "@paperclipai/db";
@@ -45,7 +46,8 @@ export function workflowService(db: Db) {
         const tx = transaction as unknown as Db;
         await requireCasesEnabled(tx);
         await authorizeCaseCreation(tx, actor, { companyId });
-        if (id) await getWorkflow(tx, companyId, id);
+        if (input.prompt?.startsWith(planPrefix) || (id && (await getWorkflow(tx, companyId, id)).prompt.startsWith(planPrefix)))
+          throw conflict("请通过业务流程管理已发布的版本");
         const who = actor.type === "agent" ? { actorType: "agent" as const, actorId: actor.agentId!, agentId: actor.agentId! }
           : { actorType: "user" as const, actorId: actor.userId ?? "board" };
         const [row] = id

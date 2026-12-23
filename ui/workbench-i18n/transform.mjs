@@ -1,7 +1,7 @@
 // Build-time only. ESTree offsets point at literals in the original TSX.
 // Never inspect rendered nodes, variables, API responses or user-written text.
 const attributes = new Set([
-  "label", "aria-label", "placeholder", "title", "tooltip", "badgeLabel",
+  "label", "aria-label", "placeholder", "title", "subtitle", "tooltip", "badgeLabel",
   "emptyMessage", "emptyTitle", "emptyDescription", "confirmLabel", "cancelLabel",
   "primaryLabel", "secondaryLabel", "ariaLabel", "surfaceLabel", "actionLabel", "submitLabel", "searchPlaceholder", "loadingLabel", "buttonLabel",
 ]);

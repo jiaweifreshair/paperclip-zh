@@ -1,3 +1,4 @@
+import { businessFlowRoutes } from "./business-flows.js";
 import { Router } from "express";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
@@ -11,6 +12,8 @@ import { requireCasesEnabled, workflowService } from "../services/workflows.js";
 export function workflowRoutes(db: Db) {
   const router = Router();
   const service = workflowService(db);
+  if (process.env.PAPERCLIP_DEPLOYMENT_MODE === "local_trusted")
+    router.use(businessFlowRoutes(db));
   router.get("/companies/:companyId/workflows", async (req, res) => {
     await requireCasesEnabled(db);
     const companyId = z.string().guid().parse(req.params.companyId);

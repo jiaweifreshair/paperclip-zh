@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
+import { uiText } from "@/i18n/workbench";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Pencil, X } from "lucide-react";
@@ -101,9 +102,9 @@ export function AgentBulkRoster({ companyId, agents, visibleAgents, renderAgent,
         <td className="min-w-64 p-0">{renderAgent(agent)}</td>
         {renderChat && <td>{renderChat(agent)}</td>}
         <td>{renderStatus ? renderStatus(agent) : <AgentStatusBadge status={agent.status} />}</td>
-        <td className="whitespace-nowrap text-xs">{metadata.harness.label}</td>
-        <td className="text-xs">{metadata.model.label}</td>
-        <td className="text-xs">{metadata.connection.label}</td>
+        <td className="whitespace-nowrap text-xs">{uiText(metadata.harness.label)}</td>
+        <td className="text-xs">{metadata.model.value === "default" ? uiText(metadata.model.label) : metadata.model.label}</td>
+        <td className="text-xs">{metadata.connection.value.includes(":") ? metadata.connection.label : uiText(metadata.connection.label)}</td>
       </tr>;
       })}</tbody>
     </table></div>
