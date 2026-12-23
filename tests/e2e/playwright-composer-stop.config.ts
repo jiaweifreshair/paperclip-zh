@@ -23,7 +23,15 @@ if (fixture) {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   fs.writeFileSync(
     path.join(fixtureDir, "codex"),
-    `#!/bin/sh\nexec ${quote(fixture)} --state-file ${quote(fixtureDir)}/state-$$.json --hold-turn --call-log ${quote(logPath)} "$@"\n`,
+    // Readiness requires a completed turn. Keep probes out of the task call
+    // log so they cannot satisfy the Stop test's turn/start assertions.
+    `#!/bin/sh
+case "$CODEX_HOME" in
+  */paperclip-native-setup-*/codex-home)
+    exec ${quote(fixture)} --state-file ${quote(fixtureDir)}/state-$$.json "$@" ;;
+esac
+exec ${quote(fixture)} --state-file ${quote(fixtureDir)}/state-$$.json --hold-turn --call-log ${quote(logPath)} "$@"
+`,
     { mode: 0o755 },
   );
 }

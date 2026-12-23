@@ -382,9 +382,24 @@ for (const adapter of ["process", "paperclip_runner"] as const) {
         page.getByRole("button", { name: "Dismiss notification" }),
       ).toHaveCount(0);
       if (adapter === "paperclip_runner") {
+        // The resumable interruption owns the action. The timeline keeps a
+        // neutral Stopped header instead of a second cancellation control.
+        const issueState = await json(
+          await request.get(`/api/issues/${parent.id}`),
+        );
+        expect(issueState.interruption).toMatchObject({
+          state: "waiting_for_user",
+          responsibility: "user",
+          userAction: "resume",
+        });
+        const stopped = page
+          .getByTestId("task-chat-turn-summary")
+          .getByText(/^Stopped\b/);
+        await expect(stopped).toBeVisible();
+        await expect(stopped).toHaveClass(/text-muted-foreground/);
         await expect(
           page.getByRole("button", { name: /^Run cancelled/ }),
-        ).toHaveClass(/text-muted-foreground/);
+        ).toHaveCount(0);
       }
       await page.reload();
       await expect(
