@@ -6,6 +6,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-paperclip}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-paperclip}
+    ports:
+      - "${POSTGRES_BIND_ADDR:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - paperclip_pg_data:/var/lib/postgresql
     healthcheck:
@@ -18,6 +20,7 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      target: production
     restart: unless-stopped
     depends_on:
       postgres:
@@ -28,7 +31,7 @@ services:
       PORT: 3100
       DATABASE_URL: postgresql://${POSTGRES_USER:-paperclip}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-paperclip}
       PAPERCLIP_DEPLOYMENT_MODE: authenticated
-      PAPERCLIP_DEPLOYMENT_EXPOSURE: private
+      PAPERCLIP_DEPLOYMENT_EXPOSURE: ${PAPERCLIP_DEPLOYMENT_EXPOSURE:-private}
       PAPERCLIP_PUBLIC_URL: ${PAPERCLIP_PUBLIC_URL:?Set PAPERCLIP_PUBLIC_URL (https://... or http://127.0.0.1:3100)}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET (32+ random bytes)}
       PAPERCLIP_MIGRATION_AUTO_APPLY: "true"
@@ -38,21 +41,31 @@ services:
     ports:
       - "${PAPERCLIP_BIND_ADDR:-127.0.0.1}:3100:3100"
     volumes:
-      - paperclip_data:/paperclip
+      # Host directory bind-mount (default `./data/paperclip`) keeps `secrets/master.key` and
+      # `plugin-llm-wiki` Markdown directly accessible to `deploy/backup-restore.mjs --paperclip-dir`.
+      - ${PAPERCLIP_DATA_DIR:-./data/paperclip}:/paperclip
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3100/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
 
   # Optional interactive Feishu track (`docker compose --profile feishu-mcp up -d`).
-  # Uses optional env defaults so plain `docker compose up -d` never fails interpolation;
-  # validates credentials inside the container shell and binds strictly to loopback.
-  # For multi-company deployments, run one isolated sidecar + auth reverse proxy per company
-  # (or switch to per-user OAuth user_access_token mode).
+  # Runs unprivileged (`user: "node"`), requires a pinned semver `FEISHU_MCP_VERSION` (never
+  # unpinned `latest`), and binds strictly to loopback. For multi-company deployments, run one
+  # isolated sidecar + authenticating HTTPS reverse proxy per company (or user_access_token OAuth).
   feishu-mcp:
     image: node:22-alpine
     profiles: ["feishu-mcp"]
+    user: "node"
     restart: unless-stopped
     environment:
+      HOME: /tmp
+      NPM_CONFIG_CACHE: /tmp/.npm
       APP_ID: ${FEISHU_APP_ID:-}
       APP_SECRET: ${FEISHU_APP_SECRET:-}
-      FEISHU_MCP_VERSION: ${FEISHU_MCP_VERSION:-latest}
+      FEISHU_MCP_VERSION: ${FEISHU_MCP_VERSION:-}
       FEISHU_MCP_DOMAIN: ${FEISHU_MCP_DOMAIN:-https://open.feishu.cn}
       FEISHU_MCP_TOOLS: ${FEISHU_MCP_TOOLS:-preset.light}
       FEISHU_MCP_TOKEN_MODE: ${FEISHU_MCP_TOKEN_MODE:-tenant_access_token}
@@ -62,6 +75,7 @@ services:
       - >
         : "$${APP_ID:?Set FEISHU_APP_ID in .env when starting feishu-mcp profile}";
         : "$${APP_SECRET:?Set FEISHU_APP_SECRET in .env when starting feishu-mcp profile}";
+        : "$${FEISHU_MCP_VERSION:?Set pinned semver FEISHU_MCP_VERSION in .env (do not use latest)}";
         exec npx -y "@larksuiteoapi/lark-mcp@$$FEISHU_MCP_VERSION" mcp
         -m streamable
         --host 0.0.0.0
@@ -79,4 +93,3 @@ services:
 
 volumes:
   paperclip_pg_data:
-  paperclip_data:
