@@ -691,6 +691,8 @@ export interface PluginLaunchersClient {
   register(launcher: PluginLauncherRegistration): void;
 }
 
+export type PluginDatabaseWrite = { sql: string; params?: unknown[] };
+
 export interface PluginDatabaseClient {
   /** Host-derived PostgreSQL schema name for this plugin's namespace. */
   namespace: string;
@@ -700,6 +702,10 @@ export interface PluginDatabaseClient {
 
   /** Run a restricted INSERT, UPDATE, or DELETE against the plugin namespace. */
   execute(sql: string, params?: unknown[]): Promise<{ rowCount: number }>;
+
+  /** Commit 1–256 namespace writes in order. A statement affecting anything other than
+   * one row, or any other error, aborts the entire transaction. */
+  executeAtomic(statements: PluginDatabaseWrite[]): Promise<void>;
 }
 
 /**

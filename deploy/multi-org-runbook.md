@@ -19,6 +19,12 @@ docker compose ps
 curl -fsS http://127.0.0.1:3100/api/health
 ```
 
+**升级时请一起更新 Paperclip 服务、插件 SDK 和智脉插件。** 插件写入流程时使用宿主的 `db.executeAtomic`。旧宿主不支持此方法，禁止只替换插件。数据目录、备份和密钥应放在构建上下文之外。内置忽略规则覆盖默认的 `deploy/data`、`deploy/.env` 和 `deploy/backups`，自定义路径需另行核对。
+
+服务健康检查要求返回 `status=ok` 且 `deploymentMode=authenticated`。按 [README](README.md) 安装或更新插件，并核对智脉的 `issue.interactions.read`、`issue.interactions.respond` 和数据库写权限。用授权账号读取目标组织流程列表并验证一次待审批回执，再切换日常流量。
+
+流程进度、步骤回执、验收记忆与请求结果在同一个数据库事务内提交。原生审批卡属于宿主，可能先于流程完成更新。若出现这种中断，核对卡片结论，使用同一请求键、版本及原决定重试。流程会复用匹配的回执并拒绝相反决定。升级前已有的矛盾记录或缺失回执需单独核对，升级不会改写历史。
+
 > 安全基线：`docker-compose.yml` 默认将 Paperclip（`3100`）与 PostgreSQL（`5432`）均严格绑定在 `127.0.0.1`。公网/内网接入请前置 TLS 反向代理（Nginx/Caddy/Tailscale），并将 `.env` 中的 `PAPERCLIP_PUBLIC_URL` 设为 `https://org.example.com`、`PAPERCLIP_DEPLOYMENT_EXPOSURE=public`。
 
 ---

@@ -62,3 +62,11 @@ tools/experimental
 !packages/paperclip-runner/test/fixtures/copilot-profile-v*-identity.json
 
 !packages/paperclip-runner/test-fixtures/pi-acp/profile-v34-identity.json
+
+# Host-only inputs created by the production deployment runbook.
+deploy/.env
+deploy/.env.*
+!deploy/.env.example
+deploy/data/
+deploy/backups/
+**/secrets/master.key

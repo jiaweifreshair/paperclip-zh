@@ -9,6 +9,9 @@ import express from "express";
 import { inject } from "light-my-request";
 import { describe, expect, it, vi } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
+import type { PluginDatabaseClient } from "@paperclipai/plugin-sdk";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { executeAtomicPluginWrites } from "../services/plugin-database.js";
 import { publicMcpIngressRoutes } from "../routes/public-mcp.js";
 import { createPluginMcpBridge } from "../services/public-mcp/plugin-tools.js";
 import type { PluginToolDispatcher } from "../services/plugin-tool-dispatcher.js";
@@ -31,7 +34,7 @@ const PLUGIN_DIR = path.join(PAPERCLIP_ROOT, "packages/plugins/plugin-zhimai-org
 const PG_TOOLS_DIR = path.join(ROOT, ".org-runtime/pg18/bin");
 const NAMESPACE = "plugin_zhimai_org_52870edbee";
 
-type SqlClient = {
+type SqlClient = ReturnType<typeof drizzle>["$client"] & {
   unsafe: (query: string, params?: unknown[]) => Promise<Array<Record<string, unknown>> & { count?: number }>;
   end: (opts?: { timeout?: number }) => Promise<void>;
 };
@@ -92,7 +95,7 @@ async function startTempPgCluster(pgBin: string, clusterDir: string) {
 }
 
 function wireRealPostgresToContext(
-  ctx: { db: { namespace: string; query: unknown; execute: unknown } },
+  ctx: { db: Pick<PluginDatabaseClient, "namespace" | "execute" | "executeAtomic"> & { query: unknown } },
   sql: SqlClient,
 ) {
   ctx.db.namespace = NAMESPACE;
@@ -104,6 +107,9 @@ function wireRealPostgresToContext(
     const result = await sql.unsafe(queryText, params as never[]);
     return { rowCount: Number(result.count ?? 0) };
   };
+  // Share the real connection and the production transaction/SQL validator.
+  const db = drizzle(sql);
+  ctx.db.executeAtomic = (writes) => executeAtomicPluginWrites(db, NAMESPACE, writes);
 }
 
 describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_restore + Real OAuth /mcp)", () => {
@@ -162,10 +168,7 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
         }) as unknown as typeof fetch;
 
         const harness = createTestHarness({ manifest, capabilities: manifest.capabilities });
-        wireRealPostgresToContext(
-          harness.ctx as unknown as { db: { namespace: string; query: unknown; execute: unknown } },
-          primary.sql,
-        );
+        wireRealPostgresToContext(harness.ctx, primary.sql);
         harness.ctx.secrets.resolve = async () => "feishu-real-secret";
         const plugin = createZhimaiOrgPlugin({ fetchFn: mockFeishuFetch, now: () => fakeNow });
         await plugin.definition.setup(harness.ctx);
@@ -431,6 +434,39 @@ describe("REAL PostgreSQL 18 Closed-Loop Proof (Stages 1-6 + Real pg_dump/pg_res
             case: { id: string; state: string; rev: number };
             currentStep: { code: string; options: string[] } | null;
           };
+          if (scene === "creative") {
+            expect(view.currentStep?.code).toBe("I04");
+            const submission = {
+              caseId: view.case.id, expectedRev: view.case.rev, action: "draft",
+              draftText: "隔离测试的原片交接记录，供复验回滚及原请求重试。",
+              idempotencyKey: "i04-atomic-retry",
+            };
+            const submit = () => mcpCall("token-company-a", "zhimai_flow_submit", submission);
+            const inspect = async () => (await primary.sql.unsafe(
+              `SELECT state, next_index, rev,
+                 (SELECT count(*)::int FROM ${NAMESPACE}.flow_steps WHERE case_id = c.id) AS receipts,
+                 (SELECT status FROM ${NAMESPACE}.flow_idempotency
+                   WHERE company_id = c.company_id AND idempotency_key = $3) AS reservation
+               FROM ${NAMESPACE}.flow_cases c WHERE company_id = $1 AND id = $2`,
+              [COMPANY_A, view.case.id, submission.idempotencyKey],
+            ))[0];
+            const before = await inspect();
+            await primary.sql.unsafe(
+              `ALTER TABLE ${NAMESPACE}.flow_steps ADD CONSTRAINT reject_i04 CHECK (step_code <> 'I04') NOT VALID`,
+            );
+            try {
+              expect((await submit()).outcome).toBe("rejected");
+              expect(await inspect()).toEqual(before);
+            } finally {
+              await primary.sql.unsafe(`ALTER TABLE ${NAMESPACE}.flow_steps DROP CONSTRAINT reject_i04`);
+            }
+            const retry = await submit();
+            expect(retry.outcome).toBe("ok");
+            view = retry.data as typeof view;
+            expect(view.currentStep?.code).toBe("I05");
+            expect((await submit()).outcome).toBe("ok");
+            expect(await inspect()).toMatchObject({ receipts: 1, reservation: "completed", rev: view.case.rev });
+          }
           for (let stepGuard = 0; stepGuard < 40 && view.case.state !== "done"; stepGuard += 1) {
             if (view.case.state === "draft_pending") {
               viewRes = await mcpCall("token-company-a", "zhimai_flow_submit", {

@@ -157,6 +157,12 @@ describe("Zhimai <-> Paperclip Native MCP E2E", () => {
     const memDb = createInMemoryPluginDb();
     (harness.ctx.db as unknown as { query: unknown; execute: unknown }).query = memDb.query;
     (harness.ctx.db as unknown as { query: unknown; execute: unknown }).execute = memDb.execute;
+    harness.ctx.db.executeAtomic = async (writes) => {
+      for (const write of writes) {
+        const result = await memDb.execute(write.sql, write.params);
+        if (result.rowCount !== 1) throw new Error("Unexpected fixture row count");
+      }
+    };
 
     const plugin = createZhimaiOrgPlugin();
     await plugin.definition.setup(harness.ctx);

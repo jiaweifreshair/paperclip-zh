@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
+import { attachAtomicStore } from "./atomic-store.js";
 import manifest, { PLUGIN_ID } from "../src/manifest.js";
 import { createZhimaiOrgPlugin } from "../src/worker.js";
 import { detectSensitiveLeak, type FlowDefinitionSpec } from "../src/flows/engine.js";
@@ -411,7 +412,14 @@ async function setupHarness(deps: { fetchFn?: typeof fetch; now?: () => number }
     manifest,
     capabilities: manifest.capabilities,
   });
+  harness.seed({
+    accessMembers: ["test-admin", "successor-admin", "ops-admin"].map(principalId => ({
+      id: principalId, companyId: COMPANY_A, principalId, principalType: "user", status: "active",
+      membershipRole: "admin", grants: [], createdAt: new Date(), updatedAt: new Date(),
+    })),
+  });
   const tables = attachInMemoryDb(harness.ctx as unknown as { db: { namespace: string; query: unknown; execute: unknown } });
+  attachAtomicStore(harness.ctx.db, tables);
   const plugin = createZhimaiOrgPlugin(deps);
   await plugin.definition.setup(harness.ctx);
   const runTool = async (
@@ -495,6 +503,99 @@ describe("@zhimai/plugin-org", () => {
     const list = await runTool("zhimai_flow_list", {}, COMPANY_B);
     const defs = (list.data as { definitions: Array<{ version: string; stepCount: number }> }).definitions;
     expect(defs.map((d) => `${d.version}:${d.stepCount}`)).toEqual(["v1:2", "v2:3"]);
+  });
+
+
+  it("reuses a JSONB definition across object-key reordering, but preserves step and option order", async () => {
+    const { runTool, tables } = await setupHarness();
+    const steps = [
+      { code: "D01", name: "草拟", mode: "draft", role: "ops", roleName: "运营" },
+      { code: "G02", name: "复核", mode: "gate", role: "lead", roleName: "主管", options: ["通过", "退回"] },
+    ];
+    const install = (spec: object) => runTool("zhimai_flow_install", { version: "v1", plans: [spec] });
+    const first = await install({ scene: "json-roundtrip", name: "复审", steps });
+    expect(first.error).toBeUndefined();
+    const reordered = steps.map(step => Object.fromEntries(Object.entries(step).reverse()));
+    const again = await install({ steps: reordered, name: "复审", scene: "json-roundtrip" });
+    expect(again.error).toBeUndefined();
+    expect(again.data).toEqual(first.data);
+    const changed = await install({ scene: "json-roundtrip", name: "复审", steps: [...steps].reverse() });
+    expect(changed.error).toContain("different definition");
+    const other = await install({ scene: "json-roundtrip", name: "复审",
+      steps: [steps[0], { ...steps[1], options: ["退回", "通过"] }] });
+    expect(other.error).toContain("different definition");
+    expect(tables.flow_definitions).toHaveLength(1);
+  });
+
+  it("prevents a desktop acceptance after a native rejection and links the matching decision", async () => {
+    const { runTool, tables, harness } = await setupHarness();
+    const actor = { type: "user" as const, userId: "test-admin", companyId: COMPANY_A };
+    await runTool("zhimai_admin_bootstrap", {});
+    await runTool("zhimai_flow_install", {
+      version: "v1",
+      plans: [{ scene: "dual-review", name: "双端核验", steps: [
+        { code: "D01", name: "起草", mode: "draft", role: "ops", roleName: "运营" },
+        { code: "G02", name: "核验", mode: "gate", role: "lead", roleName: "主管", options: ["通过", "退回"] },
+      ] }],
+    });
+    const start = await runTool("zhimai_flow_start", { scene: "dual-review", createTrackingIssue: true });
+    const first = (start.data as { case: { id: string; rev: number } }).case;
+    const draft = await runTool("zhimai_flow_submit", {
+      caseId: first.id, expectedRev: first.rev, action: "draft", draftText: "提交给主管核对。",
+    });
+    const gate = (draft.data as { case: { rev: number; linkedIssueId: string; activeApprovalId: string } }).case;
+    expect(gate.activeApprovalId).toBeTruthy();
+    const host = await harness.ctx.issues.respondInteraction(gate.linkedIssueId, gate.activeApprovalId,
+      { action: "reject", actorUserId: actor.userId, reason: "核验不合格，请修改。" }, COMPANY_A);
+    expect(host.interaction.status).toBe("rejected");
+    const submit = (decision: string) => harness.performAction("flow-confirm", {
+      companyId: COMPANY_A, caseId: first.id, expectedRev: gate.rev, decision, proof: "隔离测试已核对主管的决定。",
+    }, { actor });
+    await expect(submit("通过")).rejects.toThrow(/conflict/i);
+    expect(tables.flow_cases[0]).toMatchObject({ state: "review", rev: gate.rev });
+    expect(tables.flow_steps).toHaveLength(1);
+    // The host can persist the card before the worker stores its ID. A restart
+    // in that window must not turn an already-rejected gate into a free pass.
+    tables.flow_cases[0]!.active_approval_id = null;
+    await expect(submit("通过")).rejects.toThrow(/conflict/i);
+    const forged = await runTool("zhimai_flow_submit", {
+      caseId: first.id, expectedRev: gate.rev, action: "confirm", decision: "退回",
+      proof: "附上无关的审批编号，必须拒绝。", approvalId: "unrelated",
+    });
+    expect(forged.error).toContain("Approval ID");
+    await submit("退回");
+    expect(tables.flow_steps.at(-1)).toMatchObject({ kind: "review", approval_id: gate.activeApprovalId });
+  });
+
+  it("rolls back a completed draft when the last idempotency write fails", async () => {
+    const { runTool, tables, harness } = await setupHarness();
+    await runTool("zhimai_admin_bootstrap", {});
+    await runTool("zhimai_flow_install", {
+      version: "v1", plans: [{ scene: "atomic-draft", name: "交稿", steps: [
+        { code: "D01", name: "起草", mode: "draft", role: "ops", roleName: "运营" },
+      ] }],
+    });
+    const start = await runTool("zhimai_flow_start", { scene: "atomic-draft" });
+    const { id, rev } = (start.data as { case: { id: string; rev: number } }).case;
+    const submit = () => runTool("zhimai_flow_submit", {
+      caseId: id, expectedRev: rev, action: "draft", draftText: "待复核的稿件。",
+      idempotencyKey: "atomic-draft-same-request",
+    });
+    const write = harness.ctx.db.execute;
+    harness.ctx.db.execute = async (sql, params) => {
+      if (sql.includes(".flow_idempotency") && sql.includes("status = 'completed'")) {
+        throw new Error("idempotency persistence interrupted");
+      }
+      return write(sql, params);
+    };
+    expect((await submit()).error).toContain("idempotency persistence interrupted");
+    expect(tables.flow_cases[0]).toMatchObject({ state: "draft_pending", rev });
+    expect(tables.flow_steps).toHaveLength(0);
+    expect(tables.flow_idempotency).toHaveLength(0);
+    harness.ctx.db.execute = write;
+    expect((await submit()).error).toBeUndefined();
+    expect((await submit()).data).toMatchObject({ idempotentReplay: true });
+    expect(tables.flow_steps).toHaveLength(1);
   });
 
   it("enforces strict LLM desensitization boundary AND R10 fresh stepOutputs precedence over stale materials", async () => {
@@ -867,6 +968,7 @@ describe("@zhimai/plugin-org", () => {
     const updatedIssues: Array<{ issueId: string; patch: Record<string, unknown> }> = [];
     const comments: Array<{ issueId: string; body: string }> = [];
     const wakeups: Array<{ issueId: string; companyId: string; opts: Record<string, unknown> }> = [];
+    let nativeDecision = "pending";
     const confirmations: Array<{ issueId: string; input: Record<string, unknown> }> = [];
     const emittedBusEvents: Array<{ name: string; companyId: string; payload: unknown }> = [];
     const emittedStreamEvents: Array<{ channel: string; event: unknown }> = [];
@@ -898,6 +1000,10 @@ describe("@zhimai/plugin-org", () => {
         wakeups.push({ issueId, companyId, opts });
         return { queued: true };
       },
+      listInteractions: async () => confirmations.map(({ issueId, input }, i) => ({
+        id: `confirm-${i + 1}`, issueId, companyId: COMPANY_A, kind: "request_confirmation",
+        status: nativeDecision, idempotencyKey: input.idempotencyKey,
+      })),
       requestConfirmation: async (issueId: string, input: Record<string, unknown>) => {
         const id = `confirm-${confirmations.length + 1}`;
         confirmations.push({ issueId, input });
@@ -1049,7 +1155,13 @@ describe("@zhimai/plugin-org", () => {
     );
     expect(wrongRoleConfirm.error).toContain("not authorized to confirm step G02");
 
-    // Authorized `lead` agent confirms -> done!
+    // An authorized role may consume an existing human receipt, never impersonate the reviewer.
+    const pending = await runTool("zhimai_flow_submit", {
+      caseId: afterDraft.case.id, expectedRev: afterDraft.case.rev, action: "confirm",
+      decision: "通过", proof: "测试未获人工核准的审核卡。",
+    }, COMPANY_A, { agentId: "agent-lead-001" });
+    expect(pending.error).toContain("verified board user");
+    nativeDecision = "accepted";
     const confirmed = await runTool(
       "zhimai_flow_submit",
       {

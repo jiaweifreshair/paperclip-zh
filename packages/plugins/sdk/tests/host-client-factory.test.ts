@@ -9,6 +9,19 @@ import {
 import { PLUGIN_RPC_ERROR_CODES } from "../src/protocol.js";
 
 describe("createHostClientHandlers invocation company scope", () => {
+  it("requires database namespace write permission for atomic batches", async () => {
+    const executeAtomic = vi.fn(async () => {});
+    const services = { db: { executeAtomic } } as unknown as HostServices;
+    const pluginId = "paperclip.test";
+    const blocked = createHostClientHandlers({ pluginId, services, capabilities: ["database.namespace.read"] });
+    const allowed = createHostClientHandlers({ pluginId, services, capabilities: ["database.namespace.write"] });
+    const params = { statements: [{ sql: "UPDATE plugin_test.notes SET label = $1", params: ["done"] }] };
+    await expect(blocked["db.executeAtomic"](params)).rejects.toBeInstanceOf(CapabilityDeniedError);
+    expect(executeAtomic).not.toHaveBeenCalled();
+    await allowed["db.executeAtomic"](params);
+    expect(executeAtomic).toHaveBeenCalledExactlyOnceWith(params);
+  });
+
   it("rejects worker-selected config and secret company ids without a host invocation scope", async () => {
     const configGet = vi.fn(async () => ({ apiKeyRef: "unreachable" }));
     const secretsResolve = vi.fn(async () => "unreachable");

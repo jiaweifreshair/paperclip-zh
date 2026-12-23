@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PluginContext } from "@paperclipai/plugin-sdk";
+import type { PluginContext, PluginDatabaseWrite } from "@paperclipai/plugin-sdk";
 import type { EntityRefs } from "../entities/store.js";
 
 /**
@@ -64,40 +64,32 @@ function mapRow(r: Record<string, unknown>): DecisionMemoryRow {
   };
 }
 
+type DecisionMemoryInput = {
+  id?: string;
+  scene: string;
+  caseId?: string | null;
+  roleKey?: string;
+  entityRefs?: EntityRefs;
+  summary: string;
+  rationale?: string;
+  sourceRevs?: Record<string, number>;
+};
+
 export class DecisionMemoryStore {
   constructor(private readonly ctx: PluginContext) {}
 
-  async record(
+  async record(companyId: string, input: DecisionMemoryInput): Promise<DecisionMemoryRow> {
+    const { write, row } = this.prepareRecord(companyId, input);
+    await this.ctx.db.execute(write.sql, write.params);
+    return row;
+  }
+
+  prepareRecord(
     companyId: string,
-    input: {
-      id?: string;
-      scene: string;
-      caseId?: string | null;
-      roleKey?: string;
-      entityRefs?: EntityRefs;
-      summary: string;
-      rationale?: string;
-      sourceRevs?: Record<string, number>;
-    },
-  ): Promise<DecisionMemoryRow> {
+    input: DecisionMemoryInput,
+  ): { write: PluginDatabaseWrite; row: DecisionMemoryRow } {
     const id = input.id?.trim() || randomUUID();
-    await this.ctx.db.execute(
-      `INSERT INTO ${tbl(this.ctx)}
-       (id, company_id, scene, case_id, role_key, entity_refs, summary, rationale, source_revs, status)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9::jsonb, 'active')`,
-      [
-        id,
-        companyId,
-        input.scene,
-        input.caseId ?? null,
-        input.roleKey ?? "org",
-        JSON.stringify(input.entityRefs ?? {}),
-        input.summary.trim(),
-        (input.rationale ?? "").trim(),
-        JSON.stringify(input.sourceRevs ?? {}),
-      ],
-    );
-    return {
+    const row: DecisionMemoryRow = {
       id,
       companyId,
       scene: input.scene,
@@ -109,6 +101,18 @@ export class DecisionMemoryStore {
       sourceRevs: input.sourceRevs ?? {},
       status: "active",
       createdAt: new Date().toISOString(),
+    };
+    return {
+      row,
+      write: {
+        sql: `INSERT INTO ${tbl(this.ctx)}
+              (id, company_id, scene, case_id, role_key, entity_refs, summary, rationale, source_revs, status)
+              VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9::jsonb, 'active')`,
+        params: [
+          id, companyId, row.scene, row.caseId, row.roleKey, JSON.stringify(row.entityRefs),
+          row.summary, row.rationale, JSON.stringify(row.sourceRevs),
+        ],
+      },
     };
   }
 

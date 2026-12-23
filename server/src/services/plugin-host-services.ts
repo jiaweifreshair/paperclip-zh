@@ -1748,6 +1748,9 @@ export function buildHostServices(
       async execute(params) {
         return pluginDb.execute(pluginId, params.sql, params.params);
       },
+      async executeAtomic(params) {
+        return pluginDb.executeAtomic(pluginId, params.statements);
+      },
     },
 
     entities: {

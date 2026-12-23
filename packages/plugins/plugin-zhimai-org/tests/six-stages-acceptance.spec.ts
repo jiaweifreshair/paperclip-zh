@@ -1,6 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
+import { attachAtomicStore } from "./atomic-store.js";
 import manifest from "../src/manifest.js";
 import { FlowEngine, type FlowDefinitionSpec } from "../src/flows/engine.js";
 import { FeishuSyncService } from "../src/feishu/sync.js";
@@ -359,7 +360,12 @@ function attachFullStore(
 
 function createServices(store: FullStore, deps: { fetchFn?: typeof fetch; now?: () => number } = {}) {
   const harness = createTestHarness({ manifest, capabilities: manifest.capabilities });
+  harness.seed({ accessMembers: [{
+    id: "member", companyId: COMPANY_A, principalType: "user", principalId: "reviewer",
+    status: "active", membershipRole: "owner", grants: [], createdAt: new Date(), updatedAt: new Date(),
+  }] });
   attachFullStore(harness.ctx as unknown as { db: { namespace: string; query: unknown; execute: unknown } }, store);
+  attachAtomicStore(harness.ctx.db, store);
   harness.ctx.secrets.resolve = async () => "secret-val";
   const governance = new OrgGovernanceService(harness.ctx);
   const entities = new BusinessEntityStore(harness.ctx, { now: deps.now });
@@ -367,7 +373,7 @@ function createServices(store: FullStore, deps: { fetchFn?: typeof fetch; now?: 
   const events = new CompanyEventStream(harness.ctx);
   const flows = new FlowEngine(harness.ctx, { entities, memories, events });
   const feishu = new FeishuSyncService(harness.ctx, { ...deps, entities, events });
-  return { governance, entities, memories, events, flows, feishu };
+  return { governance, entities, memories, events, flows, feishu, harness };
 }
 
 describe("Six-Stage Architecture Acceptance Criteria", () => {
@@ -437,6 +443,12 @@ describe("Six-Stage Architecture Acceptance Criteria", () => {
 
     // Simulate SERVER RESTART + CLIENT CLOSED: brand-new service instance over same persisted DB!
     const svcAfterRestart = createServices(store);
+    // The plugin restarts, but the host also retains the issue and its pending card.
+    const issueId = drafted.case.linkedIssueId!;
+    const issue = await svc1.harness.ctx.issues.get(issueId, COMPANY_A);
+    const cards = await svc1.harness.ctx.issues.listInteractions(issueId, COMPANY_A);
+    expect(cards[0]?.id).toBe(drafted.case.activeApprovalId);
+    svcAfterRestart.harness.seed({ issues: [issue!], issueInteractions: cards });
 
     // Replaying both start & step1 with same idempotencyKey + identical args returns cached committed view without duplicating!
     const replayedStart = await svcAfterRestart.flows.startCase(COMPANY_A, {
@@ -473,6 +485,7 @@ describe("Six-Stage Architecture Acceptance Criteria", () => {
       caseId: started.case.id,
       expectedRev: drafted.case.rev,
       action: "confirm",
+      caller: { userId: "reviewer", isAdmin: true },
       idempotencyKey: "idem-step2-1",
       expectedUpstreamHash: validHash,
       decision: "通过",
@@ -682,6 +695,7 @@ describe("Six-Stage Architecture Acceptance Criteria", () => {
             caseId: view.case.id,
             expectedRev: view.case.rev,
             action: "confirm",
+            caller: { userId: "reviewer", isAdmin: true },
             decision,
             proof: `${view.currentStep!.code} 负责人已核验脱敏材料与回执，准予推进。`,
           });

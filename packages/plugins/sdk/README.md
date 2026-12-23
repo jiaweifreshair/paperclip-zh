@@ -589,6 +589,16 @@ only inside the plugin namespace. Runtime `ctx.db.query()` allows `SELECT` from
 `ctx.db.execute()` allows `INSERT`, `UPDATE`, and `DELETE` only against the
 plugin namespace.
 
+Use `ctx.db.executeAtomic([{ sql, params }, ...])` when a guarded state change
+and its receipt must commit together. It requires `database.namespace.write`
+and a host that implements the method. The host validates all 1–256 statements
+using the same rules as `execute()`, then runs them in order in one transaction.
+Every statement must affect exactly one row. A missed revision guard, extra
+rows, or a database error aborts the batch. Never fall back to sequential
+`execute()` calls. Use a durable request key when retrying after a lost reply.
+Issue interactions, notifications, and other host calls are outside this
+transaction.
+
 ### Trusted Local Folders
 
 Trusted local plugins can request operator-configured folders per company:

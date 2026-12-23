@@ -4,6 +4,7 @@ import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
+import type { PluginDatabaseWrite } from "@paperclipai/plugin-sdk";
 import {
   pluginDatabaseNamespaces,
   pluginMigrations,
@@ -346,6 +347,33 @@ function resolveMigrationsDir(packageRoot: string, migrationsDir: string): strin
 type PluginDatabaseClient = Pick<Db, "select" | "insert" | "update" | "execute">;
 type PluginDatabaseRootClient = PluginDatabaseClient & Partial<Pick<Db, "transaction">>;
 
+/** Keep transaction ownership in the host. Never run a partial batch on older clients. */
+export async function executeAtomicPluginWrites(
+  db: { transaction?: (run: (tx: Pick<Db, "execute">) => Promise<void>) => Promise<void> },
+  namespace: string,
+  statements: PluginDatabaseWrite[],
+): Promise<void> {
+  if (!db.transaction) throw new Error("Plugin atomic writes require a transactional database");
+  if (!Array.isArray(statements) || statements.length < 1 || statements.length > 256) {
+    throw new Error("Expected 1 to 256 plugin writes");
+  }
+  const queries = statements.map((entry) => {
+    if (typeof entry?.sql !== "string" || (entry.params !== undefined && !Array.isArray(entry.params))) {
+      throw new Error("Invalid plugin database write");
+    }
+    validatePluginRuntimeExecute(entry.sql, namespace);
+    return bindSql(entry.sql, entry.params);
+  });
+  await db.transaction(async (tx) => {
+    for (const [index, query] of queries.entries()) {
+      const result = await tx.execute(query);
+      if (Number((result as { count?: number | string }).count) !== 1) {
+        throw new Error(`Concurrent update or unexpected row count in atomic write ${index + 1}, expected one row`);
+      }
+    }
+  });
+}
+
 export interface ApplyPluginMigrationsOptions {
   /**
    * Persist failed migration ledger rows. Fresh install uses false because the
@@ -567,6 +595,11 @@ export function pluginDatabaseService(db: PluginDatabaseRootClient) {
       validatePluginRuntimeExecute(statement, namespace);
       const result = await db.execute(bindSql(statement, params));
       return { rowCount: Number((result as { count?: number | string }).count ?? 0) };
+    },
+
+    async executeAtomic(pluginId: string, statements: PluginDatabaseWrite[]): Promise<void> {
+      const namespace = await getRuntimeNamespace(pluginId);
+      await executeAtomicPluginWrites(db, namespace, statements);
     },
   };
 }

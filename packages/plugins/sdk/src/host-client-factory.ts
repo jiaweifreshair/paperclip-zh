@@ -130,6 +130,7 @@ export interface HostServices {
     namespace(params: WorkerToHostMethods["db.namespace"][0]): Promise<WorkerToHostMethods["db.namespace"][1]>;
     query(params: WorkerToHostMethods["db.query"][0]): Promise<WorkerToHostMethods["db.query"][1]>;
     execute(params: WorkerToHostMethods["db.execute"][0]): Promise<WorkerToHostMethods["db.execute"][1]>;
+    executeAtomic(params: WorkerToHostMethods["db.executeAtomic"][0]): Promise<void>;
   };
 
   /** Provides `entities.upsert`, `entities.list`. */
@@ -409,6 +410,7 @@ const METHOD_CAPABILITY_MAP: Record<WorkerToHostMethodName, PluginCapability | n
   "db.namespace": "database.namespace.read",
   "db.query": "database.namespace.read",
   "db.execute": "database.namespace.write",
+  "db.executeAtomic": "database.namespace.write",
 
   // Entities — no specific capability required (plugin-scoped by design)
   "entities.upsert": null,
@@ -774,6 +776,9 @@ export function createHostClientHandlers(
     }),
     "db.execute": gated("db.execute", async (params) => {
       return services.db.execute(params);
+    }),
+    "db.executeAtomic": gated("db.executeAtomic", async (params) => {
+      return services.db.executeAtomic(params);
     }),
 
     // Entities

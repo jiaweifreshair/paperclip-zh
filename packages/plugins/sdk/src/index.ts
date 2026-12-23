@@ -350,6 +350,7 @@ export type {
   PrincipalPermissionGrant,
   PrincipalType,
   PluginDatabaseClient,
+  PluginDatabaseWrite,
   HumanCompanyMembershipRole,
   MembershipStatus,
   EnvSecretRefBinding,

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { PluginContext } from "@paperclipai/plugin-sdk";
+import { isDeepStrictEqual } from "node:util";
+import type { PluginContext, PluginDatabaseWrite } from "@paperclipai/plugin-sdk";
 import { CalculatorRegistry, parseStructuredText } from "./calculators.js";
 import type { BusinessEntityStore, EntityAuthContext, EntityRefs } from "../entities/store.js";
 import type { DecisionMemoryStore } from "../memory/decisions.js";
@@ -449,6 +450,20 @@ export type FlowEngineDeps = {
   now?: () => number;
 };
 
+type FlowReservation =
+  | { reserved: false }
+  | { reserved: true; key: string; lockTimestamp: string };
+
+type CaseChange = {
+  row: FlowCaseRecord;
+  writes: PluginDatabaseWrite[];
+  addedSteps: FlowStepLog[];
+};
+
+function beginChange(row: FlowCaseRecord): CaseChange {
+  return { row, writes: [], addedSteps: [] };
+}
+
 export class FlowEngine {
   private readonly calculators: CalculatorRegistry;
   private readonly entities?: BusinessEntityStore;
@@ -543,35 +558,53 @@ export class FlowEngine {
     );
   }
 
-  private async bindIdempotencyCase(
-    companyId: string,
-    key: string | undefined,
-    lockTimestamp: string | undefined,
-    caseId: string,
-  ): Promise<void> {
-    if (!key || !lockTimestamp) return;
-    await this.ctx.db.execute(
-      `UPDATE ${table(this.ctx, "flow_idempotency")}
-       SET case_id = $1
-       WHERE company_id = $2 AND idempotency_key = $3 AND status = 'pending' AND created_at = $4::timestamptz`,
-      [caseId, companyId, key, lockTimestamp],
-    );
+  // All local consequences of one request, including any consecutive calculator
+  // steps, are prepared before the host opens its transaction. No worker RPC is
+  // made while the host holds database locks.
+  private async commitChange(
+    change: CaseChange,
+    spec: FlowDefinitionSpec,
+    reservation: FlowReservation,
+    { advance = true, orchestrate = true } = {},
+  ) {
+    if (advance) this.advanceDeterministic(change, spec);
+    const { row, writes, addedSteps } = change;
+    const { companyId, id } = row;
+    if (reservation.reserved) {
+      const existing = await this.loadSteps(companyId, id);
+      const snapshot = this.caseView(row, spec, [...existing, ...addedSteps]);
+      // Matching the lease prevents a stale worker from committing after takeover.
+      writes.push({
+        sql: `UPDATE ${table(this.ctx, "flow_idempotency")}
+              SET case_id = $1, status = 'completed', result = $2::jsonb
+              WHERE company_id = $3 AND idempotency_key = $4 AND status = 'pending' AND created_at = $5::timestamptz`,
+        params: [id, JSON.stringify(snapshot), companyId, reservation.key, reservation.lockTimestamp],
+      });
+    }
+    await this.ctx.db.executeAtomic(writes);
+
+    // Request the next card or wake the next agent only after the local commit.
+    const step = spec.steps[row.nextIndex];
+    if (orchestrate && advance && step) {
+      if (row.state === "review") {
+        const prompt = [step.output, step.check].filter(Boolean).join(" · ") || step.name;
+        await this.orchestrateGateConfirmation(companyId, id, step, prompt);
+      } else if (row.state === "draft_pending") {
+        await this.orchestrateDraftWakeup(companyId, id, step);
+      }
+    }
+    return this.readCase(companyId, id);
   }
 
-  private async commitIdempotency(
-    companyId: string,
-    key: string | undefined,
-    lockTimestamp: string | undefined,
-    caseId: string,
-    result: unknown,
-  ): Promise<void> {
-    if (!key || !lockTimestamp) return;
-    await this.ctx.db.execute(
-      `UPDATE ${table(this.ctx, "flow_idempotency")}
-       SET case_id = $1, status = 'completed', result = $2::jsonb
-       WHERE company_id = $3 AND idempotency_key = $4 AND status = 'pending' AND created_at = $5::timestamptz`,
-      [caseId, JSON.stringify(result), companyId, key, lockTimestamp],
-    );
+  private async replayCase(companyId: string, snapshot: Awaited<ReturnType<FlowEngine["readCase"]>>) {
+    // The host can attach the card after the transaction. Never replace an older
+    // response with a later revision that was not part of the original request.
+    const row = await this.loadCaseRow(companyId, snapshot.case.id);
+    return {
+      ...snapshot,
+      case: row.rev === snapshot.case.rev ? row : snapshot.case,
+      idempotentReplay: true as const,
+    };
   }
 
   private async releaseIdempotency(
@@ -612,8 +645,9 @@ export class FlowEngine {
         [companyId, def.scene, version],
       );
       if (existing.length > 0) {
-        const prev = asRecord<FlowDefinitionSpec>(existing[0]!.spec, def);
-        if (JSON.stringify(prev) === JSON.stringify(def)) {
+        // JSONB can reorder object keys. Compare JSON values while keeping array order significant.
+        const prev = asRecord<FlowDefinitionSpec | null>(existing[0]!.spec, null);
+        if (isDeepStrictEqual(prev, JSON.parse(JSON.stringify(def)))) {
           installed.push({ id: existing[0]!.id, scene: def.scene, version, name: def.name });
           continue;
         }
@@ -737,7 +771,7 @@ export class FlowEngine {
       },
     );
     if (!reservation.reserved && reservation.replay) {
-      return { ...reservation.replay, idempotentReplay: true };
+      return this.replayCase(companyId, reservation.replay);
     }
     const reservedKey = reservation.reserved ? reservation.key : undefined;
     const lockTimestamp = reservation.reserved ? reservation.lockTimestamp : undefined;
@@ -750,14 +784,9 @@ export class FlowEngine {
         const existingRow = await this.loadCaseRow(companyId, reservation.existingCaseId);
         const existingSpec = await this.loadDefinitionSpec(companyId, existingRow.definitionId);
         committedCase = true;
-        const resumed = await this.advanceDeterministic(
-          companyId,
-          existingRow.id,
-          existingSpec,
-          input.autoOrchestrate !== false,
-        );
-        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, existingRow.id, resumed);
-        return resumed;
+        return await this.commitChange(beginChange(existingRow), existingSpec, reservation, {
+          orchestrate: input.autoOrchestrate !== false,
+        });
       }
 
       const defRows = input.version
@@ -916,34 +945,27 @@ export class FlowEngine {
         }
       }
 
-      await this.ctx.db.execute(
-        `INSERT INTO ${table(this.ctx, "flow_cases")}
-         (id, company_id, definition_id, scene, definition_version, name, state, next_index,
-          materials, step_outputs, proofs, reference_source_id, reference_rev, linked_issue_id, manual_transfer, message, rev)
-         VALUES ($1, $2, $3, $4, $5, $6, 'need', 0, $7::jsonb, '{}'::jsonb, '[]'::jsonb, $8, $9, $10, false, '', 1)`,
-        [
-          caseId,
-          companyId,
-          defRow.id,
-          defRow.scene,
-          defRow.version,
-          defRow.name,
-          JSON.stringify(materials),
-          input.referenceSourceId ?? null,
-          referenceRev,
-          linkedIssueId,
+      const change = beginChange({
+        id: caseId, companyId, definitionId: defRow.id, scene: defRow.scene,
+        definitionVersion: defRow.version, name: defRow.name, state: "need", nextIndex: 0,
+        materials, stepOutputs: {}, proofs: [], referenceSourceId: input.referenceSourceId ?? null,
+        referenceRev, linkedIssueId, activeApprovalId: null, manualTransfer: false, delivery: null,
+        message: "", rev: 1, createdAt: nowIso, updatedAt: nowIso,
+      });
+      change.writes.push({
+        sql: `INSERT INTO ${table(this.ctx, "flow_cases")}
+              (id, company_id, definition_id, scene, definition_version, name, state, next_index,
+               materials, step_outputs, proofs, reference_source_id, reference_rev, linked_issue_id, manual_transfer, message, rev)
+              VALUES ($1, $2, $3, $4, $5, $6, 'need', 0, $7::jsonb, '{}'::jsonb, '[]'::jsonb, $8, $9, $10, false, '', 1)`,
+        params: [
+          caseId, companyId, defRow.id, defRow.scene, defRow.version, defRow.name,
+          JSON.stringify(materials), input.referenceSourceId ?? null, referenceRev, linkedIssueId,
         ],
-      );
+      });
+      const view = await this.commitChange(change, spec, reservation, {
+        orchestrate: input.autoOrchestrate !== false,
+      });
       committedCase = true;
-      await this.bindIdempotencyCase(companyId, reservedKey, lockTimestamp, caseId);
-
-      const view = await this.advanceDeterministic(
-        companyId,
-        caseId,
-        spec,
-        input.autoOrchestrate !== false,
-      );
-      await this.commitIdempotency(companyId, reservedKey, lockTimestamp, caseId, view);
       await this.events?.emit(companyId, "flow.started", "flow_case", caseId, {
         scene: defRow.scene,
         state: view.case.state,
@@ -961,6 +983,10 @@ export class FlowEngine {
     const row = await this.loadCaseRow(companyId, caseId);
     const spec = await this.loadDefinitionSpec(companyId, row.definitionId);
     const steps = await this.loadSteps(companyId, caseId);
+    return this.caseView(row, spec, steps);
+  }
+
+  private caseView(row: FlowCaseRecord, spec: FlowDefinitionSpec, steps: FlowStepLog[]) {
     const currentStep =
       row.state === "done" || row.state === "stopped" ? null : spec.steps[row.nextIndex] ?? null;
 
@@ -1030,7 +1056,7 @@ export class FlowEngine {
       },
     );
     if (!reservation.reserved && reservation.replay) {
-      return { ...reservation.replay, idempotentReplay: true };
+      return this.replayCase(companyId, reservation.replay);
     }
     const reservedKey = reservation.reserved ? reservation.key : undefined;
     const lockTimestamp = reservation.reserved ? reservation.lockTimestamp : undefined;
@@ -1038,6 +1064,7 @@ export class FlowEngine {
 
     try {
       const row = await this.loadCaseRow(companyId, input.caseId);
+      const change = beginChange(row);
       if (row.rev !== input.expectedRev) {
         throw new Error(`Revision conflict: expected ${input.expectedRev}, current ${row.rev}`);
       }
@@ -1049,10 +1076,9 @@ export class FlowEngine {
       const nowIso = new Date(this.now()).toISOString();
 
       if (input.action === "stop") {
-        await this.updateCaseOptimistic(row, { state: "stopped", message: "已停止流程派发。" });
+        this.stageCase(change, { state: "stopped", message: "已停止流程派发。" });
+        const view = await this.commitChange(change, spec, reservation, { advance: false });
         committedMutation = true;
-        const view = await this.readCase(companyId, row.id);
-        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
         await this.events?.emit(companyId, "flow.stopped", "flow_case", row.id, { scene: row.scene });
         return view;
       }
@@ -1104,10 +1130,9 @@ export class FlowEngine {
         if (row.state !== "need") {
           throw new Error(`Step ${currentStep.code} is not awaiting material supply (state=${row.state})`);
         }
-        await this.updateCaseOptimistic(row, { materials: nextMaterials, message: "" });
+        this.stageCase(change, { materials: nextMaterials, message: "" });
+        const view = await this.commitChange(change, spec, reservation);
         committedMutation = true;
-        const view = await this.advanceDeterministic(companyId, row.id, spec);
-        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
         await this.events?.emit(companyId, "flow.materials_supplied", "flow_case", row.id, {
           stepCode: currentStep.code,
           nextState: view.case.state,
@@ -1179,16 +1204,18 @@ export class FlowEngine {
           verifiedAt: nowIso,
         };
 
+        const approvalId = await this.confirmLinkedCard(
+          companyId, row, currentStep, decision, proof, input.caller, input.approvalId,
+        );
         const proofRecord: StepProof = {
           stepCode: currentStep.code,
           decision,
           proof,
-          ...(input.approvalId ? { approvalId: input.approvalId } : {}),
+          ...(approvalId ? { approvalId } : {}),
           at: nowIso,
         };
 
-        // CAS-first: commit case revision BEFORE appending step log so losing concurrent writes leave zero log pollution!
-        await this.updateCaseOptimistic(row, {
+        this.stageCase(change, {
           nextIndex,
           materials: nextMaterials,
           proofs: [...row.proofs, proofRecord],
@@ -1201,29 +1228,24 @@ export class FlowEngine {
               ? `${currentStep.code} 已退回至 ${spec.steps[nextIndex]!.code} 修改。`
               : "",
         });
-        committedMutation = true;
-
-        await this.appendStepLog(companyId, row.id, {
+        this.stageStep(change, {
           stepIndex: row.nextIndex,
           stepCode: currentStep.code,
           roleKey: currentStep.role,
           kind: returnedForRework ? "review" : "confirmed",
           summary,
           structuredOutput: { decision, manualTransfer, returnedForRework, hasProof: true, handoff },
-          approvalId: input.approvalId ?? null,
+          approvalId,
           runId: null,
         });
 
         // When rewinding onto a compute step, stay in `need` so operator/agent supplies corrected materials
         // rather than immediately re-evaluating stale materials back into the rejected gate.
         const rewindStep = returnedForRework ? spec.steps[nextIndex] : null;
-        const view =
-          nextIndex >= spec.steps.length
-            ? await this.readCase(companyId, row.id)
-            : rewindStep && rewindStep.mode === "compute"
-              ? await this.readCase(companyId, row.id)
-              : await this.advanceDeterministic(companyId, row.id, spec);
-        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
+        const view = await this.commitChange(change, spec, reservation, {
+          advance: nextIndex < spec.steps.length && rewindStep?.mode !== "compute",
+        });
+        committedMutation = true;
         await this.events?.emit(
           companyId,
           returnedForRework ? "flow.step_returned" : "flow.step_confirmed",
@@ -1268,16 +1290,13 @@ export class FlowEngine {
           verifiedAt: nowIso,
         };
 
-        // CAS-first before appending step log!
-        await this.updateCaseOptimistic(row, {
+        this.stageCase(change, {
           nextIndex,
           materials: nextMaterials,
           state: nextIndex >= spec.steps.length ? "done" : "need",
           message: "",
         });
-        committedMutation = true;
-
-        await this.appendStepLog(companyId, row.id, {
+        this.stageStep(change, {
           stepIndex: row.nextIndex,
           stepCode: currentStep.code,
           roleKey: currentStep.role,
@@ -1288,11 +1307,8 @@ export class FlowEngine {
           runId: null,
         });
 
-        const view =
-          nextIndex >= spec.steps.length
-            ? await this.readCase(companyId, row.id)
-            : await this.advanceDeterministic(companyId, row.id, spec);
-        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
+        const view = await this.commitChange(change, spec, reservation, { advance: nextIndex < spec.steps.length });
+        committedMutation = true;
         await this.events?.emit(companyId, "flow.step_drafted", "flow_case", row.id, {
           stepCode: currentStep.code,
           nextState: view.case.state,
@@ -1336,7 +1352,7 @@ export class FlowEngine {
       },
     );
     if (!reservation.reserved && reservation.replay) {
-      return { ...reservation.replay, idempotentReplay: true };
+      return this.replayCase(companyId, reservation.replay);
     }
     const reservedKey = reservation.reserved ? reservation.key : undefined;
     const lockTimestamp = reservation.reserved ? reservation.lockTimestamp : undefined;
@@ -1344,6 +1360,7 @@ export class FlowEngine {
 
     try {
       const row = await this.loadCaseRow(companyId, input.caseId);
+      const change = beginChange(row);
       if (row.rev !== input.expectedRev) {
         throw new Error(`Revision conflict: expected ${input.expectedRev}, current ${row.rev}`);
       }
@@ -1370,9 +1387,8 @@ export class FlowEngine {
 
       const nowIso = new Date(this.now()).toISOString();
 
-      // P2 #15 fix: Returning a delivery reopens the case for rework instead of deadlocking in `done`!
+      const spec = await this.loadDefinitionSpec(companyId, row.definitionId);
       if (input.decision === "return") {
-        const spec = await this.loadDefinitionSpec(companyId, row.definitionId);
         const rewindIndex = findRewindIndex(spec, spec.steps.length);
         const returnProof: StepProof = {
           stepCode: "DELIVERY",
@@ -1380,16 +1396,14 @@ export class FlowEngine {
           proof,
           at: nowIso,
         };
-        await this.updateCaseOptimistic(row, {
+        this.stageCase(change, {
           nextIndex: rewindIndex,
           state: "need",
           delivery: null,
           proofs: [...row.proofs, returnProof],
           message: `交付验收已退回至 ${spec.steps[rewindIndex]!.code} 修改。`,
         });
-        committedMutation = true;
-
-        await this.appendStepLog(companyId, row.id, {
+        this.stageStep(change, {
           stepIndex: rewindIndex,
           stepCode: "DELIVERY",
           roleKey: "org",
@@ -1400,6 +1414,10 @@ export class FlowEngine {
           runId: null,
         });
 
+        const view = await this.commitChange(change, spec, reservation, {
+          advance: spec.steps[rewindIndex]!.mode !== "compute",
+        });
+        committedMutation = true;
         await this.ctx.activity.log({
           companyId,
           message: `Flow case ${row.id} delivery returned to ${spec.steps[rewindIndex]!.code}`,
@@ -1412,16 +1430,9 @@ export class FlowEngine {
           rewindTo: spec.steps[rewindIndex]!.code,
         });
 
-        const rewindStep = spec.steps[rewindIndex]!;
-        const view =
-          rewindStep.mode === "compute"
-            ? await this.readCase(companyId, row.id)
-            : await this.advanceDeterministic(companyId, row.id, spec);
-        await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
         return view;
       }
 
-      // CAS-first on `accept` BEFORE recording decision memory so losing concurrent calls NEVER duplicate memories!
       await this.assertBoundSourcesStillValid(companyId, row, input.caller);
       const proofLeak = detectSensitiveLeak(proof);
       if (proofLeak) {
@@ -1451,20 +1462,11 @@ export class FlowEngine {
         rev: row.rev + 1,
         ...(memoryId ? { memoryId } : {}),
       };
-      await this.updateCaseOptimistic(row, {
+      this.stageCase(change, {
         delivery,
         activeApprovalId: null,
         message: "已确认验收交付并沉淀决策记忆。",
       });
-      committedMutation = true;
-      if (row.linkedIssueId && typeof this.ctx.issues?.update === "function") {
-        try {
-          await this.ctx.issues.update(row.linkedIssueId, { status: "done" }, companyId);
-        } catch {
-          // Best-effort tracking issue closure.
-        }
-      }
-
       if (this.memories && memoryId) {
         const stepHighlights = steps
           .filter((s) => s.kind === "checked" || s.kind === "confirmed" || s.kind === "draft")
@@ -1482,7 +1484,7 @@ export class FlowEngine {
         if (row.referenceSourceId && row.referenceRev != null) {
           sourceRevs[row.referenceSourceId] = row.referenceRev;
         }
-        await this.memories.record(companyId, {
+        const memory = this.memories.prepareRecord(companyId, {
           id: memoryId,
           scene: row.scene,
           caseId: row.id,
@@ -1492,6 +1494,17 @@ export class FlowEngine {
           rationale: stepHighlights,
           sourceRevs,
         });
+        change.writes.push(memory.write);
+      }
+
+      const view = await this.commitChange(change, spec, reservation, { advance: false });
+      committedMutation = true;
+      if (row.linkedIssueId && typeof this.ctx.issues?.update === "function") {
+        try {
+          await this.ctx.issues.update(row.linkedIssueId, { status: "done" }, companyId);
+        } catch {
+          // Best-effort tracking issue closure.
+        }
       }
 
       await this.ctx.activity.log({
@@ -1507,8 +1520,6 @@ export class FlowEngine {
         memoryId,
       });
 
-      const view = await this.readCase(companyId, row.id);
-      await this.commitIdempotency(companyId, reservedKey, lockTimestamp, row.id, view);
       return view;
     } catch (err) {
       if (!committedMutation) {
@@ -1518,15 +1529,9 @@ export class FlowEngine {
     }
   }
 
-  private async advanceDeterministic(
-    companyId: string,
-    caseId: string,
-    spec: FlowDefinitionSpec,
-    autoOrchestrate = true,
-  ) {
-    let row = await this.loadCaseRow(companyId, caseId);
-
-    while (row.nextIndex < spec.steps.length) {
+  private advanceDeterministic(change: CaseChange, spec: FlowDefinitionSpec): void {
+    while (change.row.nextIndex < spec.steps.length) {
+      const { row } = change;
       const step = spec.steps[row.nextIndex]!;
       const flatMaterials = Object.fromEntries(
         Object.entries(row.materials).map(([k, v]) => [k, v.value]),
@@ -1535,11 +1540,11 @@ export class FlowEngine {
       if (step.requiredFields && step.requiredFields.length > 0) {
         const missing = step.requiredFields.filter((k) => !flatMaterials[k]?.trim());
         if (missing.length > 0) {
-          await this.updateCaseOptimistic(row, {
+          this.stageCase(change, {
             state: "need",
             message: `${step.code} 需要补充 ${missing.join("、")}（每行填写 字段=值）。`,
           });
-          return this.readCase(companyId, caseId);
+          return;
         }
       }
 
@@ -1551,11 +1556,11 @@ export class FlowEngine {
           row.stepOutputs,
         );
         if (outcome.kind === "need") {
-          await this.updateCaseOptimistic(row, {
+          this.stageCase(change, {
             state: "need",
             message: `${step.code} ${outcome.text}`,
           });
-          return this.readCase(companyId, caseId);
+          return;
         }
         const nextIndex = row.nextIndex + 1;
         const draftSummary = outcome.draftSummary ?? `${step.code} 核算完成`;
@@ -1572,14 +1577,13 @@ export class FlowEngine {
           ...row.stepOutputs,
           [step.code]: outcome.outputs ?? {},
         };
-        // CAS-first before appending compute step log!
-        await this.updateCaseOptimistic(row, {
+        this.stageCase(change, {
           nextIndex,
           stepOutputs: nextOutputs,
           state: nextIndex >= spec.steps.length ? "done" : "need",
           message: "",
         });
-        await this.appendStepLog(companyId, row.id, {
+        this.stageStep(change, {
           stepIndex: row.nextIndex,
           stepCode: step.code,
           roleKey: step.role,
@@ -1593,38 +1597,30 @@ export class FlowEngine {
           approvalId: null,
           runId: null,
         });
-        row = await this.loadCaseRow(companyId, caseId);
         continue;
       }
 
       if (step.mode === "gate") {
         const gatePrompt = [step.output, step.check].filter(Boolean).join(" · ") || step.name;
-        await this.updateCaseOptimistic(row, {
+        this.stageCase(change, {
           state: "review",
           message: `${step.code} 待人工核验：${gatePrompt}`,
         });
-        if (autoOrchestrate) {
-          await this.orchestrateGateConfirmation(companyId, caseId, step, gatePrompt);
-        }
-        return this.readCase(companyId, caseId);
+        return;
       }
 
       if (step.mode === "draft") {
-        await this.updateCaseOptimistic(row, {
+        this.stageCase(change, {
           state: "draft_pending",
           message: `${step.code} 待起草（请调用 zhimai_flow_read 获取脱敏上下文，生成草稿后调用 zhimai_flow_submit action=draft）。`,
         });
-        if (autoOrchestrate) {
-          await this.orchestrateDraftWakeup(companyId, caseId, step);
-        }
-        return this.readCase(companyId, caseId);
+        return;
       }
     }
 
-    if (row.state !== "done") {
-      await this.updateCaseOptimistic(row, { state: "done", message: "流程步骤已全部完成，待验收。" });
+    if (change.row.state !== "done") {
+      this.stageCase(change, { state: "done", message: "流程步骤已全部完成，待验收。" });
     }
-    return this.readCase(companyId, caseId);
   }
 
   private async resolveRoleAgentId(companyId: string, roleKey: string): Promise<string | null> {
@@ -1638,6 +1634,67 @@ export class FlowEngine {
     } catch {
       return null;
     }
+  }
+
+  // A host confirmation is a decision on a specific case revision. Do not trust an
+  // interaction ID supplied by a tool caller or treat an expired card as acceptance.
+  private async confirmLinkedCard(
+    companyId: string,
+    row: FlowCaseRecord,
+    step: FlowStepSpec,
+    decision: string,
+    proof: string,
+    caller: FlowCallerContext | undefined,
+    suppliedCardId: string | undefined,
+  ): Promise<string | null> {
+    const issueId = row.linkedIssueId;
+    if (!issueId) {
+      if (row.activeApprovalId || suppliedCardId !== undefined) {
+        throw new Error("Missing linked issue for this confirmation.");
+      }
+      return null;
+    }
+    // Recover a lost binding only by the key the host received for this exact
+    // revision. Never select the latest card or trust an ID from the caller.
+    const key = `gate:${row.id}:${step.code}:${row.rev}`;
+    const cards = await this.ctx.issues.listInteractions(issueId, companyId);
+    const matches = cards.filter((card) => card.companyId === companyId && card.issueId === issueId &&
+      card.kind === "request_confirmation" && card.idempotencyKey === key);
+    const card = matches[0];
+    if (!card || matches.length !== 1 || (row.activeApprovalId && card.id !== row.activeApprovalId)) {
+      throw new Error("Confirmation does not match this company, issue, step and revision.");
+    }
+    const cardId = card.id;
+    if (suppliedCardId !== undefined && suppliedCardId !== cardId) {
+      throw new Error("Approval ID does not match this gate.");
+    }
+
+    // Only decisions expressed by the native card can be attributed to it.
+    // A custom branch or manual handoff must never override a resolved card.
+    const choices = step.options ?? ["通过", "退回", "转人工"];
+    const action = decision === "退回" ? "reject" : decision === choices[0] && decision !== "转人工" ? "accept" : null;
+    if (!action) {
+      if (card.status !== "pending") throw new Error("Decision conflicts with a resolved confirmation.");
+      return null;
+    }
+    const expected = action === "accept" ? "accepted" : "rejected";
+    if (card.status === expected) return cardId;
+    if (card.status !== "pending") throw new Error("Decision conflicts with the native confirmation.");
+    const actorUserId = caller?.userId?.trim();
+    if (!actorUserId || caller?.agentId) {
+      throw new Error("A pending human confirmation requires a verified board user.");
+    }
+    // The host rechecks active membership and serializes conflicting decisions.
+    // On retry after a lost reply the matching final state above is sufficient.
+    const { interaction } = await this.ctx.issues.respondInteraction(
+      issueId, cardId, { action, actorUserId, ...(action === "reject" ? { reason: proof } : {}) }, companyId,
+    );
+    if (interaction.id !== cardId || interaction.companyId !== companyId ||
+        interaction.issueId !== issueId || interaction.kind !== "request_confirmation" ||
+        interaction.status !== expected) {
+      throw new Error("Decision conflicts with the native confirmation.");
+    }
+    return cardId;
   }
 
   private async ensureTrackingIssue(
@@ -1892,33 +1949,22 @@ export class FlowEngine {
     }));
   }
 
-  private async appendStepLog(
-    companyId: string,
-    caseId: string,
-    entry: Omit<FlowStepLog, "id" | "createdAt">,
-  ): Promise<void> {
-    await this.ctx.db.execute(
-      `INSERT INTO ${table(this.ctx, "flow_steps")}
-       (id, company_id, case_id, step_index, step_code, role_key, kind, summary, structured_output, approval_id, run_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)`,
-      [
-        randomUUID(),
-        companyId,
-        caseId,
-        entry.stepIndex,
-        entry.stepCode,
-        entry.roleKey,
-        entry.kind,
-        entry.summary,
-        JSON.stringify(entry.structuredOutput),
-        entry.approvalId,
-        entry.runId,
+  private stageStep(change: CaseChange, entry: Omit<FlowStepLog, "id" | "createdAt">) {
+    const id = randomUUID();
+    change.addedSteps.push({ ...entry, id, createdAt: new Date(this.now()).toISOString() });
+    change.writes.push({
+      sql: `INSERT INTO ${table(this.ctx, "flow_steps")}
+            (id, company_id, case_id, step_index, step_code, role_key, kind, summary, structured_output, approval_id, run_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)`,
+      params: [
+        id, change.row.companyId, change.row.id, entry.stepIndex, entry.stepCode, entry.roleKey,
+        entry.kind, entry.summary, JSON.stringify(entry.structuredOutput), entry.approvalId, entry.runId,
       ],
-    );
+    });
   }
 
-  private async updateCaseOptimistic(
-    current: FlowCaseRecord,
+  private stageCase(
+    change: CaseChange,
     patch: Partial<
       Pick<
         FlowCaseRecord,
@@ -1933,44 +1979,22 @@ export class FlowEngine {
         | "message"
       >
     >,
-  ): Promise<void> {
-    const result = await this.ctx.db.execute(
-      `UPDATE ${table(this.ctx, "flow_cases")}
-       SET state = $1,
-           next_index = $2,
-           materials = $3::jsonb,
-           step_outputs = $4::jsonb,
-           proofs = $5::jsonb,
-           active_approval_id = $6,
-           manual_transfer = $7,
-           delivery = $8::jsonb,
-           message = $9,
-           rev = rev + 1,
-           updated_at = now()
-       WHERE company_id = $10 AND id = $11 AND rev = $12`,
-      [
-        patch.state ?? current.state,
-        patch.nextIndex ?? current.nextIndex,
-        JSON.stringify(patch.materials ?? current.materials),
-        JSON.stringify(patch.stepOutputs ?? current.stepOutputs),
-        JSON.stringify(patch.proofs ?? current.proofs),
-        patch.activeApprovalId !== undefined ? patch.activeApprovalId : current.activeApprovalId,
-        patch.manualTransfer !== undefined ? patch.manualTransfer : current.manualTransfer,
-        patch.delivery !== undefined
-          ? patch.delivery
-            ? JSON.stringify(patch.delivery)
-            : null
-          : current.delivery
-            ? JSON.stringify(current.delivery)
-            : null,
-        patch.message !== undefined ? patch.message : current.message,
-        current.companyId,
-        current.id,
-        current.rev,
+  ): void {
+    const current = change.row;
+    const next = { ...current, ...patch, rev: current.rev + 1, updatedAt: new Date(this.now()).toISOString() };
+    change.writes.push({
+      sql: `UPDATE ${table(this.ctx, "flow_cases")}
+            SET state = $1, next_index = $2, materials = $3::jsonb, step_outputs = $4::jsonb,
+                proofs = $5::jsonb, active_approval_id = $6, manual_transfer = $7, delivery = $8::jsonb,
+                message = $9, rev = rev + 1, updated_at = now()
+            WHERE company_id = $10 AND id = $11 AND rev = $12`,
+      params: [
+        next.state, next.nextIndex, JSON.stringify(next.materials), JSON.stringify(next.stepOutputs),
+        JSON.stringify(next.proofs), next.activeApprovalId, next.manualTransfer,
+        next.delivery ? JSON.stringify(next.delivery) : null, next.message,
+        current.companyId, current.id, current.rev,
       ],
-    );
-    if (result.rowCount !== 1) {
-      throw new Error(`Concurrent update detected on flow case ${current.id}; refresh and retry.`);
-    }
+    });
+    change.row = next;
   }
 }

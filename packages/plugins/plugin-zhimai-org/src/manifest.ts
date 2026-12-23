@@ -24,6 +24,8 @@ const manifest: PaperclipPluginManifestV1 = {
     "issues.wakeup",
     "issue.comments.create",
     "issue.interactions.create",
+    "issue.interactions.read",
+    "issue.interactions.respond",
     "issue.documents.read",
     "issue.documents.write",
     "approvals.read",

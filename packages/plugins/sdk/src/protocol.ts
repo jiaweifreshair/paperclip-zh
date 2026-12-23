@@ -1,6 +1,6 @@
 import type { PluginWorkspaceParams, PluginWorkspacePrepareParams, PluginWorkspacePrepareResult, PluginWorkspaceResult } from "./workspace-provider.js";
 import type { PluginEnvironmentTaskParams, PluginEnvironmentTaskResult } from "./environment-tasks.js";
-import type { PluginAgentRuntimeState, PluginAgentRuntimeIdentity } from "./types.js";
+import type { PluginAgentRuntimeState, PluginAgentRuntimeIdentity, PluginDatabaseWrite } from "./types.js";
 import type { AgentLifecycleRequest, AgentLifecycleResult, RunStartupStage } from "@paperclipai/shared";
 import type { AiConnectionRouterRequest, AiConnectionRouterResult } from "@paperclipai/shared";
 /**
@@ -1740,6 +1740,10 @@ export interface WorkerToHostMethods {
   "db.execute": [
     params: { sql: string; params?: unknown[] },
     result: { rowCount: number },
+  ];
+  "db.executeAtomic": [
+    params: { statements: PluginDatabaseWrite[] },
+    result: void,
   ];
 
   // Entities

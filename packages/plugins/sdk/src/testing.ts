@@ -966,6 +966,12 @@ export function createTestHarness(options: TestHarnessOptions): TestHarness {
         dbExecutes.push({ sql, params });
         return { rowCount: 0 };
       },
+      async executeAtomic(statements) {
+        requireCapability(manifest, capabilitySet, "database.namespace.write");
+        // The default harness only records writes. A storage fixture must implement
+        // executeAtomic itself to model transaction isolation and rollback.
+        dbExecutes.push(...statements);
+      },
     },
     http: {
       async fetch(url, init) {

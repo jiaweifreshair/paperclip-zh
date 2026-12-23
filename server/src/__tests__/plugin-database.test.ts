@@ -554,6 +554,7 @@ describeEmbeddedPostgres("plugin database namespaces", () => {
       "001_llm_wiki.sql",
       "002_paperclip_distillation.sql",
       "003_spaces.sql",
+      "004_zhimai.sql",
     ]);
 
     const constraintRows = Array.from(
@@ -643,6 +644,27 @@ describeEmbeddedPostgres("plugin database namespaces", () => {
       .from(pluginMigrations)
       .where(and(eq(pluginMigrations.pluginId, pluginId), eq(pluginMigrations.status, "applied")));
     expect(migrations).toHaveLength(1);
+  });
+
+  it("commits a guarded write and its receipt together, or rolls back the whole batch", async () => {
+    const pluginManifest = manifest();
+    const namespace = derivePluginDatabaseNamespace(pluginManifest.id);
+    const notes = `${namespace}.notes`;
+    const packageRoot = await createPluginPackage(pluginManifest, `CREATE TABLE ${notes} (id uuid PRIMARY KEY, body text NOT NULL);`);
+    const pluginId = await installPluginRecord(pluginManifest);
+    const pluginDb = pluginDatabaseService(db);
+    await pluginDb.applyMigrations(pluginId, pluginManifest, packageRoot);
+    const change = { sql: `INSERT INTO ${notes} (id, body) VALUES ($1, $2)`, params: [randomUUID(), "v1"] };
+    const receipt = { ...change, params: [randomUUID(), "receipt"] };
+    const read = () => pluginDb.query(pluginId, `SELECT body FROM ${notes} ORDER BY body`);
+    await expect(pluginDb.executeAtomic(pluginId, [change, { sql: "DELETE FROM public.issues" }])).rejects.toThrow(/namespace/i);
+    await expect(pluginDb.executeAtomic(pluginId, [change, change])).rejects.toThrow();
+    await expect(pluginDb.executeAtomic(pluginId, [
+      change, { sql: `UPDATE ${notes} SET body = $1 WHERE id = $2`, params: ["v2", randomUUID()] }, receipt,
+    ])).rejects.toThrow(/row/i);
+    expect(await read()).toEqual([]);
+    await pluginDb.executeAtomic(pluginId, [change, receipt]);
+    expect(await read()).toEqual([{ body: "receipt" }, { body: "v1" }]);
   });
 
   it("rejects runtime writes to public core tables", async () => {
