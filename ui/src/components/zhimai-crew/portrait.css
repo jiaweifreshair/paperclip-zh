@@ -1,0 +1,40 @@
+/* Keep the illustration square in rectangular org-chart and header slots.
+   Each source SVG owns its gesture and receives a motion fragment. */
+.zm-portrait {
+  container: zm-portrait / size;
+  --zm-tone: var(--organization-mark-accent);
+}
+.zm-portrait[data-seat="risk"] { --zm-tone: var(--agent-7a); }
+.zm-portrait[data-seat="finance"] { --zm-tone: var(--agent-8a); }
+.zm-portrait[data-seat="product"] { --zm-tone: var(--agent-9a); }
+.zm-portrait[data-seat="creative"] { --zm-tone: var(--agent-4b); }
+.zm-portrait[data-seat="live"] { --zm-tone: var(--agent-2b); }
+.zm-portrait[data-seat="media"] { --zm-tone: var(--agent-2a); }
+.zm-portrait[data-seat="care"] { --zm-tone: var(--agent-10b); }
+.zm-portrait[data-seat="logistics"] { --zm-tone: var(--agent-7a); }
+.zm-portrait[data-muted] { filter: grayscale(0.85); }
+.zm-portrait-frame {
+  display: grid;
+  place-items: center;
+  width: min(100cqw, 100cqh);
+  aspect-ratio: 1;
+}
+.zm-portrait-frame .zm-portrait-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+}
+.zm-portrait-badge {
+  display: grid;
+  place-items: center;
+  width: 96%;
+  padding: 21%;
+  aspect-ratio: 1;
+  color: var(--agent-3a);
+  background: var(--zm-tone);
+  border-radius: 50%;
+}
+.zm-portrait-badge > svg { width: 100%; height: 100%; }
