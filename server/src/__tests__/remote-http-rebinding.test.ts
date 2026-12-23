@@ -380,12 +380,20 @@ describe("guarded remote HTTP fetch (PAP-17098 DNS rebinding)", () => {
     // This is why the headers deadline is a hard timer rather than
     // `req.setTimeout`: an idle timeout never fires against this peer, because
     // every trickled header line resets it.
+    let headerLines = 0;
     const raw = netCreateServer((socket) => {
-      socket.write("HTTP/1.1 200 OK\r\n");
-      const beat = setInterval(() => socket.write("x-pad: keepalive\r\n"), 25);
-      const stop = () => clearInterval(beat);
-      socket.on("close", stop);
-      socket.on("error", stop);
+      // On Linux the accept callback can run before the client has attached
+      // its HTTP parser. Start the response only once the request arrives.
+      socket.once("data", () => {
+        socket.write("HTTP/1.1 200 OK\r\n");
+        const beat = setInterval(() => {
+          socket.write("x-pad: keepalive\r\n");
+          headerLines++;
+        }, 25);
+        const stop = () => clearInterval(beat);
+        socket.on("close", stop);
+        socket.on("error", stop);
+      });
     });
     await new Promise<void>((resolve) => raw.listen(0, "127.0.0.1", resolve));
     const port = (raw.address() as AddressInfo).port;
@@ -400,6 +408,7 @@ describe("guarded remote HTTP fetch (PAP-17098 DNS rebinding)", () => {
         error: guardError,
       })).rejects.toMatchObject({ code: "remote_http_response_timeout" });
 
+      expect(headerLines).toBeGreaterThan(0);
       await flush();
       expect(network.sockets.map((socket) => socket.destroyed)).toEqual([true]);
     } finally {
