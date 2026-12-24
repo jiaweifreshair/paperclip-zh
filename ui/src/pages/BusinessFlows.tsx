@@ -15,6 +15,7 @@ import { Button } from "../components/ui/button";
 import { ProcedureActivity } from "../components/ZhimaiCrewBoard";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { hasZhimaiPortrait, ZhimaiPortrait } from "../components/ZhimaiPortrait";
+import { useCopyAction } from "../lib/use-copy-action";
 import type { BusinessPlan as Plan, Registry } from "../lib/zhimai-work";
 import {
   confirmPluginFlow,
@@ -783,7 +784,15 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
   const [handoverAgent, setHandoverAgent] = useState<Record<string, string>>({});
   const [memQuery, setMemQuery] = useState("");
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const [copiedConnector, setCopiedConnector] = useState(false);
+  const { status: connectorStatus, copied: copiedConnector, copy: copyConnector } = useCopyAction(2400);
+
+  useEffect(() => {
+    if (connectorStatus === "copied") {
+      setBanner({ kind: "ok", text: "已复制本地智能体接入配置，请粘贴到桌面端或本机智能体工具。" });
+    } else if (connectorStatus === "failed") {
+      setBanner({ kind: "err", text: "未能复制配置，请检查浏览器的剪贴板权限后重试。" });
+    }
+  }, [connectorStatus]);
 
   const copyLocalAgentConnector = () => {
     const base = typeof window !== "undefined" ? window.location.origin : "";
@@ -800,19 +809,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
       null,
       2,
     );
-    void navigator.clipboard
-      .writeText(snippet)
-      .then(() => {
-        setCopiedConnector(true);
-        setBanner({
-          kind: "ok",
-          text: "已复制本地智能体接入配置，在桌面端或本机智能体工具粘贴后即可与组织流程实时联动。",
-        });
-        setTimeout(() => setCopiedConnector(false), 2400);
-      })
-      .catch(() => {
-        setBanner({ kind: "err", text: "当前浏览器未授予剪贴板权限，请稍后重试。" });
-      });
+    void copyConnector(snippet);
   };
 
   const readOnly = flowsQuery.isRefetchError;

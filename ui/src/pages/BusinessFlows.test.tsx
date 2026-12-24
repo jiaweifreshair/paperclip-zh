@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "../api/api-error";
+import * as clipboard from "../lib/clipboard";
 import { BusinessFlows } from "./BusinessFlows";
 
 const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
@@ -69,7 +70,33 @@ afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
   errors.clear();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+it("copies only the local MCP endpoint and clears the success state when copying fails", async () => {
+  const write = vi.spyOn(clipboard, "copyTextToClipboard")
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("Clipboard blocked"))
+    .mockResolvedValueOnce(undefined);
+  await render();
+  api.get.mockResolvedValue([]);
+  await act(async () => { button("数字同事与授权 0").click(); });
+  await flush();
+  await vi.waitFor(() => expect(findButton("复制本地智能体接入配置")).toBeDefined());
+  await act(async () => { button("复制本地智能体接入配置").click(); });
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(write.mock.calls[0]![0])).toEqual({
+    mcpServers: { zhimaiOrg: { type: "http", url: `${window.location.origin}/mcp/paperclip` } },
+  });
+  await act(async () => { button("已复制接入配置").click(); });
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toContain("未能复制配置");
+  expect(findButton("已复制接入配置")).toBeUndefined();
+  await act(async () => { button("复制本地智能体接入配置").click(); });
+  expect(write).toHaveBeenCalledTimes(3);
+  expect(host.textContent).toContain("已复制本地智能体接入配置");
+  expect(host.textContent).not.toContain("未能复制配置");
 });
 
 it("opens the legacy registry on the first read if the plugin is unavailable", async () => {
