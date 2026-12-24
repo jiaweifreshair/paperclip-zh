@@ -873,6 +873,46 @@ describe("plugin proactive company scope (LOOA-629)", () => {
   });
 });
 
+describe("plugin worker startup", () => {
+  it("keeps early company reads from invalidating setup subscriptions", async () => {
+    const subscribe = vi.fn(async () => undefined);
+    const get = vi.fn(async () => ({ id: "company-1" }));
+    const settled = vi.fn();
+    const handle = createPluginWorkerHandle("test.plugin", {
+      entrypointPath: INVOCATION_SCOPE_WORKER_ENTRYPOINT,
+      manifest: { ...TEST_MANIFEST, capabilities: ["events.subscribe", "companies.read"] },
+      config: { subscribeOnStart: true },
+      instanceInfo: { instanceId: "instance-1", hostVersion: "1.0.0" },
+      apiVersion: 1,
+      hostHandlers: createHostClientHandlers({
+        pluginId: "test.plugin",
+        capabilities: ["events.subscribe", "companies.read"],
+        services: { events: { subscribe }, companies: { get } } as unknown as HostServices,
+      }),
+    });
+    const read = {
+      key: "probe", companyId: "company-1",
+      params: { mode: "echo", requestedCompanyId: "company-1" },
+    } as HostToWorkerMethods["getData"][0];
+    try {
+      const ready = handle.start();
+      const early = handle.call("getData", read, undefined, undefined, settled);
+      const [init, request] = await Promise.allSettled([ready, early]);
+      expect(init).toEqual({ status: "fulfilled", value: undefined });
+      expect(request).toMatchObject({
+        status: "rejected",
+        reason: { code: PLUGIN_WORKER_UNAVAILABLE_CODE, workerStatus: "starting" },
+      });
+      expect(settled).toHaveBeenCalledTimes(1);
+      expect(get).not.toHaveBeenCalled();
+      expect(subscribe).toHaveBeenCalledExactlyOnceWith({ eventPattern: "approval.decided", filter: null });
+      await expect(handle.call("getData", read)).resolves.toEqual({ id: "company-1" });
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+});
+
 describe("plugin proactive events.subscribe: options-seeded scope + filter parity (LOOA-695)", () => {
   // The chat gateway subscribes to issue.*/approval.* from setup() via
   // ctx.events.on(name, { companyId }, fn), which the SDK turns into a proactive

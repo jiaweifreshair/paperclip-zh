@@ -93,6 +93,10 @@ rl.on("line", (line) => {
       });
       return;
     }
+    if (original.initialize) {
+      send({ jsonrpc: "2.0", id: original.id, result: { ok: true, supportedMethods: ["getData"] } });
+      return;
+    }
 
     send({
       jsonrpc: "2.0",
@@ -105,6 +109,18 @@ rl.on("line", (line) => {
   const method = message && typeof message.method === "string" ? message.method : null;
 
   if (method === "initialize") {
+    if (message.params.config?.subscribeOnStart) {
+      // Like ctx.events.on() in setup(), this has no host-issued invocation.
+      const id = `setup-${nextRequestId++}`;
+      pendingNested.set(id, { id: message.id, initialize: true });
+      send({
+        jsonrpc: "2.0",
+        id,
+        method: "events.subscribe",
+        params: { eventPattern: "approval.decided", filter: null },
+      });
+      return;
+    }
     send({
       jsonrpc: "2.0",
       id: message.id,

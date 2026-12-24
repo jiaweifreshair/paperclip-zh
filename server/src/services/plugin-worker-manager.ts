@@ -3871,7 +3871,10 @@ export function createPluginWorkerHandle(
       startupContextId?: string,
       observeResult?: (result: HostToWorkerMethods[M][1]) => Promise<void>,
     ): Promise<HostToWorkerMethods[M][1]> {
-      if (status !== "running" && status !== "starting") {
+      // initialize uses callInternal. A public call during setup would install
+      // a company scope before the worker can register its unscoped event
+      // subscriptions. Refuse it before dispatch so callers can retry safely.
+      if (status !== "running") {
         onWorkerSettled?.();
         return Promise.reject(
           new PluginWorkerUnavailableError({ pluginId, workerStatus: status,
@@ -3882,7 +3885,7 @@ export function createPluginWorkerHandle(
     },
 
     openLoginPtySession(input: LoginPtyOpenInput) {
-      if (status !== "running" && status !== "starting") {
+      if (status !== "running") {
         return Promise.reject(
           new Error(
             `Cannot open a login pseudo-terminal — worker for "${pluginId}" is ${status}`,
@@ -3893,7 +3896,7 @@ export function createPluginWorkerHandle(
     },
 
     openDuplexChannel(input: DuplexChannelOpenInput) {
-      if (status !== "running" && status !== "starting") {
+      if (status !== "running") {
         return Promise.reject(
           new Error(
             `Cannot open a duplex channel — worker for "${pluginId}" is ${status}`,
