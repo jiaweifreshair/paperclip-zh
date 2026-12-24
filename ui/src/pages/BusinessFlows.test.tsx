@@ -55,8 +55,12 @@ async function refresh(key: string, error?: Error) {
   await flush();
 }
 
+function findButton(text: string) {
+  return Array.from(host.querySelectorAll("button")).find(button => button.textContent?.trim() === text);
+}
+
 function button(text: string) {
-  const control = Array.from(host.querySelectorAll("button")).find(button => button.textContent === text);
+  const control = findButton(text);
   expect(control, text).toBeDefined();
   return control!;
 }
@@ -76,26 +80,30 @@ it("opens the legacy registry on the first read if the plugin is unavailable", a
 
 it("keeps the case and blocks writes on a failed background refresh until recovery", async () => {
   await render();
-  expect(button("中止案卷").disabled).toBe(false);
+  expect(button("中止").disabled).toBe(false);
   await refresh("flows", unavailable);
   expect(host.textContent).toContain("核算案卷");
   expect(host.textContent).toContain("刷新失败");
   expect(api.get).not.toHaveBeenCalled();
-  expect(button("中止案卷").disabled).toBe(true);
+  expect(button("中止").disabled).toBe(true);
   expect(button("发起新流程").disabled).toBe(true);
+  await act(async () => { button("中止").click(); });
+  expect(findButton("确认中止")).toBeUndefined();
   await refresh("flows");
-  expect(button("中止案卷").disabled).toBe(false);
+  expect(button("中止").disabled).toBe(false);
   expect(button("发起新流程").disabled).toBe(false);
 });
 
 it("shows cached detail read-only during a transient error and hides it on denial", async () => {
   await render();
   await refresh("flow-detail", unavailable);
-  expect(button("中止案卷").disabled).toBe(true);
+  expect(button("中止").disabled).toBe(true);
   await refresh("flow-detail");
-  expect(button("中止案卷").disabled).toBe(false);
+  expect(button("中止").disabled).toBe(false);
   await refresh("flow-detail", denied);
-  expect(host.textContent).not.toContain("中止案卷");
+  expect(host.textContent).toContain("读取案卷详情失败");
+  expect(findButton("中止")).toBeUndefined();
+  expect(findButton("确认中止")).toBeUndefined();
 });
 
 it.each([401, 403])("hides cached company data on %i without switching to the legacy API", async (status) => {

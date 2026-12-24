@@ -309,6 +309,8 @@ databaseSuite("Headless Paperclip full-stack E2E (createApp + SDK + pc CLI)", ()
     const cliEnv = {
       ...process.env,
       HOME: tempHomeDir,
+      // Every command starts a new Node process. Share compiled modules only within this test.
+      NODE_COMPILE_CACHE: path.join(tempHomeDir, ".node-compile-cache"),
       PAPERCLIP_HOME: path.join(tempHomeDir, ".paperclip"),
       PAPERCLIP_API_URL: apiBase,
       PAPERCLIP_CLI_PERSONA: "pc",
