@@ -49,7 +49,7 @@ it.each([true, false])("retains exact synthetic compiler output before admission
   expect(packaged.leaks).toEqual([]);
   await copyRetainedSourceSdk(f.temporaryRoot, executionId, sourceRevision, f.uploadDir, []);
   const bounded = path.join(f.root, "bounded");
-  await promisify(execFile)(process.execPath, [new URL("./artifact-budget.mjs", import.meta.url).pathname, "stage", "evidence", f.uploadDir, bounded]);
+  await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "artifact-budget.mjs"), "stage", "evidence", f.uploadDir, bounded]);
   await rm(f.temporaryRoot, { recursive: true });
   for (const file of receipt.files) {
     const retained = path.join(f.uploadDir, SOURCE_SDK_DIAGNOSTICS, file.retainedPath);
