@@ -26,6 +26,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "../lib/utils";
 import { ThemeToggle } from "./ThemeToggle";
 import { SidebarServerInfo } from "./SidebarServerInfo";
+import { currentLanguage } from "../i18n/workbench";
 
 const INVITES_PATH = "/company/settings/members?tab=invites";
 const DOCS_URL = "https://docs.paperclip.ing/";
@@ -153,9 +154,14 @@ export function SidebarAccountMenu({
 
   const signOutMutation = useSignOut({ onSignedOut: closeNavigationChrome });
 
-  const displayName = session?.user.name?.trim() || "Board";
+  const isZh = currentLanguage() !== "en";
+  const rawName = session?.user.name?.trim();
+  const displayName = !rawName || (isZh && rawName === "Board") ? (isZh ? "管理员" : "Board") : rawName;
   const secondaryLabel =
-    session?.user.email?.trim() || (deploymentMode === "authenticated" ? "Signed in" : "Local workspace board");
+    session?.user.email?.trim() ||
+    (deploymentMode === "authenticated"
+      ? (isZh ? "已登录" : "Signed in")
+      : (isZh ? "本机工作台管理员" : "Local workspace board"));
   const initials = deriveInitials(displayName);
   const profileHref = userProfilePath(session?.user);
 

@@ -92,6 +92,11 @@ test("bootstrapOrganization installs/enables plugins, bootstraps admin, and gran
       assert.deepEqual(body.enabledCatalogEntryIds, ["tool-1", "tool-2"]);
       return Response.json({ profile: { id: "prof-1" } });
     }
+    if (pathname === `/api/plugins/paperclipai.plugin-llm-wiki/companies/${companyId}/local-folders/wiki-root` && method === "PUT") {
+      assert.equal(body.path, "/data/wiki-root");
+      assert.equal(body.access, "readWrite");
+      return Response.json({ folderKey: "wiki-root", status: "configured", path: body.path });
+    }
     if (pathname === "/api/plugins/paperclipai.plugin-llm-wiki/actions/enable-paperclip-distillation-active-projects") {
       return Response.json({ data: { enabledCount: 2 } });
     }
@@ -104,6 +109,7 @@ test("bootstrapOrganization installs/enables plugins, bootstraps admin, and gran
       companyId,
       token: "pcp_board_test",
       wikiPath: "/app/packages/plugins/plugin-llm-wiki",
+      wikiRoot: "/data/wiki-root",
       orgPath: "/app/packages/plugins/plugin-zhimai-org",
       enableWikiDistillation: true,
       waitTimeoutMs: 5000,
@@ -116,6 +122,7 @@ test("bootstrapOrganization installs/enables plugins, bootstraps admin, and gran
   assert.equal(receipt.connectors.length, 2);
   assert.equal(receipt.connectors[0].enabledToolCount, 2);
   assert.equal(receipt.adminBootstrap.userId, "owner-1");
+  assert.equal(receipt.wikiRoot.status, "configured");
   assert.equal(receipt.wikiDistillation.enabledCount, 2);
 });
 

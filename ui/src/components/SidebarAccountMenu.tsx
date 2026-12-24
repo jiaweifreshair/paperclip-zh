@@ -27,6 +27,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "../lib/utils";
 import { LanguagePicker } from "../i18n/LanguagePicker";
+import { currentLanguage, uiText } from "../i18n/workbench";
 import { ThemeToggle } from "./ThemeToggle";
 import { SidebarServerInfo } from "./SidebarServerInfo";
 import { TruncatedText } from "./TruncatedText";
@@ -58,11 +59,15 @@ interface MenuActionProps {
 }
 
 function deriveInitials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const clean = name.trim();
+  if (/^[\u4e00-\u9fff]/.test(clean)) {
+    return clean.slice(0, 1);
+  }
+  const parts = clean.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
     return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
   }
-  return name.slice(0, 2).toUpperCase();
+  return clean.slice(0, 2).toUpperCase();
 }
 
 function MenuAction({
@@ -154,9 +159,14 @@ export function SidebarAccountMenu({
 
   const signOutMutation = useSignOut({ onSignedOut: closeNavigationChrome });
 
-  const displayName = session?.user.name?.trim() || "Board";
+  const isZh = currentLanguage() !== "en";
+  const rawName = session?.user.name?.trim();
+  const displayName = !rawName || (isZh && rawName === "Board") ? (isZh ? "管理员" : "Board") : rawName;
   const secondaryLabel =
-    session?.user.email?.trim() || (deploymentMode === "authenticated" ? "Signed in" : "Local workspace board");
+    session?.user.email?.trim() ||
+    (deploymentMode === "authenticated"
+      ? (isZh ? "已登录" : "Signed in")
+      : (isZh ? "本机工作台管理员" : "Local workspace board"));
   const initials = deriveInitials(displayName);
   const profileHref = userProfilePath(session?.user);
 
@@ -233,14 +243,14 @@ export function SidebarAccountMenu({
 
             <FlyoutOptions className="flex flex-col gap-0.5 border-t border-border p-2.5">
               <MenuAction
-                label="Settings"
+                label={uiText("Settings")}
                 icon={Settings}
                 href="/company/settings"
                 onClick={closeNavigationChrome}
               />
               {showInvite && inviteHref ? (
                 <MenuAction
-                  label="Invite"
+                  label={isZh ? "邀请成员" : "Invite"}
                   icon={UserPlus}
                   href={inviteHref}
                   topLevel={isCloud}
@@ -248,7 +258,7 @@ export function SidebarAccountMenu({
                 />
               ) : null}
               <MenuAction
-                label="Documentation"
+                label={uiText("Documentation")}
                 icon={BookOpen}
                 href={DOCS_URL}
                 external
@@ -270,7 +280,7 @@ export function SidebarAccountMenu({
                     <LogOut className="size-4" />
                   </span>
                   <TruncatedText className="min-w-0 flex-1 truncate">
-                    {signOutMutation.isPending ? "Signing out..." : "Sign out"}
+                    {signOutMutation.isPending ? (isZh ? "正在退出…" : "Signing out...") : uiText("Sign out")}
                   </TruncatedText>
                 </button>
               ) : null}
@@ -286,13 +296,13 @@ export function SidebarAccountMenu({
                 href={FEEDBACK_URL}
                 target="_blank"
                 rel="noreferrer"
-                aria-label="Share feedback"
+                aria-label={uiText("Share feedback")}
                 className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/50 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Flag className="h-4 w-4" aria-hidden="true" />
               </a>
             </TooltipTrigger>
-            <TooltipContent side="top">Share feedback</TooltipContent>
+            <TooltipContent side="top">{uiText("Share feedback")}</TooltipContent>
           </Tooltip>
         ) : null}
       </div>

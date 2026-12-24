@@ -34,6 +34,7 @@ function parseArgs(argv) {
     companyId: (process.env.PAPERCLIP_COMPANY_ID ?? "").trim(),
     token: (process.env.PAPERCLIP_TOKEN ?? "").trim(),
     wikiPath: process.env.ZHIMAI_WIKI_PLUGIN_PATH ?? "",
+    wikiRoot: process.env.ZHIMAI_WIKI_ROOT_PATH ?? "",
     orgPath: process.env.ZHIMAI_ORG_PLUGIN_PATH ?? "",
     allowLocal: false,
     skipInstall: false,
@@ -47,6 +48,7 @@ function parseArgs(argv) {
     else if (arg === "--company-id") opts.companyId = String(argv[++i] ?? "").trim();
     else if (arg === "--token") opts.token = String(argv[++i] ?? "").trim();
     else if (arg === "--wiki-path") opts.wikiPath = String(argv[++i] ?? "").trim();
+    else if (arg === "--wiki-root") opts.wikiRoot = String(argv[++i] ?? "").trim();
     else if (arg === "--org-path") opts.orgPath = String(argv[++i] ?? "").trim();
     else if (arg === "--allow-local") opts.allowLocal = true;
     else if (arg === "--skip-install") opts.skipInstall = true;
@@ -312,8 +314,22 @@ export async function bootstrapOrganization(opts, fetchFn = fetch) {
     }
   }
 
-  let wikiDistillation = null;
+  let wikiRoot = null;
   const wikiPlugin = plugins.find((p) => p.pluginKey === DEFAULT_WIKI_KEY);
+  if (opts.wikiRoot && wikiPlugin?.status === "ready") {
+    wikiRoot = await apiRequest(
+      opts.url,
+      opts.token,
+      `/api/plugins/${DEFAULT_WIKI_KEY}/companies/${encodeURIComponent(opts.companyId)}/local-folders/wiki-root`,
+      {
+        method: "PUT",
+        body: { path: opts.wikiRoot, access: "readWrite" },
+      },
+      fetchFn,
+    );
+  }
+
+  let wikiDistillation = null;
   if (opts.enableWikiDistillation && wikiPlugin?.status === "ready") {
     const res = await apiRequest(
       opts.url,
@@ -333,6 +349,7 @@ export async function bootstrapOrganization(opts, fetchFn = fetch) {
     plugins,
     adminBootstrap,
     connectors,
+    wikiRoot,
     wikiDistillation,
   };
 }
