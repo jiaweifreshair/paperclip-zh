@@ -1,0 +1,17 @@
+{
+  "digest": "e2ereturn001",
+  "roles": { "operations": { "name": "Test operator" } },
+  "units": {
+    "N10": {
+      "name": "Review return",
+      "role": "operations",
+      "mode": "draft",
+      "skill": "return-review",
+      "input": "关联包裹、出库时间、服务时限、最新轨迹、收货反馈",
+      "output": "Draft",
+      "check": "Verify shipment",
+      "fail": "Request details"
+    }
+  },
+  "scenes": [{ "id": "return", "name": "Test return", "detail": "Synthetic shipment", "codes": ["N10"] }]
+}

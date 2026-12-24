@@ -69,8 +69,7 @@ export const mcpUserStories: McpUserStory[] = [
     id: "US-6",
     title: "OAuth connector",
     personas: ["Casey"],
-    status: "dependency_gated",
-    gate: "Phase 4a/4b Paperclip-owned OAuth app registrations.",
+    status: "runnable",
     assertions: [
       "OAuth state round trip completes without token leakage.",
       "Reconnect-after-revoke restores health.",
@@ -81,8 +80,7 @@ export const mcpUserStories: McpUserStory[] = [
     id: "US-7",
     title: "External client via gateway",
     personas: ["Devon"],
-    status: "dependency_gated",
-    gate: "Gateway UI and session revocation dependencies PAP-11200/PAP-11190.",
+    status: "runnable",
     assertions: [
       "A real external MCP client sees only policy-allowed tools.",
       "Gateway calls are audited with client/session attribution.",

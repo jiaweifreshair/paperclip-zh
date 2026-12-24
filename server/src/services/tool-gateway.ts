@@ -376,6 +376,15 @@ const ACTIVE_GATEWAY_RUN_STATUSES = new Set(["running"]);
 // of one listing share a read cache, so this cap only limits how many of them
 // (and their uncached reads, such as rate-limit counters) run at the same time.
 const LISTING_DECISION_CONCURRENCY = 16;
+// Cleanup may remove a token after admission. Resolve both audit FKs in the
+// INSERT itself and keep any surviving token until that statement completes.
+function auditTokenReference(companyId: string, tokenId?: string | null) {
+  if (!tokenId || !uuidPattern.test(tokenId)) return null;
+  return sql`(select ${toolMcpGatewayTokens.id} from ${toolMcpGatewayTokens}
+    where ${toolMcpGatewayTokens.id} = ${tokenId} and ${toolMcpGatewayTokens.companyId} = ${companyId}
+    for key share)`;
+}
+
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -2524,12 +2533,7 @@ export function createToolGatewayService(
           uuidPattern.test(input.details.gatewayId)
             ? input.details.gatewayId
             : null),
-        // Cleanup can remove a token after request admission. Resolve the FK
-        // inside this INSERT and lock a surviving row until the statement ends.
-        // A plain existence read before insertion still races with deletion.
-        gatewayTokenId: tokenId ? sql`(select ${toolMcpGatewayTokens.id} from ${toolMcpGatewayTokens}
-          where ${toolMcpGatewayTokens.id} = ${tokenId} and ${toolMcpGatewayTokens.companyId} = ${input.companyId}
-          for key share)` : null,
+        gatewayTokenId: auditTokenReference(input.companyId, tokenId),
         gatewayPublicId:
           typeof input.details.gatewayPublicId === "string"
             ? input.details.gatewayPublicId
@@ -2881,6 +2885,8 @@ export function createToolGatewayService(
     const metadata = input.tool ? toolAuditMetadata(input.tool) : {};
     await retryTransientLockContention(() => db.insert(toolCallEvents).values({
       companyId: input.session.companyId,
+      gatewayId: input.session.gatewayId ?? null,
+      gatewayTokenId: auditTokenReference(input.session.companyId, input.session.gatewayTokenId),
       invocationId: input.invocationId ?? null,
       actionRequestId: input.actionRequestId ?? null,
       eventType: input.eventType,
@@ -2912,7 +2918,7 @@ export function createToolGatewayService(
       metadata:
         Object.keys(metadata).length > 0 ||
         input.metadata || input.detectorMetadata ||
-        input.session.projectId ||
+        input.session.gatewayId || input.session.projectId ||
         input.session.identityContextId
           ? {
               ...metadata,
@@ -2921,6 +2927,7 @@ export function createToolGatewayService(
               gatewayName: input.session.gatewayName ?? null,
               projectId: input.session.projectId ?? null,
               ...(input.metadata ?? {}),
+              ...(input.session.gatewayId ? { gatewaySessionId: input.session.id } : {}),
               ...(input.detectorMetadata ? { promptInjection: input.detectorMetadata } : {}),
             }
           : null,

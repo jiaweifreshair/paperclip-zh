@@ -1,6 +1,8 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
+import { createRequire } from "node:module";
 import { listenOnFetchAllowedPort } from "./fetch-allowed-port";
+import { startOAuthMcp } from "./fixtures/oauth-mcp";
 import { storyById } from "./mcp-user-stories.catalog";
 
 const SCREENSHOT_DIR = "test-results/mcp-user-stories";
@@ -223,7 +225,7 @@ async function seedConnectedFixture(request: APIRequestContext, label: string) {
       access: { agentIds: [scout.id] },
     },
   }));
-  return { seed, scout, mock, connectionId: connect.connectionId };
+  return { seed, scout, mock, connectionId: connect.connectionId, catalog: connect.catalog };
 }
 
 async function testCall(
@@ -399,12 +401,127 @@ test.describe.serial("MCP prod Phase 5a user-story harness", () => {
     }
   });
 
-  test(`${storyById("US-6").id} ${storyById("US-6").title} @mcp-us6`, async () => {
-    test.skip(true, storyById("US-6").gate);
+  test(`${storyById("US-6").id} ${storyById("US-6").title} @mcp-runnable @mcp-us6`, async ({ page, request, baseURL }) => {
+    const { companyId } = await newCompany(request, "us6");
+    const scout = await createScout(request, companyId);
+    const issuer = await startOAuthMcp(baseURL!);
+    const browserUrls: string[] = [];
+    page.on("request", (req) => browserUrls.push(req.url()));
+    const authorize = async (reconnectConnectionId?: string) => {
+      const response = await request.post(`/api/companies/${companyId}/tools/apps/connect`, {
+        data: { link: issuer.url, name: "Scoped rows", grantKind: "organization", reconnectConnectionId },
+      });
+      expect(response.status()).toBe(201);
+      const { connectionId, auth } = await response.json();
+      if (reconnectConnectionId) expect(connectionId).toBe(reconnectConnectionId);
+      const start = new URL(auth.startUrl);
+      expect(start.origin).toBe(new URL(issuer.url).origin);
+      const state = start.searchParams.get("state");
+      expect(Boolean(state)).toBe(true);
+      await page.goto(start.href);
+      const callback = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/tools/oauth/callback");
+      await page.getByRole("button", { name: "Allow rows.read" }).click();
+      const url = new URL((await callback).url());
+      expect(url.searchParams.get("state") === state).toBe(true);
+      await page.waitForURL((u) => u.pathname.includes(connectionId) && u.searchParams.get("success") === "1");
+      expect((await request.get(url.href, { headers: { accept: "application/json" } })).status()).toBe(400);
+      const detail = await json(await request.get(`/api/tool-connections/${connectionId}`));
+      const { catalog } = await json<{ catalog: { id: string; toolName: string }[] }>(
+        await request.get(`/api/tool-connections/${connectionId}/catalog`),
+      );
+      expect(catalog.map((entry) => entry.toolName)).toEqual(["list_rows"]);
+      expect(issuer.containsToken([detail, catalog, browserUrls, await page.content()])).toBe(false);
+      return { connectionId: connectionId as string, entry: catalog[0]! };
+    };
+    try {
+      const { connectionId, entry } = await authorize();
+      await json(await request.post(`/api/companies/${companyId}/tools/apps/${connectionId}/finish`, {
+        data: { enabledCatalogEntryIds: [entry.id], askFirstCatalogEntryIds: [], access: { agentIds: [scout.id] } },
+      }));
+      const read = async (round: number) => {
+        const result = await testCall(request, connectionId, scout, "list_rows");
+        expect(result.decision).toBe("allowed");
+        expect(issuer.containsToken(result)).toBe(false);
+        expect(JSON.stringify(result.result)).toContain("row-" + round);
+        expect(issuer.counters).toMatchObject({ reads: round, exchanges: round });
+      };
+      await read(1);
+      issuer.revoke();
+      const health = () => request.post(`/api/tool-connections/${connectionId}/health-check`);
+      expect((await health()).ok()).toBe(false);
+      expect(issuer.counters.denied).toBeGreaterThan(0);
+      expect(issuer.counters.reads).toBe(1);
+      await authorize(connectionId);
+      expect((await health()).ok()).toBe(true);
+      expect((await json(await request.get(`/api/tool-connections/${connectionId}`))).healthStatus).toBe("ok");
+      await read(2);
+      const audit = await json(await request.get(`/api/tool-gateway/audit?companyId=${companyId}&app=${connectionId}`));
+      expect(issuer.containsToken(audit)).toBe(false);
+    } finally {
+      await issuer.close();
+    }
   });
 
-  test(`${storyById("US-7").id} ${storyById("US-7").title} @mcp-us7`, async () => {
-    test.skip(true, storyById("US-7").gate);
+  test(`${storyById("US-7").id} ${storyById("US-7").title} @mcp-runnable @mcp-us7`, async ({ page, request, baseURL }) => {
+    const serverRequire = createRequire(new URL("../../server/package.json", import.meta.url));
+    const { Client } = serverRequire("@modelcontextprotocol/sdk/client/index.js");
+    const { StreamableHTTPClientTransport } = serverRequire("@modelcontextprotocol/sdk/client/streamableHttp.js");
+    const client = new Client({ name: "external-reader", version: "1" });
+    const { seed: { companyId, prefix }, scout, catalog, mock } = await seedConnectedFixture(request, "us7");
+    try {
+      expect(catalog).toHaveLength(3);
+      const read = catalog.find((entry) => entry.toolName === "sheets:list_rows")!;
+      const profile = await json<{ id: string }>(await request.post(`/api/companies/${companyId}/tools/profiles`, {
+        data: { name: "Rows only", profileKey: "read-rows", entries: [
+          { selectorType: "catalog_entry", catalogEntryId: read.id },
+        ] },
+      }));
+      const gateway = await json<{ id: string; gatewayPublicId: string }>(
+        await request.post(`/api/companies/${companyId}/tools/gateways`, {
+          data: { name: "External reader", slug: "reader", profileId: profile.id, agentId: scout.id },
+        }),
+      );
+      const name = "External desktop";
+      const response = await request.post(`/api/tool-gateway/gateways/${gateway.id}/tokens`, {
+        data: { companyId, name, clientLabel: "external-reader" },
+      });
+      expect(response.status()).toBe(201);
+      const token = await response.json();
+      const endpoint = new URL("/mcp/gateways/" + gateway.gatewayPublicId, baseURL);
+      await client.connect(new StreamableHTTPClientTransport(endpoint, {
+        requestInit: { headers: { authorization: "Bearer " + token.token } },
+      }));
+      const listed = await client.listTools();
+      const builtins = new Set(["paperclip_list_resources", "paperclip_read_resource", "paperclip_list_prompts", "paperclip_get_prompt"]);
+      const tools = listed.tools.filter((tool: { name: string }) => !builtins.has(tool.name));
+      expect(tools).toHaveLength(1);
+      expect(tools[0].name).toMatch(/list[-_]rows/);
+      const call = () => client.callTool({ name: tools[0].name, arguments: {} });
+      const result = await call();
+      expect(result.isError).toBeFalsy();
+      expect(JSON.stringify(result.content)).toContain("sheets:list_rows ok");
+      const audit = await json<{ events: { actorId: string; details: Json; invocation: { id: string } | null }[] }>(
+        await request.get(`/api/tool-gateway/audit?companyId=${companyId}&gateway=${gateway.id}`),
+      );
+      expect(audit.events.some((event) => event.actorId === token.id && event.details.gatewayId === gateway.id &&
+        event.details.gatewaySessionId === "gateway:" + gateway.id && event.details.gatewayTokenId === token.id &&
+        event.details.invocationId === event.invocation?.id && !!event.invocation)).toBe(true);
+      expect(JSON.stringify(audit).includes(token.token)).toBe(false);
+      await page.goto(`/${prefix}/apps/gateways/${gateway.id}/tokens`);
+      await page.getByRole("button", { name: /Token history/ }).click({ timeout: 20_000 });
+      await page.getByRole("button", { name: "Revoke", exact: true }).click();
+      await page.getByLabel("Type the token name to confirm").fill(name);
+      const revoked = page.waitForResponse((r) => r.url().endsWith(`/gateway-tokens/${token.id}/revoke`));
+      await page.getByRole("button", { name: "Revoke token", exact: true }).click();
+      expect((await revoked).ok()).toBe(true);
+      await expect(client.listTools()).rejects.toThrow(/401|403|revoked/i);
+      await expect(call()).rejects.toThrow(/401|403|revoked/i);
+      expect(mock.captures.filter((item) => item.method === "tools/call").map((item) => item.toolName))
+        .toEqual(["sheets:list_rows"]);
+    } finally {
+      await client.close();
+      await mock.close();
+    }
   });
 
   test(`${storyById("US-8").id} ${storyById("US-8").title} @mcp-runnable @mcp-us8`, async ({ page, request }) => {

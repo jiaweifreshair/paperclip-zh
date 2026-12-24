@@ -1,5 +1,6 @@
 import http from "node:http";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { attachAtomicStore } from "../../../../packages/plugins/plugin-zhimai-org/tests/atomic-store.js";
 import express from "express";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
 import { PUBLIC_MCP_PATH } from "@paperclipai/shared";
@@ -17,31 +18,29 @@ const TOKEN_A = "paperclip_oauth_access_company_a";
 const TOKEN_B = "paperclip_oauth_access_company_b";
 
 function createInMemoryPluginDb() {
-  const defs: Array<Record<string, unknown>> = [];
-  const cases: Array<Record<string, unknown>> = [];
-  const steps: Array<Record<string, unknown>> = [];
-  const events: Array<Record<string, unknown>> = [];
-  let seq = 0;
+  const rows = () => [] as Array<Record<string, unknown>>;
+  const store = { defs: rows(), cases: rows(), steps: rows(), events: rows(), seq: 0 };
 
   return {
+    store,
     async query(sql: string, params: unknown[] = []) {
       const q = sql.replace(/\s+/g, " ").trim();
       if (q.includes(".flow_definitions") && q.includes("WHERE company_id = $1 AND scene = $2 AND version = $3")) {
-        return defs.filter((r) => r.company_id === params[0] && r.scene === params[1] && r.version === params[2]);
+        return store.defs.filter((r) => r.company_id === params[0] && r.scene === params[1] && r.version === params[2]);
       }
       if (q.includes(".flow_definitions") && q.includes("WHERE company_id = $1 AND scene = $2 AND enabled = true")) {
-        return defs.filter((r) => r.company_id === params[0] && r.scene === params[1] && r.enabled === true).slice(-1);
+        return store.defs.filter((r) => r.company_id === params[0] && r.scene === params[1] && r.enabled === true).slice(-1);
       }
       if (q.includes(".flow_definitions") && q.includes("WHERE company_id = $1 AND id = $2")) {
-        return defs.filter((r) => r.company_id === params[0] && r.id === params[1]);
+        return store.defs.filter((r) => r.company_id === params[0] && r.id === params[1]);
       }
-      if (q.includes(".flow_definitions")) return defs.filter((r) => r.company_id === params[0]);
+      if (q.includes(".flow_definitions")) return store.defs.filter((r) => r.company_id === params[0]);
       if (q.includes(".flow_cases") && q.includes("WHERE company_id = $1 AND id = $2")) {
-        return cases.filter((r) => r.company_id === params[0] && r.id === params[1]);
+        return store.cases.filter((r) => r.company_id === params[0] && r.id === params[1]);
       }
-      if (q.includes(".flow_cases")) return cases.filter((r) => r.company_id === params[0]);
+      if (q.includes(".flow_cases")) return store.cases.filter((r) => r.company_id === params[0]);
       if (q.includes(".flow_steps")) {
-        return steps
+        return store.steps
           .filter((r) => r.company_id === params[0] && r.case_id === params[1])
           .sort((a, b) => Number(a.step_index) - Number(b.step_index));
       }
@@ -49,7 +48,7 @@ function createInMemoryPluginDb() {
         const companyId = params[0];
         const afterSeq = Number(params[1] ?? 0);
         const limit = Number(params[params.length - 1] ?? 100);
-        return events
+        return store.events
           .filter((r) => r.company_id === companyId && Number(r.seq) > afterSeq)
           .slice(0, limit);
       }
@@ -59,7 +58,7 @@ function createInMemoryPluginDb() {
       const q = sql.replace(/\s+/g, " ").trim();
       const now = new Date().toISOString();
       if (q.startsWith("INSERT INTO") && q.includes(".flow_definitions")) {
-        defs.push({
+        store.defs.push({
           id: params[0], company_id: params[1], scene: params[2], version: params[3],
           name: params[4], detail: params[5], spec: params[6], enabled: true,
           require_source: false, rev: 1, created_at: now, updated_at: now,
@@ -67,7 +66,7 @@ function createInMemoryPluginDb() {
         return { rowCount: 1 };
       }
       if (q.startsWith("INSERT INTO") && q.includes(".flow_cases")) {
-        cases.push({
+        store.cases.push({
           id: params[0], company_id: params[1], definition_id: params[2], scene: params[3],
           definition_version: params[4], name: params[5], state: "need", next_index: 0,
           materials: params[6], step_outputs: "{}", proofs: "[]",
@@ -77,7 +76,7 @@ function createInMemoryPluginDb() {
         return { rowCount: 1 };
       }
       if (q.startsWith("UPDATE") && q.includes(".flow_cases")) {
-        const target = cases.find(
+        const target = store.cases.find(
           (r) => r.company_id === params[9] && r.id === params[10] && Number(r.rev) === Number(params[11]),
         );
         if (!target) return { rowCount: 0 };
@@ -95,7 +94,7 @@ function createInMemoryPluginDb() {
         return { rowCount: 1 };
       }
       if (q.startsWith("INSERT INTO") && q.includes(".flow_steps")) {
-        steps.push({
+        store.steps.push({
           id: params[0], company_id: params[1], case_id: params[2], step_index: params[3],
           step_code: params[4], role_key: params[5], kind: params[6], summary: params[7],
           structured_output: params[8], approval_id: params[9], run_id: params[10], created_at: now,
@@ -103,9 +102,9 @@ function createInMemoryPluginDb() {
         return { rowCount: 1 };
       }
       if (q.startsWith("INSERT INTO") && q.includes(".company_events")) {
-        seq += 1;
-        events.push({
-          seq, company_id: params[0], event_type: params[1],
+        store.seq += 1;
+        store.events.push({
+          seq: store.seq, company_id: params[0], event_type: params[1],
           entity_type: params[2], entity_id: params[3],
           payload: params[4], created_at: now,
         });
@@ -124,11 +123,12 @@ async function main() {
   const memDb = createInMemoryPluginDb();
   (harness.ctx.db as unknown as { query: unknown; execute: unknown }).query = memDb.query;
   (harness.ctx.db as unknown as { query: unknown; execute: unknown }).execute = memDb.execute;
+  attachAtomicStore(harness.ctx.db, memDb.store);
 
   const plugin = createZhimaiOrgPlugin();
   await plugin.definition.setup(harness.ctx);
 
-  const catalogPath = path.resolve(import.meta.dirname, "../../../../../皓湖电商运营/catalog.json");
+  const catalogPath = fileURLToPath(new URL("./zhimai-return.catalog.json", import.meta.url));
   const haohuPack = loadHaohuCatalogPack(catalogPath);
 
   const dispatcher = {

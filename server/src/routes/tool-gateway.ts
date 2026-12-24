@@ -962,6 +962,8 @@ export function toolGatewayRoutes(db: Db, toolGateway: ToolGatewayService) {
         .select({
           row: toolCallEvents,
           invocationId: toolInvocations.id,
+          invocationGatewayId: toolInvocations.gatewayId,
+          invocationGatewayTokenId: toolInvocations.gatewayTokenId,
           invocationAgentId: toolInvocations.agentId,
           invocationIssueId: toolInvocations.issueId,
           invocationApplicationId: toolInvocations.applicationId,
@@ -1027,7 +1029,7 @@ export function toolGatewayRoutes(db: Db, toolGateway: ToolGatewayService) {
       const visible = await filterConnectionManagementRows(db, req, "connections:audit", window, candidate => candidate.kind === "call"
         ? { connectionId: candidate.item.row.connectionId ?? candidate.item.invocationConnectionId,
             issueId: candidate.item.invocationIssueId ?? candidate.item.row.issueId,
-            gatewayId: candidate.item.row.gatewayId }
+            gatewayId: candidate.item.row.gatewayId ?? candidate.item.invocationGatewayId }
         : { connectionId: candidate.item.connectionId });
       const agentIds = [...new Set(visible.flatMap((item) => [
         item.kind === "call" ? item.item.row.agentId : item.item.agentId,
@@ -1117,7 +1119,8 @@ export function toolGatewayRoutes(db: Db, toolGateway: ToolGatewayService) {
           ...(row.metadata ?? {}),
           invocationId: row.invocationId,
           actionRequestId: row.actionRequestId,
-          gatewayId: row.gatewayId,
+          gatewayId: row.gatewayId ?? item.invocationGatewayId,
+          gatewayTokenId: row.gatewayTokenId ?? item.invocationGatewayTokenId,
           agentId,
           issueId: row.issueId,
           runId: row.runId,
