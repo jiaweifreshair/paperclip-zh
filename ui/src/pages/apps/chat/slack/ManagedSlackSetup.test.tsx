@@ -103,9 +103,30 @@ async function renderSetup(endpoint: ChatEndpoint, props: { autoStart?: boolean 
   });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  return queryClient;
 }
 
 describe("ManagedSlackSetup popup handling", () => {
+  it("does not turn an in-flight Retry click into workspace provisioning when options refresh", async () => {
+    apiMock.slackSetupOptions.mockResolvedValueOnce({
+      defaultMethod: "automatic", managedAvailable: false, workspaces: [],
+    });
+    const client = await renderSetup(makeEndpoint(), { autoStart: true });
+    const retry = [...container.querySelectorAll("button")].find(b => b.textContent === "Retry")!;
+    expect(retry).toBeTruthy();
+    // A focus refetch may finish between pressing Retry and releasing the pointer.
+    await act(async () => {
+      await client.refetchQueries();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain("Pick another workspace");
+    await act(async () => { retry.click(); });
+    expect(apiMock.provisionManagedSlack).not.toHaveBeenCalled();
+    const proceed = [...container.querySelectorAll("button")].find(b => b.textContent === "Continue")!;
+    await act(async () => { proceed.click(); });
+    expect(apiMock.provisionManagedSlack).toHaveBeenCalledTimes(1);
+  });
+
   it("does not reserve a blank popup window when provisioning with an existing workspace grant", async () => {
     await renderSetup(makeEndpoint());
     const button = [...container.querySelectorAll("button")].find(b => b.textContent?.includes("Continue"));

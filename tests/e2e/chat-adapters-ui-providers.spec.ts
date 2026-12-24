@@ -166,7 +166,7 @@ test.describe("native chat adapter UI", () => {
   });
   test("Slack: temporarily unavailable managed setup can retry in place", async ({ page }) => {
     const slack = PROVIDERS.find(provider => provider.provider === "slack")!;
-    await installChatControlPlaneMock(page, slack, seed, { enableChatConnectors: true, managedSlack: true });
+    const mock = await installChatControlPlaneMock(page, slack, seed, { enableChatConnectors: true, managedSlack: true });
     let available = false;
     await page.route("**/chat-slack/setup-options", async route => {
       if (available) return route.fallback();
@@ -179,8 +179,12 @@ test.describe("native chat adapter UI", () => {
     available = true;
     await retryButton.click();
     await expect(page.getByRole("button", { name: "Pick another workspace", exact: true })).toBeVisible();
+    expect(mock.slackCreations).toBe(0);
+    expect(mock.slackInstallations).toBe(0);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Send a message to your agent", exact: true })).toBeVisible();
+    expect(mock.slackCreations).toBe(1);
+    expect(mock.slackInstallations).toBe(1);
   });
   test("Slack: own-app selection persists before provisioning", async ({ page }) => {
     const slack = PROVIDERS.find(provider => provider.provider === "slack")!;
