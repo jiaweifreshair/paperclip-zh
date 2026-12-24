@@ -3,6 +3,7 @@
 .zm-portrait {
   container: zm-portrait / size;
   --zm-tone: var(--organization-mark-accent);
+  position: relative;
 }
 .zm-portrait[data-seat="risk"] { --zm-tone: var(--agent-7a); }
 .zm-portrait[data-seat="finance"] { --zm-tone: var(--agent-8a); }
@@ -12,17 +13,27 @@
 .zm-portrait[data-seat="media"] { --zm-tone: var(--agent-2a); }
 .zm-portrait[data-seat="care"] { --zm-tone: var(--agent-10b); }
 .zm-portrait[data-seat="logistics"] { --zm-tone: var(--agent-7a); }
-.zm-portrait[data-muted] { filter: grayscale(0.85); }
+.zm-portrait[data-muted] { filter: grayscale(0.85); opacity: 0.72; }
+
 .zm-portrait-frame {
+  position: relative;
   display: grid;
   place-items: center;
   width: min(100cqw, 100cqh);
   aspect-ratio: 1;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, currentColor 10%, transparent),
+    0 2px 6px color-mix(in srgb, #18181b 10%, transparent);
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .zm-portrait-frame .zm-portrait-art {
   display: block;
   width: 100%;
   height: 100%;
+  border-radius: 50%;
   object-fit: contain;
   user-select: none;
   pointer-events: none;
@@ -38,3 +49,38 @@
   border-radius: 50%;
 }
 .zm-portrait-badge > svg { width: 100%; height: 100%; }
+
+/* Luminous semantic status aura synced 1:1 with Nuphos Desktop IP portraits */
+.zm-portrait[data-activity="working"] .zm-portrait-frame::after,
+.zm-portrait[data-activity="waiting"] .zm-portrait-frame::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  pointer-events: none;
+  border: 2px solid var(--c-green, #257052);
+  opacity: 0.72;
+}
+.zm-portrait[data-activity="waiting"] .zm-portrait-frame::after {
+  border-color: var(--zm-signal, #d97706);
+}
+
+@keyframes zm-portrait-aura {
+  0%, 100% { transform: scale(1); opacity: 0.72; }
+  50% { transform: scale(1.09); opacity: 0.2; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .zm-portrait[data-activity="working"][data-motion="auto"] .zm-portrait-frame::after {
+    animation: zm-portrait-aura 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .zm-portrait[data-activity="waiting"][data-motion="auto"] .zm-portrait-frame::after {
+    animation: zm-portrait-aura 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zm-portrait-frame {
+    transition: none;
+  }
+}

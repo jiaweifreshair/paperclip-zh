@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight, BookOpen, Calculator, CheckCircle2, ChevronDown, CircleCheck,
   FilePenLine, FileText, GitPullRequest, Loader2, Pause, Play, Plus,
@@ -13,6 +14,7 @@ import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { Button } from "../components/ui/button";
 import { ProcedureActivity } from "../components/ZhimaiCrewBoard";
 import { AgentAvatar } from "../components/AgentAvatar";
+import { hasZhimaiPortrait, ZhimaiPortrait } from "../components/ZhimaiPortrait";
 import type { BusinessPlan as Plan, Registry } from "../lib/zhimai-work";
 import {
   confirmPluginFlow,
@@ -43,6 +45,61 @@ const modes = {
   gate: { icon: ShieldCheck, name: "人工核验" },
 };
 const status = (plan: Plan) => !plan.enabled ? "已暂停" : plan.blocked.length ? "待绑定" : "已启用";
+
+const ROLE_IP_ALIAS: Record<string, string> = {
+  ops: "ops", ceo: "ops", pm: "ops", lead: "ops", manager: "ops",
+  risk: "risk", qa: "risk", legal: "risk", security: "risk",
+  finance: "finance", cfo: "finance", accounting: "finance",
+  product: "product", engineer: "product", cto: "product",
+  creative: "creative", cmo: "creative", designer: "creative", content: "creative",
+  live: "live", host: "live", stream: "live",
+  media: "media", researcher: "media", analyst: "media", growth: "media",
+  care: "care", support: "care", cs: "care", service: "care",
+  logistics: "logistics", devops: "logistics", fulfillment: "logistics",
+};
+
+const SPRING_TAB = { type: "spring" as const, stiffness: 420, damping: 32, mass: 0.7 };
+const EASE_OUT_SMOOTH: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+function RoleIpAvatar({
+  roleKey,
+  name,
+  size = 36,
+  working = false,
+  waiting = false,
+  still = false,
+  muted = false,
+}: {
+  roleKey?: string | null;
+  name?: string;
+  size?: number;
+  working?: boolean;
+  waiting?: boolean;
+  still?: boolean;
+  muted?: boolean;
+}) {
+  const normalized = (roleKey ?? "").trim().toLowerCase();
+  const mapped = ROLE_IP_ALIAS[normalized] ?? normalized;
+  if (hasZhimaiPortrait(mapped)) {
+    return (
+      <ZhimaiPortrait
+        role={mapped}
+        size={size}
+        working={working}
+        waiting={waiting}
+        motion={still ? "still" : "auto"}
+        muted={muted}
+      />
+    );
+  }
+  return (
+    <AgentAvatar
+      agent={{ id: roleKey ?? name, name: name ?? roleKey ?? "岗位" }}
+      size={size <= 24 ? 24 : size <= 32 ? 32 : 40}
+      muted={muted}
+    />
+  );
+}
 
 function makeIdempotencyKey(prefix: string): string {
   const rand = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -220,6 +277,7 @@ function CaseDetailPanel({
   onMutated: () => void;
 }) {
   const client = useQueryClient();
+  const reduced = useReducedMotion() === true;
   const detailQuery = useQuery({
     queryKey: ["zhimai-plugin-org", "flow-detail", companyId, caseId],
     queryFn: () => fetchPluginFlowDetail(companyId, caseId),
@@ -283,7 +341,13 @@ function CaseDetailPanel({
   const isActive = item.state === "need" || item.state === "review" || item.state === "draft_pending";
 
   return (
-    <div className="space-y-4 rounded-lg border bg-card p-4">
+    <motion.div
+      key={item.id}
+      initial={reduced ? false : { opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: EASE_OUT_SMOOTH }}
+      className="space-y-4 rounded-xl border bg-card p-5 shadow-xs"
+    >
       <div className="flex flex-wrap items-start justify-between gap-2 border-b pb-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -332,17 +396,27 @@ function CaseDetailPanel({
         <p role="status" className="text-sm text-muted-foreground">详情刷新失败，当前显示上次读取的案卷。请刷新详情后再操作。</p>
       )}
       {currentStep && (
-        <div className="rounded-md bg-muted/40 p-3 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium">
-              当前步骤：{currentStep.code} · {currentStep.name}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              责任岗位：{currentStep.roleName}（{currentStep.role}） · {modes[currentStep.mode]?.name ?? currentStep.mode}
-            </span>
+        <div className="flex items-center gap-3.5 rounded-lg border bg-muted/35 p-3.5 text-sm">
+          <RoleIpAvatar
+            roleKey={currentStep.role}
+            name={currentStep.roleName}
+            size={48}
+            working={item.state === "draft_pending"}
+            waiting={item.state === "review" || item.state === "need"}
+            still={reduced}
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">
+                当前步骤：{currentStep.code} · {currentStep.name}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                责任岗位：{currentStep.roleName}（{currentStep.role}） · {modes[currentStep.mode]?.name ?? currentStep.mode}
+              </span>
+            </div>
+            {currentStep.output && <p className="mt-1 text-xs text-muted-foreground">预期交付：{currentStep.output}</p>}
+            {currentStep.check && <p className="mt-0.5 text-xs text-muted-foreground">核验标准：{currentStep.check}</p>}
           </div>
-          {currentStep.output && <p className="mt-1 text-xs text-muted-foreground">预期交付：{currentStep.output}</p>}
-          {currentStep.check && <p className="mt-0.5 text-xs text-muted-foreground">核验标准：{currentStep.check}</p>}
         </div>
       )}
 
@@ -551,21 +625,28 @@ function CaseDetailPanel({
           <h4 className="mb-2 text-xs font-medium text-muted-foreground">执行轨迹（{detail.steps.length} 条）</h4>
           <ol className="space-y-1.5 text-xs">
             {detail.steps.map((s, idx) => (
-              <li key={`${s.stepCode}-${idx}`} className="flex flex-wrap items-baseline justify-between gap-2 rounded border px-2.5 py-1.5">
-                <span>
-                  <strong className="mr-1.5">{s.stepCode}</strong>
-                  <span className="mr-1.5 text-muted-foreground">[{s.roleKey}/{s.kind}]</span>
-                  {s.sanitizedSummary}
+              <motion.li
+                key={`${s.stepCode}-${idx}`}
+                initial={reduced ? false : { opacity: 0, x: -6 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.18, delay: reduced ? 0 : Math.min(idx * 0.025, 0.18), ease: EASE_OUT_SMOOTH }}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background/60 px-3 py-2 transition-[border-color,background-color] duration-150 hover:border-foreground/20"
+              >
+                <span className="flex items-center gap-2">
+                  <RoleIpAvatar roleKey={s.roleKey} size={24} still />
+                  <strong className="tabular-nums">{s.stepCode}</strong>
+                  <span className="text-muted-foreground">[{s.roleKey}/{s.kind}]</span>
+                  <span>{s.sanitizedSummary}</span>
                 </span>
                 <span className="tabular-nums text-muted-foreground">
                   {new Date(s.createdAt).toLocaleString("zh-CN")}
                 </span>
-              </li>
+              </motion.li>
             ))}
           </ol>
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }
 
@@ -682,16 +763,17 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
   });
 
   const activeCase = filteredCases.find((c) => c.id === selectedCaseId) ?? filteredCases[0];
+  const reduced = useReducedMotion() === true;
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
         <div>
-          <h1 className="flex items-center gap-2 text-xl font-semibold">
+          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
             <Workflow className="size-5" />
             智脉业务流程与组织治理
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1 text-sm tabular-nums text-muted-foreground">
             {definitions.length} 条流程定义 · {cases.length} 份案卷 · {governance?.identities.length ?? 0} 个 AI 岗位 · {governance?.feishuSources.length ?? 0} 个飞书知识源（与桌面端实时同步）
           </p>
         </div>
@@ -700,7 +782,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             <Plus className="size-4" />发起新流程
           </Button>
           <Button variant="outline" size="sm" disabled={flowsQuery.isFetching} onClick={invalidateAll}>
-            <RefreshCw className="size-3.5" />刷新
+            <RefreshCw className={`size-3.5 ${flowsQuery.isFetching && !reduced ? "animate-spin" : ""}`} />刷新
           </Button>
         </div>
       </header>
@@ -708,32 +790,59 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
       {readOnly && (
         <p role="status" className="mt-3 text-sm text-muted-foreground">流程刷新失败，当前显示上次读取的案卷。请刷新后再操作。</p>
       )}
-      <nav className="mt-4 flex flex-wrap gap-2 border-b pb-3" aria-label="业务流程视图切换">
-        {([
-          ["cases", `在途案卷 (${cases.length})`, Workflow],
-          ["definitions", `流程定义与策略 (${definitions.length})`, GitPullRequest],
-          ["governance", `组织治理与飞书源 (${governance?.identities.length ?? 0})`, Users],
-          ["memories", "组织决策记忆", BookOpen],
-        ] as const).map(([key, label, Icon]) => (
-          <Button
-            key={key}
-            size="sm"
-            variant={tab === key ? "secondary" : "ghost"}
-            onClick={() => setTab(key)}
-          >
-            <Icon className="size-3.5" />{label}
-          </Button>
-        ))}
+      <nav className="mt-4 flex flex-wrap items-center justify-between gap-3 border-b pb-3" aria-label="业务流程视图切换">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border bg-muted/40 p-1">
+          {([
+            ["cases", `在途案卷 (${cases.length})`, Workflow],
+            ["definitions", `流程定义与策略 (${definitions.length})`, GitPullRequest],
+            ["governance", `组织治理与飞书源 (${governance?.identities.length ?? 0})`, Users],
+            ["memories", "组织决策记忆", BookOpen],
+          ] as const).map(([key, label, Icon]) => {
+            const active = tab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setTab(key)}
+                className={`relative z-10 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${active ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="web-flows-tab-pill"
+                    transition={reduced ? { duration: 0 } : SPRING_TAB}
+                    className="absolute inset-0 -z-10 rounded-md bg-background shadow-xs ring-1 ring-border/70"
+                  />
+                )}
+                <Icon className="size-3.5" />
+                {label}
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
       {banner && (
-        <p role="status" className={`mt-3 rounded-md border px-3 py-2 text-sm ${banner.kind === "err" ? "border-destructive/40 text-destructive" : "border-emerald-500/30 text-emerald-700 dark:text-emerald-300"}`}>
+        <motion.p
+          role="status"
+          initial={reduced ? false : { opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.18, ease: EASE_OUT_SMOOTH }}
+          className={`mt-3 rounded-lg border px-3.5 py-2 text-sm ${banner.kind === "err" ? "border-destructive/40 text-destructive" : "border-emerald-500/30 text-emerald-700 dark:text-emerald-300"}`}
+        >
           {banner.text}
-        </p>
+        </motion.p>
       )}
 
+      <AnimatePresence initial={false}>
       {showStartForm && (
-        <section className="mt-4 space-y-3 rounded-lg border bg-muted/20 p-4">
+        <motion.section
+          initial={reduced ? false : { opacity: 0, y: -8, scale: 0.99 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={reduced ? undefined : { opacity: 0, y: -6, scale: 0.99 }}
+          transition={{ duration: 0.22, ease: EASE_OUT_SMOOTH }}
+          className="mt-4 space-y-3 rounded-xl border bg-muted/20 p-4"
+        >
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">发起新业务流程案卷</h2>
             <Button size="sm" variant="ghost" onClick={() => setShowStartForm(false)}>收起</Button>
@@ -796,22 +905,44 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             {startMutation.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
             确认发起
           </Button>
-        </section>
+        </motion.section>
       )}
+      </AnimatePresence>
 
+      <AnimatePresence mode="wait">
       {tab === "cases" && (
-        <section className="mt-5 space-y-4">
+        <motion.section
+          key="tab-cases"
+          initial={reduced ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reduced ? undefined : { opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: EASE_OUT_SMOOTH }}
+          className="mt-5 space-y-4"
+        >
           <div className="flex flex-wrap items-center gap-2">
-            {(["all", "need", "review", "draft_pending", "done", "stopped"] as const).map((st) => (
-              <Button
-                key={st}
-                size="sm"
-                variant={stateFilter === st ? "secondary" : "outline"}
-                onClick={() => setStateFilter(st)}
-              >
-                {st === "all" ? "全部" : st === "need" ? "待补资料" : st === "review" ? "待核验" : st === "draft_pending" ? "AI 起草中" : st === "done" ? "已完成" : "已中止"}
-              </Button>
-            ))}
+            <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border bg-muted/35 p-0.5">
+              {(["all", "need", "review", "draft_pending", "done", "stopped"] as const).map((st) => {
+                const active = stateFilter === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setStateFilter(st)}
+                    className={`relative z-10 rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${active ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="web-flows-state-pill"
+                        transition={reduced ? { duration: 0 } : SPRING_TAB}
+                        className="absolute inset-0 -z-10 rounded-md bg-background shadow-xs ring-1 ring-border/70"
+                      />
+                    )}
+                    {st === "all" ? "全部" : st === "need" ? "待补资料" : st === "review" ? "待核验" : st === "draft_pending" ? "AI 起草中" : st === "done" ? "已完成" : "已中止"}
+                  </button>
+                );
+              })}
+            </div>
             <select
               aria-label="按流程筛选"
               className="rounded-md border bg-background px-2.5 py-1.5 text-xs"
@@ -836,25 +967,28 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
           ) : (
             <div className="grid items-start gap-5 lg:grid-cols-[20rem_minmax(0,1fr)]">
               <div className="space-y-2">
-                {filteredCases.map((item) => {
+                {filteredCases.map((item, idx) => {
                   const badge = caseStateBadge(item);
                   const active = activeCase?.id === item.id;
                   return (
-                    <button
+                    <motion.button
                       key={item.id}
                       type="button"
+                      initial={reduced ? false : { opacity: 0, y: 5 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.18, delay: reduced ? 0 : Math.min(idx * 0.025, 0.16), ease: EASE_OUT_SMOOTH }}
                       onClick={() => setSelectedCaseId(item.id)}
-                      className={`w-full rounded-lg border p-3 text-left transition hover:bg-accent/50 ${active ? "border-primary bg-accent/60" : ""}`}
+                      className={`w-full rounded-xl border p-3.5 text-left transition-[transform,border-color,background-color,box-shadow] duration-150 hover:-translate-y-0.5 hover:bg-accent/50 hover:shadow-xs active:scale-[0.99] ${active ? "border-primary bg-accent/60 shadow-xs" : ""}`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate text-sm font-medium">{item.name}</span>
-                        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${badge.className}`}>{badge.label}</span>
+                        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${badge.className}`}>{badge.label}</span>
                       </div>
-                      <div className="mt-1 text-xs text-muted-foreground">
+                      <div className="mt-1 text-xs tabular-nums text-muted-foreground">
                         {item.scene} · v{item.rev} · {new Date(item.updatedAt).toLocaleString("zh-CN")}
                       </div>
                       {item.message && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{item.message}</p>}
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
@@ -871,11 +1005,18 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
               </div>
             </div>
           )}
-        </section>
+        </motion.section>
       )}
 
       {tab === "definitions" && (
-        <section className="mt-5 space-y-3">
+        <motion.section
+          key="tab-definitions"
+          initial={reduced ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reduced ? undefined : { opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: EASE_OUT_SMOOTH }}
+          className="mt-5 space-y-3"
+        >
           {definitions.length === 0 ? (
             <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
               当前组织尚未安装业务流程定义。可使用部署脚本 <code>migrate-legacy-haohu.mjs</code> 或 MCP 工具 <code>zhimai_flow_install</code> 安装。
@@ -928,24 +1069,40 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
               </article>
             ))
           )}
-        </section>
+        </motion.section>
       )}
 
       {tab === "governance" && (
-        <section className="mt-5 space-y-6">
-          <div className="rounded-lg border p-4">
+        <motion.section
+          key="tab-governance"
+          initial={reduced ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reduced ? undefined : { opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: EASE_OUT_SMOOTH }}
+          className="mt-5 space-y-6"
+        >
+          <div className="rounded-xl border p-4">
             <h2 className="text-sm font-semibold">公司 AI 岗位资产（{governance?.identities.length ?? 0}）</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              岗位身份归属公司，不随管理员离职失效；支持暂停、解绑或平滑交接至新 Agent（在途草稿案卷自动转移并唤醒）。
+              岗位身份与 IP 形象归属公司并在桌面端与服务端保持完全一致；支持暂停、解绑或平滑交接至新 Agent。
             </p>
             <div className="mt-3 space-y-2">
               {(governance?.identities ?? []).map((id) => (
-                <div key={id.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
-                  <div>
-                    <span className="font-medium">{id.displayName}</span>
-                    <span className="ml-2 text-xs text-muted-foreground">
-                      roleKey={id.roleKey} · 状态={id.status} · Agent={id.agentId ?? "未绑定"}
-                    </span>
+                <div key={id.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-sm transition-[border-color,background-color] duration-150 hover:border-foreground/20 hover:bg-muted/20">
+                  <div className="flex items-center gap-3">
+                    <RoleIpAvatar
+                      roleKey={id.roleKey}
+                      name={id.displayName}
+                      size={40}
+                      still={reduced || id.status !== "active" || !id.agentId}
+                      muted={id.status === "paused" || !id.agentId}
+                    />
+                    <div>
+                      <span className="font-medium">{id.displayName}</span>
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        岗位标识：{id.roleKey} · 状态：{id.status === "active" ? "在岗" : id.status === "paused" ? "已暂停" : id.status} · 智能体：{id.agentId ?? "未绑定"}
+                      </span>
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
@@ -985,7 +1142,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                       value={handoverAgent[id.roleKey] ?? ""}
                       onChange={(e) => setHandoverAgent((prev) => ({ ...prev, [id.roleKey]: e.target.value }))}
                     >
-                      <option value="">交接至 Agent…</option>
+                      <option value="">交接至 AI 同事…</option>
                       {(agentsQuery.data ?? [])
                         .filter((a) => a.status !== "terminated" && a.id !== id.agentId)
                         .map((a) => (
@@ -1030,7 +1187,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                 onChange={(e) => setRoleUserId(e.target.value)}
               />
               <input
-                className="rounded-md border bg-background px-2.5 py-1.5 text-sm"
+                className="min-w-[14rem] rounded-md border bg-background px-2.5 py-1.5 text-sm"
                 placeholder="岗位标识（如 finance / ops / lead）"
                 value={roleKeyInput}
                 onChange={(e) => setRoleKeyInput(e.target.value)}
@@ -1125,7 +1282,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             </div>
           </div>
 
-          <div className="rounded-lg border p-4">
+          <div className="rounded-xl border p-4">
             <h2 className="text-sm font-semibold">治理管理员（{governance?.admins.length ?? 0}）</h2>
             <div className="mt-2 flex flex-wrap gap-2 text-xs">
               {(governance?.admins ?? []).map((a) => (
@@ -1135,11 +1292,18 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
               ))}
             </div>
           </div>
-        </section>
+        </motion.section>
       )}
 
       {tab === "memories" && (
-        <section className="mt-5 space-y-3">
+        <motion.section
+          key="tab-memories"
+          initial={reduced ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reduced ? undefined : { opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: EASE_OUT_SMOOTH }}
+          className="mt-5 space-y-3"
+        >
           <div className="flex items-center gap-2">
             <input
               className="w-full max-w-md rounded-md border bg-background px-3 py-1.5 text-sm"
@@ -1152,23 +1316,33 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             </Button>
           </div>
           {memQueryRes.isPending && <p className="text-sm text-muted-foreground">正在加载组织决策记忆…</p>}
-          {(memQueryRes.data ?? []).map((m) => (
-            <article key={m.id} className="rounded-lg border p-3.5 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span>场景：{m.scene} · 岗位：{m.roleKey}</span>
-                <span>{new Date(m.createdAt).toLocaleString("zh-CN")}</span>
+          {(memQueryRes.data ?? []).map((m, idx) => (
+            <motion.article
+              key={m.id}
+              initial={reduced ? false : { opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, delay: reduced ? 0 : Math.min(idx * 0.025, 0.16), ease: EASE_OUT_SMOOTH }}
+              className="flex items-start gap-3 rounded-xl border p-3.5 text-sm transition-[border-color,box-shadow] duration-150 hover:border-foreground/20 hover:shadow-xs"
+            >
+              <RoleIpAvatar roleKey={m.roleKey} size={34} still />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>场景：{m.scene} · 岗位：{m.roleKey}</span>
+                  <span className="tabular-nums">{new Date(m.createdAt).toLocaleString("zh-CN")}</span>
+                </div>
+                <p className="mt-1 font-medium">{m.summary}</p>
+                {m.rationale && <p className="mt-1 text-xs text-muted-foreground">决策依据：{m.rationale}</p>}
               </div>
-              <p className="mt-1.5 font-medium">{m.summary}</p>
-              {m.rationale && <p className="mt-1 text-xs text-muted-foreground">决策依据：{m.rationale}</p>}
-            </article>
+            </motion.article>
           ))}
           {memQueryRes.isSuccess && (memQueryRes.data?.length ?? 0) === 0 && (
             <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
               暂无匹配的组织决策记忆。业务案卷签收后会自动沉淀于此。
             </p>
           )}
-        </section>
+        </motion.section>
       )}
+      </AnimatePresence>
     </main>
   );
 }

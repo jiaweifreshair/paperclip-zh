@@ -170,16 +170,6 @@ function attachInMemoryDb(
         .sort((a, b) => Number(a.seq) - Number(b.seq))
         .slice(0, Number(params[2] ?? 50));
     }
-    if (q.includes("public.company_memberships")) {
-      const userId = String(params[1] ?? "");
-      if (userId === "ops-admin" || userId === "owner-user") {
-        return [{ membership_role: "owner" }];
-      }
-      return [{ membership_role: "member" }];
-    }
-    if (q.includes("public.instance_user_roles")) {
-      return [];
-    }
     if (q.includes(".decision_memories")) {
       return tables.decision_memories.filter(
         (r) => r.company_id === params[0] && r.status === "active",
@@ -560,16 +550,6 @@ function attachInMemoryDb(
         }
       }
       return { rowCount: count };
-    }
-    if (q.includes("public.company_memberships")) {
-      const userId = String(params[1] ?? "");
-      if (userId === "ops-admin" || userId === "owner-user") {
-        return [{ membership_role: "owner" }];
-      }
-      return [{ membership_role: "member" }];
-    }
-    if (q.includes("public.instance_user_roles")) {
-      return [];
     }
     if (q.includes(".decision_memories")) {
       return { rowCount: 1 };
@@ -2252,18 +2232,18 @@ describe("@zhimai/plugin-org", () => {
       ),
     ).rejects.toThrow(/not an active administrator/);
 
-    // 10) Board actions for bootstrap/migration: viewer cannot admin-bootstrap; owner succeeds; admin can install/register/record memory (with leak guard)!
+    // 10) Board actions for bootstrap/migration: non-admin cannot admin-bootstrap; host-verified owner/admin succeeds; admin can install/register/record memory (with leak guard)!
     await expect(
       harness.performAction(
         "admin-bootstrap",
-        { companyId: COMPANY_A },
+        { companyId: COMPANY_A, __hostBoardIsCompanyAdmin: false },
         { actor: financeActor },
       ),
     ).rejects.toThrow(/Only a verified company owner\/admin/);
 
     const bootstrapped = await harness.performAction(
       "admin-bootstrap",
-      { companyId: COMPANY_A },
+      { companyId: COMPANY_A, __hostBoardIsCompanyAdmin: true },
       { actor: adminActor },
     );
     expect((bootstrapped as { status: string; userId: string }).status).toBe("active");

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { motion } from "motion/react";
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, History, Pause, Play, RefreshCw, RotateCcw, Square, Workflow } from "lucide-react";
 import type { CompactIssue } from "@paperclipai/shared";
 import { useZhimaiWork } from "../context/ZhimaiSeats";
@@ -204,24 +205,38 @@ function Crew({ board, issues }: { board: Board; issues: CompactIssue[] }) {
       <div className="zm-crew-panel">
         <div className="zm-roster">
           <div className="zm-seat-filter" role="group" aria-label="同事状态">
-            {([["all", "全部", members], ["running", "执行中", running], ["waiting", "待跟进", pending]] as const).map(([id, name, set]) => (
-              <button key={id} type="button" aria-pressed={id === filter} onClick={() => { setFilter(id); choose(undefined); }}>
-                {name} <span>{id === "waiting" && (board.unavailable || board.pending) ? "—" : set.length}</span>
-              </button>
-            ))}
+            {([["all", "全部", members], ["running", "执行中", running], ["waiting", "待跟进", pending]] as const).map(([id, name, set]) => {
+              const active = id === filter;
+              return (
+                <button key={id} type="button" aria-pressed={active} onClick={() => { setFilter(id); choose(undefined); }}>
+                  {active && (
+                    <motion.span
+                      layoutId="zm-crew-filter-pill"
+                      className="zm-seat-filter-pill"
+                      transition={still ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 32, mass: 0.7 }}
+                    />
+                  )}
+                  {name} <span>{id === "waiting" && (board.unavailable || board.pending) ? "—" : set.length}</span>
+                </button>
+              );
+            })}
           </div>
           <div className="zm-seats">
-            {filtered.map(m => <button type="button" className="zm-person" key={m.agentId}
+            {filtered.map((m, idx) => <motion.button type="button" className="zm-person" key={m.agentId}
               data-role={m.role} data-busy={m.working} data-waiting={m.waiting} data-highlight={replaying === m.agentId}
               aria-pressed={m === selected} onClick={() => choose(m === selected ? undefined : m.agentId)}
-              title={m.agent.name + " · " + m.status + " · " + m.detail}>
+              title={m.agent.name + " · " + m.status + " · " + m.detail}
+              initial={still ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={still ? { duration: 0 } : { duration: 0.22, delay: Math.min(idx * 0.025, 0.18), ease: [0.22, 1, 0.36, 1] }}
+            >
               <AgentAvatar agent={m.agent} size={64} motion={still ? "still" : "auto"}/>
               <span className="zm-person-copy">
                 <strong>{m.roleName}</strong>
                 <span className="zm-state">{m.status}</span>
                 <span className="zm-now">{m.detail}</span>
               </span>
-            </button>)}
+            </motion.button>)}
           </div>
           {!filtered.length && <p className="zm-no-data">{filter === "running" ? "当前没有正在执行的岗位" : board.unavailable ? "协作记录暂不可用" : "当前没有待跟进的岗位"}</p>}
         </div>

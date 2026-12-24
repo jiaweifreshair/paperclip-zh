@@ -1,14 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112">
 <style>
-.head,.eyes,.tool{transform-box:fill-box;transform-origin:center}
+.head,.eyes,.tool,.heart{transform-box:fill-box;transform-origin:center}
 .head{transform-origin:50% 90%}
-@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.08)}}
-@keyframes think{0%,100%{transform:rotate(0)}50%{transform:rotate(4deg) translateY(2px)}}
-@keyframes care{0%,100%{transform:translate(0,0)}50%{transform:translate(1px,-6px) rotate(5deg)}}
+.tool{transform-origin:70% 82%}
+@keyframes blink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.16)}}
+@keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.2px)}}
+@keyframes waitHead{0%,100%{transform:rotate(0)}44%,64%{transform:rotate(4.6deg) translateY(-.9px)}}
+@keyframes waitTool{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-3px) scale(1.04)}}
+@keyframes workHead{0%,100%{transform:rotate(0) translateY(0)}45%{transform:rotate(4.2deg) translateY(1.8px)}76%{transform:rotate(-1.6deg) translateY(-.6px)}}
+@keyframes careTool{0%,100%{transform:translate(0,0) rotate(0)}44%{transform:translate(1.5px,-6.2px) rotate(6deg)}76%{transform:translate(.4px,-1.2px) rotate(-1.5deg)}}
+@keyframes heartBeat{0%,100%{transform:scale(1)}35%{transform:scale(1.22)}60%{transform:scale(.96)}}
 @media(prefers-reduced-motion:no-preference){
-#idle:target~g .eyes,#wait:target~g .eyes,#work:target~g .eyes{animation:blink 7.8s linear -7s infinite}
-#work:target~g .head{animation:think 1.45s ease-in-out infinite}
-#work:target~g .tool{animation:care 1.45s ease-in-out infinite}
+#idle:target~g .eyes,#wait:target~g .eyes,#work:target~g .eyes{animation:blink 8.4s linear -7s infinite}
+#idle:target~g .head{animation:breathe 5.5s cubic-bezier(.45,0,.55,1) -7s infinite}
+#wait:target~g .head{animation:waitHead 2.75s cubic-bezier(.22,1,.36,1) infinite}
+#wait:target~g .tool{animation:waitTool 2.75s cubic-bezier(.22,1,.36,1) infinite}
+#wait:target~g .heart{animation:heartBeat 1.8s ease-in-out infinite}
+#work:target~g .head{animation:workHead 1.44s cubic-bezier(.34,1.35,.64,1) infinite}
+#work:target~g .tool{animation:careTool 1.32s cubic-bezier(.34,1.45,.64,1) infinite}
+#work:target~g .heart{animation:heartBeat 1.1s ease-in-out infinite}
 }
 </style>
 <defs><clipPath id="circle">
@@ -31,7 +41,7 @@
 <path d="M50 68Q57 77 64 68" fill="none" stroke="#25212a" stroke-width="2.9"/></g>
 <g class="tool">
 <path d="M12 83Q12 77 18 77H39Q45 77 45 83V94Q45 100 37 100L30 107V100H19Q12 100 12 94Z" fill="#fff9e9" stroke="#25212a" stroke-width="3.6"/>
-<path d="M29 94Q16 85 25 83L29 86Q36 79 37 87Z" fill="#fc604a" stroke="#fc604a" stroke-width="2"/>
+<path class="heart" d="M29 94Q16 85 25 83L29 86Q36 79 37 87Z" fill="#fc604a" stroke="#fc604a" stroke-width="2"/>
 <circle cx="46" cy="99" r="7" fill="#ffe4be" stroke="#25212a" stroke-width="3"/></g>
 </g>
 </svg>

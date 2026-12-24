@@ -1,14 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112">
 <style>
-.head,.eyes,.tool{transform-box:fill-box;transform-origin:center}
+.head,.eyes,.tool,.spark{transform-box:fill-box;transform-origin:center}
 .head{transform-origin:50% 90%}
-@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.08)}}
-@keyframes think{0%,100%{transform:rotate(0)}50%{transform:rotate(-4deg) translateY(2px)}}
-@keyframes creative{0%,100%{transform:translate(0,0)}50%{transform:translate(-4px,-4px) rotate(-10deg)}}
+.tool{transform-origin:45% 86%}
+@keyframes blink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.08)}}
+@keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.2px)}}
+@keyframes waitHead{0%,100%{transform:rotate(0)}44%,62%{transform:rotate(-4.8deg) translateY(-1px)}}
+@keyframes waitSpark{0%,100%{transform:scale(.85) rotate(0);opacity:.72}50%{transform:scale(1.18) rotate(24deg);opacity:1}}
+@keyframes workHead{0%,100%{transform:rotate(0) translateY(0)}45%{transform:rotate(-4.6deg) translateY(1.8px)}78%{transform:rotate(2deg) translateY(-.8px)}}
+@keyframes creativeTool{0%,100%{transform:translate(0,0) rotate(0)}40%{transform:translate(-4.2px,-4.6px) rotate(-11deg)}74%{transform:translate(1px,-1px) rotate(3deg)}}
+@keyframes sparkPulse{0%,100%{transform:scale(.75) rotate(0);opacity:.65}50%{transform:scale(1.26) rotate(45deg);opacity:1}}
 @media(prefers-reduced-motion:no-preference){
-#idle:target~g .eyes,#wait:target~g .eyes,#work:target~g .eyes{animation:blink 10s linear -4s infinite}
-#work:target~g .head{animation:think 1.45s ease-in-out infinite}
-#work:target~g .tool{animation:creative .725s ease-in-out infinite}
+#idle:target~g .eyes,#wait:target~g .eyes,#work:target~g .eyes{animation:blink 9.8s linear -4s infinite}
+#idle:target~g .head{animation:breathe 5.3s cubic-bezier(.45,0,.55,1) -4s infinite}
+#wait:target~g .head{animation:waitHead 2.7s cubic-bezier(.22,1,.36,1) infinite}
+#wait:target~g .spark{animation:waitSpark 2.2s ease-in-out infinite}
+#work:target~g .head{animation:workHead 1.42s cubic-bezier(.34,1.35,.64,1) infinite}
+#work:target~g .tool{animation:creativeTool .74s cubic-bezier(.34,1.45,.64,1) infinite}
+#work:target~g .spark{animation:sparkPulse .74s ease-in-out infinite}
 }
 </style>
 <defs><clipPath id="circle">
@@ -32,7 +41,7 @@
 <g class="tool">
 <path d="M74 99L83 77L90 81L82 106Z" fill="#8f69ef" stroke="#25212a" stroke-width="3.6"/>
 <path d="M83 77Q81 66 96 60Q92 66 94 75L90 81Z" fill="#fc604a" stroke="#25212a" stroke-width="3.6"/>
-<path d="M99 39q0 6 6 6q-6 0 -6 6q0 -6 -6 -6q6 0 6 -6" fill="#ff8b38" stroke="#ff8b38" stroke-width="2"/>
+<path class="spark" d="M99 39q0 6 6 6q-6 0 -6 6q0 -6 -6 -6q6 0 6 -6" fill="#ff8b38" stroke="#ff8b38" stroke-width="2"/>
 <circle cx="79" cy="96" r="8" fill="#ffe4be" stroke="#25212a" stroke-width="3"/></g>
 </g>
 </svg>

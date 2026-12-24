@@ -2,13 +2,20 @@
 <style>
 .head,.eyes,.tool{transform-box:fill-box;transform-origin:center}
 .head{transform-origin:50% 90%}
-@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.08)}}
-@keyframes think{0%,100%{transform:rotate(0)}50%{transform:rotate(-4deg) translateY(2px)}}
-@keyframes logistics{0%,100%{transform:translate(0,0)}50%{transform:translate(-3px,-3px) rotate(-4deg)}}
+.tool{transform-origin:30% 80%}
+@keyframes blink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.08)}}
+@keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.2px)}}
+@keyframes waitHead{0%,100%{transform:rotate(0)}44%,64%{transform:rotate(-4.2deg) translateY(-.9px)}}
+@keyframes waitTool{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-2.4px) rotate(-3deg)}}
+@keyframes workHead{0%,100%{transform:rotate(0) translateY(0)}45%{transform:rotate(-4.2deg) translateY(1.8px)}78%{transform:rotate(1.6deg) translateY(-.6px)}}
+@keyframes logisticsTool{0%,100%{transform:translate(0,0) rotate(0)}42%{transform:translate(-3.4px,-3.8px) rotate(-5.5deg)}74%{transform:translate(.8px,-.8px) rotate(1.5deg)}}
 @media(prefers-reduced-motion:no-preference){
-#idle:target~g .eyes,#wait:target~g .eyes,#work:target~g .eyes{animation:blink 10s linear -8s infinite}
-#work:target~g .head{animation:think 1.45s ease-in-out infinite}
-#work:target~g .tool{animation:logistics .725s ease-in-out infinite}
+#idle:target~g .eyes,#wait:target~g .eyes,#work:target~g .eyes{animation:blink 9.5s linear -8s infinite}
+#idle:target~g .head{animation:breathe 5.7s cubic-bezier(.45,0,.55,1) -8s infinite}
+#wait:target~g .head{animation:waitHead 2.8s cubic-bezier(.22,1,.36,1) infinite}
+#wait:target~g .tool{animation:waitTool 2.8s cubic-bezier(.22,1,.36,1) infinite}
+#work:target~g .head{animation:workHead 1.44s cubic-bezier(.34,1.35,.64,1) infinite}
+#work:target~g .tool{animation:logisticsTool .76s cubic-bezier(.34,1.45,.64,1) infinite}
 }
 </style>
 <defs><clipPath id="circle">

@@ -892,12 +892,43 @@ export function pluginRoutes(
     };
   }
 
+  function isBoardCompanyAdmin(req: Request, scopedCompanyId: string | undefined): boolean {
+    if (req.actor.type !== "board") return false;
+    if (req.actor.source === "local_implicit") return true;
+    if (req.actor.source === "board_key") {
+      if (req.actor.keyLockedProfile) return false;
+      if (req.actor.keyScopes) {
+        const hasChannelRestriction = Array.isArray(req.actor.keyScopes.channels);
+        const actionsList = req.actor.keyScopes.actions;
+        const allowsWildcardAction =
+          Array.isArray(actionsList) && actionsList.some((action) => action.trim() === "*");
+        if (hasChannelRestriction || (Array.isArray(actionsList) && !allowsWildcardAction)) {
+          return false;
+        }
+      }
+    }
+    if (req.actor.isInstanceAdmin === true && !req.actor.ignoreInstanceAdmin) return true;
+    if (!scopedCompanyId || !Array.isArray(req.actor.memberships)) return false;
+    return req.actor.memberships.some(
+      (membership) =>
+        membership.companyId === scopedCompanyId &&
+        membership.status === "active" &&
+        (membership.membershipRole === "owner" || membership.membershipRole === "admin"),
+    );
+  }
+
   function actionParamsWithAuthorizedCompanyScope(
+    req: Request,
+    actionKey: string,
     params: Record<string, unknown> | undefined,
     companyId: string | undefined,
   ): Record<string, unknown> {
-    const base = params ?? {};
-    return companyId === undefined ? base : { ...base, companyId };
+    const { __hostBoardIsCompanyAdmin: _spoofed, ...base } = params ?? {};
+    const scoped = companyId === undefined ? base : { ...base, companyId };
+    if (actionKey === "admin-bootstrap") {
+      return { ...scoped, __hostBoardIsCompanyAdmin: isBoardCompanyAdmin(req, companyId) };
+    }
+    return scoped;
   }
 
   async function validateToolRunContextScope(runContext: ToolRunContext): Promise<string | null> {
@@ -1662,7 +1693,7 @@ export function pluginRoutes(
         "performAction",
         {
           key: body.key,
-          params: actionParamsWithAuthorizedCompanyScope(body.params, companyId),
+          params: actionParamsWithAuthorizedCompanyScope(req, body.key, body.params, companyId),
           actorContext: performActionActorContext(req, companyId),
           renderEnvironment: body.renderEnvironment ?? null,
         },
@@ -1846,7 +1877,7 @@ export function pluginRoutes(
         "performAction",
         {
           key,
-          params: actionParamsWithAuthorizedCompanyScope(body?.params, companyId),
+          params: actionParamsWithAuthorizedCompanyScope(req, key, body?.params, companyId),
           actorContext: performActionActorContext(req, companyId),
           renderEnvironment: body?.renderEnvironment ?? null,
         },

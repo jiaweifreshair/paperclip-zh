@@ -1001,24 +1001,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
 
       ctx.actions.register("admin-bootstrap", async (params, actorCtx) => {
         const { companyId, userId } = verifyBoardUserScope(params, actorCtx, "admin-bootstrap");
-        const memberRows = await ctx.db.query<{ membership_role: string | null }>(
-          `SELECT membership_role FROM public.company_memberships
-           WHERE company_id = $1 AND principal_type = 'user' AND principal_id = $2 AND status = 'active'
-           LIMIT 1`,
-          [companyId, userId],
-        );
-        const role = memberRows[0]?.membership_role ?? null;
-        let isCompanyAdmin = role === "owner" || role === "admin";
-        if (!isCompanyAdmin) {
-          const instRows = await ctx.db.query<{ role: string }>(
-            `SELECT role FROM public.instance_user_roles
-             WHERE user_id = $1 AND role = 'instance_admin'
-             LIMIT 1`,
-            [userId],
-          );
-          isCompanyAdmin = instRows.length > 0;
-        }
-        if (!isCompanyAdmin) {
+        if (params.__hostBoardIsCompanyAdmin !== true) {
           throw new Error("Only a verified company owner/admin or instance admin can bootstrap org governance.");
         }
         return governance.bootstrapAdmin(companyId, {

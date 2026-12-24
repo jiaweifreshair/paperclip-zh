@@ -1159,6 +1159,56 @@ describe("plugin tool and bridge authz", () => {
     expect(JSON.stringify(captured.at(-1)?.context)).not.toContain("SECRET_BANK_CARD_6222021234567890");
   });
 
+  it("stamps host-verified __hostBoardIsCompanyAdmin on admin-bootstrap and strips caller spoofing", async () => {
+    readyPlugin();
+    const call = vi.fn().mockResolvedValue({ status: "active" });
+
+    // Regular member trying to spoof __hostBoardIsCompanyAdmin=true -> server overwrites to false.
+    const memberApp = await createApp(
+      boardActor({
+        isInstanceAdmin: false,
+        memberships: [{ companyId: companyA, membershipRole: "member", status: "active" }],
+      }),
+      {},
+      { bridgeDeps: { workerManager: { call } } },
+    );
+    const memberRes = await request(memberApp.app)
+      .post(`/api/plugins/${pluginId}/actions/admin-bootstrap`)
+      .send({ companyId: companyA, params: { __hostBoardIsCompanyAdmin: true } });
+    expect(memberRes.status).toBe(200);
+    expect(call).toHaveBeenLastCalledWith(
+      pluginId,
+      "performAction",
+      expect.objectContaining({
+        key: "admin-bootstrap",
+        params: { companyId: companyA, __hostBoardIsCompanyAdmin: false },
+      }),
+    );
+
+    // Active company owner -> server stamps __hostBoardIsCompanyAdmin=true.
+    call.mockClear();
+    const ownerApp = await createApp(
+      boardActor({
+        isInstanceAdmin: false,
+        memberships: [{ companyId: companyA, membershipRole: "owner", status: "active" }],
+      }),
+      {},
+      { bridgeDeps: { workerManager: { call } } },
+    );
+    const ownerRes = await request(ownerApp.app)
+      .post(`/api/plugins/${pluginId}/actions/admin-bootstrap`)
+      .send({ companyId: companyA, params: {} });
+    expect(ownerRes.status).toBe(200);
+    expect(call).toHaveBeenLastCalledWith(
+      pluginId,
+      "performAction",
+      expect.objectContaining({
+        key: "admin-bootstrap",
+        params: { companyId: companyA, __hostBoardIsCompanyAdmin: true },
+      }),
+    );
+  });
+
   it("reports WORKER_UNAVAILABLE when no worker is registered for the plugin", async () => {
     readyPlugin();
     const message = `No worker registered for plugin "${pluginId}"`;
