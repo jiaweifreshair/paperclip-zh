@@ -202,9 +202,10 @@ describeEmbeddedPostgres("headless queues, fenced leases, events & interactions"
       kvLabels?: Record<string, string>;
       resultSchemaRef?: string | null;
     } = {},
+    writer: Pick<Db, "insert" | "update"> = db,
   ) {
     issueSeq += 1;
-    const [issue] = await db
+    const [issue] = await writer
       .insert(issues)
       .values({
         companyId,
@@ -223,7 +224,7 @@ describeEmbeddedPostgres("headless queues, fenced leases, events & interactions"
       })
       .returning();
     if (issue && opts.visibility === "private") {
-      await db
+      await writer
         .update(issues)
         .set({ privacyRootIssueId: issue.id })
         .where(eq(issues.id, issue.id));
@@ -302,19 +303,26 @@ describeEmbeddedPostgres("headless queues, fenced leases, events & interactions"
     );
 
     await new Promise((r) => setTimeout(r, 100));
-    const created = await seedTask(company.id, company.issuePrefix, {
-      title: "Late arriving task",
-      channelId: channel.id,
-    });
-    const readyEvent = await appendBoardEvent(db, {
-      companyId: company.id,
-      type: "task.ready",
-      channelId: channel.id,
-      channelPath: channel.path,
-      issueId: created.id,
-      identifier: created.identifier,
-      actor: { principalType: "system", actorProfile: "producer" },
-      payload: {},
+    // Commit the task and its ready event together, as the producer does.
+    // Otherwise a polling claimant can lock the issue before the event's FK check.
+    const { created, readyEvent } = await db.transaction(async (tx) => {
+      const created = await seedTask(
+        company.id,
+        company.issuePrefix,
+        { title: "Late arriving task", channelId: channel.id },
+        tx,
+      );
+      const readyEvent = await appendBoardEvent(tx, {
+        companyId: company.id,
+        type: "task.ready",
+        channelId: channel.id,
+        channelPath: channel.path,
+        issueId: created.id,
+        identifier: created.identifier,
+        actor: { principalType: "system", actorProfile: "producer" },
+        payload: {},
+      });
+      return { created, readyEvent };
     });
     publishCommittedBoardEvent(readyEvent);
 
