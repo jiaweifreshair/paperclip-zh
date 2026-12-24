@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tan
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight, BookOpen, Calculator, CheckCircle2, ChevronDown, CircleCheck,
-  FilePenLine, FileText, GitPullRequest, Loader2, Pause, Play, Plus,
+  FilePenLine, FileText, GitPullRequest, Link2, Loader2, Pause, Play, Plus,
   RefreshCw, RotateCcw, Search, ShieldCheck, Sparkles, StopCircle, Users, Workflow,
 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -783,6 +783,37 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
   const [handoverAgent, setHandoverAgent] = useState<Record<string, string>>({});
   const [memQuery, setMemQuery] = useState("");
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [copiedConnector, setCopiedConnector] = useState(false);
+
+  const copyLocalAgentConnector = () => {
+    const base = typeof window !== "undefined" ? window.location.origin : "";
+    if (!base) return;
+    const snippet = JSON.stringify(
+      {
+        mcpServers: {
+          zhimaiOrg: {
+            type: "http",
+            url: `${base}/mcp/paperclip`,
+          },
+        },
+      },
+      null,
+      2,
+    );
+    void navigator.clipboard
+      .writeText(snippet)
+      .then(() => {
+        setCopiedConnector(true);
+        setBanner({
+          kind: "ok",
+          text: "已复制本地智能体接入配置，在桌面端或本机智能体工具粘贴后即可与组织流程实时联动。",
+        });
+        setTimeout(() => setCopiedConnector(false), 2400);
+      })
+      .catch(() => {
+        setBanner({ kind: "err", text: "当前浏览器未授予剪贴板权限，请稍后重试。" });
+      });
+  };
 
   const readOnly = flowsQuery.isRefetchError;
   const govQuery = useQuery({
@@ -1251,11 +1282,17 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             className="mt-6 space-y-10"
           >
             <div>
-              <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4">
-                <h2 className="text-base font-semibold">数字同事阵容（{governance?.identities.length ?? 0} 位）</h2>
-                <p className="text-xs text-muted-foreground">
-                  岗位资产与形象归属公司，在桌面端与管理端保持一致，支持随时暂停或平滑交接。
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
+                <div>
+                  <h2 className="text-base font-semibold">数字同事阵容（{governance?.identities.length ?? 0} 位）</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    岗位资产与形象归属公司，在桌面端与管理端保持一致，支持随时暂停、平滑交接或与员工本机智能体联动。
+                  </p>
+                </div>
+                <Button size="sm" variant="ghost" className="rounded-full" onClick={copyLocalAgentConnector}>
+                  <Link2 className="size-3.5" />
+                  {copiedConnector ? "已复制接入配置" : "复制本地智能体接入配置"}
+                </Button>
               </div>
 
               {(governance?.identities.length ?? 0) === 0 ? (
