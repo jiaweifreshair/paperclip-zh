@@ -1861,6 +1861,31 @@ export async function writeWikiPage(ctx: PluginContext, input: WritePageInput) {
   return { status: "ok", wikiId, spaceSlug: space.slug, path, previousHash: current.hash, ...metadata };
 }
 
+export async function deleteWikiPage(
+  ctx: PluginContext,
+  input: { companyId: string; wikiId?: string | null; spaceSlug?: string | null; path: string },
+) {
+  const wikiId = normalizeWikiId(input.wikiId);
+  const space = await resolveSpace(ctx, { companyId: input.companyId, wikiId, spaceSlug: input.spaceSlug });
+  const path = assertPagePath(input.path);
+  if (/^wiki\/(index|log)\.md$/i.test(path)) {
+    throw new Error("System wiki index/log pages cannot be deleted.");
+  }
+  try {
+    await ctx.localFolders.deleteFile(input.companyId, WIKI_ROOT_FOLDER_KEY, spaceRelativePath(space, path));
+  } catch (err) {
+    const code = err && typeof err === "object" ? (err as { code?: unknown }).code : undefined;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (code !== "ENOENT" && !/ENOENT|not found|does not exist/i.test(msg)) throw err;
+  }
+  const deleted = await ctx.db.execute(
+    `DELETE FROM ${tableName(ctx.db.namespace, "wiki_pages")}
+     WHERE company_id = $1 AND wiki_id = $2 AND space_id = $3 AND path = $4`,
+    [input.companyId, wikiId, space.id, path],
+  );
+  return { status: "ok", wikiId, spaceSlug: space.slug, path, deleted: deleted.rowCount > 0 };
+}
+
 export async function captureWikiSource(ctx: PluginContext, input: CaptureSourceInput) {
   const wikiId = normalizeWikiId(input.wikiId);
   const space = await resolveSpace(ctx, { companyId: input.companyId, wikiId, spaceSlug: input.spaceSlug });

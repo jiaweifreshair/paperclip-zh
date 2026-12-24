@@ -22,6 +22,7 @@ import {
   createPaperclipDistillationRun,
   createPaperclipDistillationWorkItem,
   createOperationIssue,
+  deleteWikiPage,
   distillPaperclipProjectPage,
   enableActiveProjectDistillation,
   fileQueryAnswerAsPage,
@@ -327,6 +328,15 @@ const plugin = definePlugin({
         summary: stringField(params.summary),
         sourceRefs: params.sourceRefs,
         writer: "board_ui",
+      });
+    });
+
+    ctx.actions.register("delete-page", async (params) => {
+      return deleteWikiPage(ctx, {
+        companyId: readCompanyIdFromParams(params),
+        wikiId: stringField(params.wikiId),
+        spaceSlug: stringField(params.spaceSlug),
+        path: stringField(params.path) ?? "",
       });
     });
 

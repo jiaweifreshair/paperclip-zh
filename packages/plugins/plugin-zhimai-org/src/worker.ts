@@ -1069,6 +1069,14 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         });
       });
 
+      ctx.actions.register("memory-supersede", async (params, actorCtx) => {
+        const { companyId } = await assertBoardActionAdmin(params, actorCtx, "memory-supersede");
+        const memoryId = typeof params.memoryId === "string" ? params.memoryId.trim() : "";
+        if (!memoryId) throw new Error("memoryId is required");
+        const superseded = await memories.supersede(companyId, memoryId);
+        return { superseded, id: memoryId };
+      });
+
       ctx.actions.register("feishu-sync-due", async (params, actorCtx) => {
         const { companyId } = await assertBoardActionAdmin(params, actorCtx, "feishu-sync-due");
         const results = await feishu.syncDue(companyId);
