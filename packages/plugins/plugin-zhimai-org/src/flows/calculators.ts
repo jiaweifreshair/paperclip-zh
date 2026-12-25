@@ -1,3 +1,5 @@
+import { qianchuanChecks } from "../packs/qianchuan.js";
+
 /**
  * Pluggable deterministic calculator packs for business flow compute steps.
  *
@@ -330,8 +332,15 @@ export const haohuCalculatorPack: CalculatorPack = {
 export class CalculatorRegistry {
   private readonly packs = new Map<string, CalculatorPack>();
 
-  constructor(initial: CalculatorPack[] = [haohuCalculatorPack]) {
-    for (const pack of initial) this.packs.set(pack.id, pack);
+  private readonly explicitOnly = new Set<string>();
+
+  constructor(initial?: CalculatorPack[]) {
+    for (const pack of initial ?? [haohuCalculatorPack]) this.register(pack);
+    if (!initial) {
+      const checks = qianchuanChecks(haohuCalculatorPack);
+      this.register(checks);
+      this.explicitOnly.add(checks.id);
+    }
   }
 
   register(pack: CalculatorPack): void {
@@ -351,6 +360,7 @@ export class CalculatorRegistry {
       return need(`计算包 ${packId} 中未找到节点 ${stepCode} 的规则。`);
     }
     for (const pack of this.packs.values()) {
+      if (this.explicitOnly.has(pack.id)) continue;
       const outcome = pack.run(stepCode, materials, priorOutputs);
       if (outcome) return outcome;
     }
