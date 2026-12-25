@@ -173,10 +173,10 @@ export function formatPluginOrgError(error: unknown, fallback = "操作未完成
         ? body.error
         : error.message;
     if (/not an active administrator/i.test(raw)) {
-      return "当前账号不是公司有效管理员，也尚未获得对应业务岗位授权。";
+      return "当前账号不是公司有效管理员，也尚未获得对应神经元的任职。";
     }
     if (/not authorized to/i.test(raw)) {
-      return "当前节点归属其他业务岗位，你的账号暂无审批或操作权限。";
+      return "当前节点归属其他神经元，你的账号暂无审批或操作权限。";
     }
     if (/Revision conflict|Concurrent update/i.test(raw)) {
       return "流程版本刚刚已有更新，请刷新后再操作。";

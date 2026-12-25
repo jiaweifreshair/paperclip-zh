@@ -69,7 +69,7 @@ function Trail({ record, selected, still, onReplay }: {
         <ol className="zm-receipts" aria-label={title(record) + "运行记录"}>
           {trail.map((s, i) => <ReceiptLine key={s.runId ?? i} step={s} index={i} active={position === i} selected={playing ? undefined : selected} />)}
         </ol>
-      ) : <p className="zm-no-data">{item.state === "processing" ? "等待首个岗位提交回执" : "暂时没有可查看的运行记录"}</p>}
+      ) : <p className="zm-no-data">{item.state === "processing" ? "等待首个神经元提交回执" : "暂时没有可查看的运行记录"}</p>}
     </>
   );
 }
@@ -140,7 +140,7 @@ function HistoryPane({ board, person, still, onReplay, reset }: {
         {record.item.state === "processing" && (
           <div className="zm-live-slot" aria-live="polite">
             {active.includes(record) && record.current ? <LiveTransfer record={record} /> : (
-              <span className="zm-waiting">{board.connected ? "正在核对岗位运行状态" : "等待重新连接"}</span>
+              <span className="zm-waiting">{board.connected ? "正在核对神经元运行状态" : "等待重新连接"}</span>
             )}
           </div>
         )}
@@ -238,7 +238,7 @@ function Crew({ board, issues }: { board: Board; issues: CompactIssue[] }) {
               </span>
             </motion.button>)}
           </div>
-          {!filtered.length && <p className="zm-no-data">{filter === "running" ? "当前没有正在执行的岗位" : board.unavailable ? "协作记录暂不可用" : "当前没有待跟进的岗位"}</p>}
+          {!filtered.length && <p className="zm-no-data">{filter === "running" ? "当前没有正在执行的神经元" : board.unavailable ? "协作记录暂不可用" : "当前没有待跟进的神经元"}</p>}
         </div>
         <HistoryPane key={selected?.agentId ?? "all"} person={selected} board={board} onReplay={replay} still={still} reset={() => choose(undefined)} />
       </div>

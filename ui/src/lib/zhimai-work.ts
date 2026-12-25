@@ -173,7 +173,7 @@ export function describeSeats(seats: Seat[], records: SceneRecord[], issues: Com
     const activeTask = working && seat.run?.issueId ? issueById.get(seat.run.issueId) : undefined;
     const detail = working && record?.item.activeRunId && record.current
       ? record.current.code + " " + record.current.name
-      : activeTask?.title ?? (working ? "岗位运行中"
+      : activeTask?.title ?? (working ? "神经元运行中"
       : record?.current?.name ?? issue?.title ?? (last ? "最近 · " + last.record.plan.name : "暂无工作记录"));
     return { ...seat, working, waiting, status, detail, record, last, issue: activeTask ?? issue };
   });

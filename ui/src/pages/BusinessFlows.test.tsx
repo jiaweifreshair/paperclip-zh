@@ -12,6 +12,9 @@ const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 vi.mock("../api/client", async () => ({ api, ApiError: (await import("../api/api-error")).ApiError }));
 vi.mock("../context/CompanyContext", () => ({ useCompany: () => ({ selectedCompanyId: "org" }) }));
 vi.mock("../context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs: vi.fn() }) }));
+vi.mock("../api/companies-query", () => ({
+  useAccountSessionQuery: () => ({ data: { user: { id: "me", name: "我" } } }),
+}));
 vi.mock("../components/ZhimaiCrewBoard", () => ({ ProcedureActivity: () => null }));
 vi.mock("../components/AgentAvatar", () => ({ AgentAvatar: () => null }));
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -81,7 +84,7 @@ it("copies only the local MCP endpoint and clears the success state when copying
     .mockResolvedValueOnce(undefined);
   await render();
   api.get.mockResolvedValue([]);
-  await act(async () => { button("AI神经元与授权 0").click(); });
+  await act(async () => { button("AI神经元 0").click(); });
   await flush();
   await vi.waitFor(() => expect(findButton("复制本地智能体接入配置")).toBeDefined());
   await act(async () => { button("复制本地智能体接入配置").click(); });

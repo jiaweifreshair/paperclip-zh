@@ -4,17 +4,20 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight, BookOpen, Calculator, CheckCircle2, ChevronDown, CircleCheck,
   FilePenLine, FileText, GitPullRequest, Link2, Loader2, Pause, Play, Plus,
-  RefreshCw, RotateCcw, Search, ShieldCheck, Sparkles, StopCircle, Users, Workflow,
+  RefreshCw, RotateCcw, Search, ShieldCheck, Sparkles, StopCircle, Workflow,
 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import type { Agent } from "@paperclipai/shared";
 import { ApiError, api } from "../api/client";
+import { useAccountSessionQuery } from "../api/companies-query";
 import { useCompany } from "../context/CompanyContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { Button } from "../components/ui/button";
 import { ProcedureActivity } from "../components/ZhimaiCrewBoard";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { hasZhimaiPortrait, ZhimaiPortrait } from "../components/ZhimaiPortrait";
+import { ZhimaiColleague } from "../components/icons/zhimai-colleague";
+import civilization from "../components/zhimai-crew/civilization.svg?no-inline";
+import team from "../components/zhimai-crew/team.svg?no-inline";
 import { useCopyAction } from "../lib/use-copy-action";
 import type { BusinessPlan as Plan, Registry } from "../lib/zhimai-work";
 import {
@@ -106,7 +109,13 @@ function roleLabel(roleKey?: string | null, displayName?: string | null): string
   const found = ROLE_CAST.find((r) => r.key === mapped);
   if (found) return found.label;
   if (norm === "org") return "组织公共";
-  return clean || "综合岗位";
+  return clean || "综合神经元";
+}
+
+/** 神经元的任职人是当前登录用户。 */
+function incumbentName(name?: string | null): string {
+  const clean = name?.trim();
+  return clean ? clean : "我";
 }
 
 function roleHalo(roleKey?: string | null): string {
@@ -178,7 +187,7 @@ function RoleIpAvatar({
   }
   return (
     <AgentAvatar
-      agent={{ id: roleKey ?? name, name: name ?? roleKey ?? "岗位" }}
+      agent={{ id: roleKey ?? name, name: name ?? roleKey ?? "神经元" }}
       size={size <= 24 ? 24 : size <= 32 ? 32 : 40}
       muted={muted}
     />
@@ -288,7 +297,7 @@ function RegistryPage({ companyId }: { companyId: string }) {
         <div>
           <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight"><Workflow className="size-5" />业务流程</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {plans.length ? `${plans.length} 条标准流程 · ${allSteps.length} 个环节 · ${seats} 个岗位` : "管理组织的标准流程与岗位交接"}
+            {plans.length ? `${plans.length} 条标准流程 · ${allSteps.length} 个环节 · ${seats} 个神经元` : "管理你名下的神经元与标准流程"}
           </p>
         </div>
         <Button variant="ghost" size="sm" disabled={query.isFetching || save.isPending}
@@ -330,7 +339,7 @@ function RegistryPage({ companyId }: { companyId: string }) {
               <FileText />必须引用公司资料 · {plan.requireSource ? "已开启" : "未开启"}
             </Button>
           </div>
-          {plan.blocked.length > 0 && <p role="status" className="mt-2 text-sm">岗位暂不可用：{plan.blocked.join("、")}</p>}
+          {plan.blocked.length > 0 && <p role="status" className="mt-2 text-sm">神经元暂不可用：{plan.blocked.join("、")}</p>}
           {save.error && <p role="alert" className="mt-2 text-sm text-destructive">策略未保存，请刷新后重试。</p>}
           {save.isSuccess && <p role="status" className="mt-2 text-xs text-muted-foreground">已更新流程策略</p>}
           <ProcedureActivity key={plan.scene} scene={plan.scene} />
@@ -726,7 +735,10 @@ function CaseDetailPanel({
 
       {detail.steps.length > 0 && (
         <section className="space-y-3 pt-1">
-          <h4 className="text-xs font-medium text-muted-foreground">协作推进历程（{detail.steps.length} 条）</h4>
+          <h4 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            <img src={team} alt="" className="size-5 shrink-0" />
+            协作推进历程（{detail.steps.length} 条）
+          </h4>
           <ol className="relative space-y-4 border-l border-border/70 pl-6">
             {detail.steps.map((s, idx) => (
               <motion.li
@@ -778,10 +790,6 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
   const [startSourceId, setStartSourceId] = useState("");
   const [startRefs, setStartRefs] = useState({ customer: "", order: "", product: "", session: "" });
   const [startInput, setStartInput] = useState("");
-  const [roleUserId, setRoleUserId] = useState("");
-  const [roleKeyInput, setRoleKeyInput] = useState("care");
-  const [handoverOpenKey, setHandoverOpenKey] = useState<string | null>(null);
-  const [handoverAgent, setHandoverAgent] = useState<Record<string, string>>({});
   const [memQuery, setMemQuery] = useState("");
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const { status: connectorStatus, copied: copiedConnector, copy: copyConnector } = useCopyAction(2400);
@@ -823,11 +831,9 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
     queryFn: () => fetchPluginMemories(companyId, { query: memQuery.trim() || undefined, limit: 40 }),
     enabled: tab === "memories",
   });
-  const agentsQuery = useQuery({
-    queryKey: ["company-agents", companyId],
-    queryFn: () => api.get<Agent[]>(`/companies/${companyId}/agents`),
-    enabled: tab === "governance",
-  });
+  const session = useAccountSessionQuery();
+  const holderId = session.data?.user?.id ?? null;
+  const holderName = incumbentName(session.data?.user?.name);
 
   const definitions = flowsQuery.data?.definitions ?? [];
   const cases = flowsQuery.data?.cases ?? [];
@@ -895,20 +901,21 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
     mutationFn: async (fn: () => Promise<string>) => fn(),
     onSuccess: (msg) => {
       setBanner({ kind: "ok", text: msg });
-      setHandoverOpenKey(null);
       invalidateAll();
     },
     onError: (err) => setBanner({ kind: "err", text: formatPluginOrgError(err) }),
   });
 
   const activeCase = filteredCases.find((c) => c.id === selectedCaseId) ?? filteredCases[0];
-  const activeAgents = (agentsQuery.data ?? []).filter((a) => a.status !== "terminated");
 
   return (
     <main className="mx-auto w-full max-w-6xl px-5 py-7 sm:px-8">
       <header className="flex flex-wrap items-end justify-between gap-4 pb-5">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">智脉业务流程</h1>
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+            <img src={civilization} alt="" className="size-9 shrink-0" />
+            智脉业务流程
+          </h1>
           <p className="mt-1.5 text-sm tabular-nums text-muted-foreground">
             {definitions.length} 条流程蓝图 · {cases.length} 份在途案卷 · {governance?.identities.length ?? 0} 个 AI神经元 · {governance?.feishuSources.length ?? 0} 处飞书资料源
           </p>
@@ -932,7 +939,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
           {([
             ["cases", `在途案卷 ${cases.length}`, Workflow],
             ["definitions", `流程蓝图 ${definitions.length}`, GitPullRequest],
-            ["governance", `AI神经元与授权 ${governance?.identities.length ?? 0}`, Users],
+            ["governance", `AI神经元 ${governance?.identities.length ?? 0}`, ZhimaiColleague],
             ["memories", "团队经验库", BookOpen],
           ] as const).map(([key, label, Icon]) => {
             const active = tab === key;
@@ -1281,9 +1288,12 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             <div>
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
                 <div>
-                  <h2 className="text-base font-semibold">AI神经元列表（{governance?.identities.length ?? 0} 个）</h2>
+                  <h2 className="flex items-center gap-2 text-base font-semibold">
+                    <img src={team} alt="" className="size-6 shrink-0" />
+                    AI神经元列表（{governance?.identities.length ?? 0} 个）
+                  </h2>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    岗位资产与形象归属公司，在桌面端与管理端保持一致，支持随时暂停、平滑交接或与员工本机智能体联动。
+                    每个神经元单独任职于你，形象在桌面端与管理端保持一致，可以暂停值守。
                   </p>
                 </div>
                 <Button size="sm" variant="ghost" className="rounded-full" onClick={copyLocalAgentConnector}>
@@ -1293,15 +1303,12 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
               </div>
 
               {(governance?.identities.length ?? 0) === 0 ? (
-                <p className="py-6 text-sm text-muted-foreground">尚未注册 AI神经元岗位。</p>
+                <p className="py-6 text-sm text-muted-foreground">尚未注册 AI神经元。</p>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {(governance?.identities ?? []).map((id, idx) => {
                     const seatName = roleLabel(id.roleKey, id.displayName);
                     const isOnline = id.status === "active";
-                    const candidates = activeAgents.filter((a) => a.id !== id.agentId);
-                    const picking = handoverOpenKey === id.roleKey;
-                    const chosenAgentId = handoverAgent[id.roleKey] ?? "";
 
                     return (
                       <motion.div
@@ -1332,7 +1339,8 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                                 aria-hidden
                               />
                               <span>
-                                {id.status === "paused" ? "已暂停" : id.agentId ? "在线值守" : "待指派执行者"}
+                                {id.status === "paused" ? "已暂停" : id.agentId ? "在线值守" : "尚未绑定"}
+                                {" · 任职人 "}{holderName}
                               </span>
                             </div>
                           </div>
@@ -1349,73 +1357,13 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                                   roleKey: id.roleKey,
                                   action: id.status === "paused" ? "resume" : "pause",
                                 });
-                                return `岗位「${seatName}」已${id.status === "paused" ? "恢复" : "暂停"}。`;
+                                return `神经元「${seatName}」已${id.status === "paused" ? "恢复" : "暂停"}。`;
                               })
                             }
                           >
                             {id.status === "paused" ? "恢复" : "暂停"}
                           </Button>
-                          {id.agentId && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={governanceDisabled || govActionMutation.isPending}
-                              onClick={() =>
-                                govActionMutation.mutate(async () => {
-                                  await managePluginIdentity(companyId, { roleKey: id.roleKey, action: "unbind" });
-                                  return `岗位「${seatName}」已解除指派。`;
-                                })
-                              }
-                            >
-                              解绑
-                            </Button>
-                          )}
-                          {candidates.length > 0 && (
-                            <Button
-                              size="sm"
-                              variant={picking ? "secondary" : "ghost"}
-                              disabled={governanceDisabled || govActionMutation.isPending}
-                              onClick={() => setHandoverOpenKey(picking ? null : id.roleKey)}
-                            >
-                              交接指派
-                            </Button>
-                          )}
                         </div>
-
-                        {picking && candidates.length > 0 && (
-                          <div className="space-y-2 border-t border-border/50 pt-2.5">
-                            <div className="flex flex-wrap gap-1.5">
-                              {candidates.map((agent) => (
-                                <button
-                                  key={agent.id}
-                                  type="button"
-                                  aria-pressed={chosenAgentId === agent.id}
-                                  onClick={() => setHandoverAgent((prev) => ({ ...prev, [id.roleKey]: agent.id }))}
-                                  className={`rounded-full px-2.5 py-1 text-xs transition-colors ${chosenAgentId === agent.id ? "bg-primary text-primary-foreground" : "bg-background text-foreground hover:bg-accent"}`}
-                                >
-                                  {agent.name}
-                                </button>
-                              ))}
-                            </div>
-                            <Button
-                              size="sm"
-                              className="rounded-full"
-                              disabled={governanceDisabled || govActionMutation.isPending || !chosenAgentId}
-                              onClick={() =>
-                                govActionMutation.mutate(async () => {
-                                  await managePluginIdentity(companyId, {
-                                    roleKey: id.roleKey,
-                                    action: "handover",
-                                    toAgentId: chosenAgentId,
-                                  });
-                                  return `岗位「${seatName}」已完成交接，在途案卷已自动转移。`;
-                                })
-                              }
-                            >
-                              确认交接
-                            </Button>
-                          </div>
-                        )}
                       </motion.div>
                     );
                   })}
@@ -1425,84 +1373,44 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
 
             <div className="space-y-4 border-t border-border/55 pt-7">
               <div>
-                <h2 className="text-base font-semibold">团队成员岗位授权</h2>
+                <h2 className="text-base font-semibold">任职</h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  填写成员账号并点选下方岗位头像，授权后即可在桌面端与网页端审批对应岗位的流程节点。
+                  任职人是你。流程核验仍按神经元记账。若记录落在其他人名下，可以收回。
                 </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <input
-                  className="min-w-[16rem] rounded-full bg-muted/35 px-4 py-2 text-sm ring-1 ring-border/60 focus:outline-none focus:ring-2 focus:ring-primary/50"
-                  placeholder="输入成员账号或姓名标识"
-                  value={roleUserId}
-                  onChange={(e) => setRoleUserId(e.target.value)}
-                />
-                <Button
-                  size="sm"
-                  className="rounded-full px-5"
-                  disabled={governanceDisabled || govActionMutation.isPending || !roleUserId.trim() || !roleKeyInput.trim()}
-                  onClick={() =>
-                    govActionMutation.mutate(async () => {
-                      await setPluginMemberRole(companyId, {
-                        userId: roleUserId.trim(),
-                        roleKey: roleKeyInput.trim(),
-                        action: "grant",
-                      });
-                      const grantedLabel = roleLabel(roleKeyInput);
-                      setRoleUserId("");
-                      return `已授予「${grantedLabel}」岗位权限。`;
-                    })
-                  }
-                >
-                  授予「{roleLabel(roleKeyInput)}」权限
-                </Button>
-              </div>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="选择要授权的业务岗位">
-                {ROLE_CAST.map((seat) => {
-                  const active = roleKeyInput === seat.key;
-                  return (
-                    <button
-                      key={seat.key}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setRoleKeyInput(seat.key)}
-                      className={`inline-flex items-center gap-2 rounded-full py-1 pl-1.5 pr-3 text-xs font-medium transition-[transform,background-color,color] duration-150 hover:-translate-y-0.5 ${active ? "bg-primary text-primary-foreground shadow-xs" : "bg-muted/40 text-foreground hover:bg-muted/70"}`}
-                    >
-                      <RoleIpAvatar roleKey={seat.key} name={seat.label} size={22} still />
-                      <span>{seat.label}</span>
-                    </button>
-                  );
-                })}
               </div>
               {(governance?.memberRoles ?? []).filter((r) => r.status === "active").length > 0 && (
                 <div className="divide-y divide-border/45 pt-2">
-                  {(governance?.memberRoles ?? []).filter((r) => r.status === "active").map((r) => (
-                    <div key={`${r.userId}-${r.roleKey}`} className="flex items-center justify-between py-2.5 text-sm">
-                      <span className="flex items-center gap-2.5">
-                        <RoleIpAvatar roleKey={r.roleKey} size={24} still />
-                        <strong>{actorLabel(r.userId)}</strong>
-                        <span className="text-muted-foreground">负责「{roleLabel(r.roleKey)}」</span>
-                        <span className="text-xs text-muted-foreground">授权人：{actorLabel(r.grantedBy)}</span>
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={governanceDisabled || govActionMutation.isPending}
-                        onClick={() =>
-                          govActionMutation.mutate(async () => {
-                            await setPluginMemberRole(companyId, {
-                              userId: r.userId,
-                              roleKey: r.roleKey,
-                              action: "revoke",
-                            });
-                            return `已撤销 ${actorLabel(r.userId)} 的「${roleLabel(r.roleKey)}」权限。`;
-                          })
-                        }
-                      >
-                        撤销
-                      </Button>
-                    </div>
-                  ))}
+                  {(governance?.memberRoles ?? []).filter((r) => r.status === "active").map((r) => {
+                    const mine = !holderId || r.userId === holderId || r.userId === "local-board";
+                    return (
+                      <div key={`${r.userId}-${r.roleKey}`} className="flex items-center justify-between py-2.5 text-sm">
+                        <span className="flex items-center gap-2.5">
+                          <RoleIpAvatar roleKey={r.roleKey} size={24} still />
+                          <strong>{mine ? holderName : actorLabel(r.userId)}</strong>
+                          <span className="text-muted-foreground">任职「{roleLabel(r.roleKey)}」</span>
+                        </span>
+                        {!mine && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={governanceDisabled || govActionMutation.isPending}
+                            onClick={() =>
+                              govActionMutation.mutate(async () => {
+                                await setPluginMemberRole(companyId, {
+                                  userId: r.userId,
+                                  roleKey: r.roleKey,
+                                  action: "revoke",
+                                });
+                                return `已收回 ${actorLabel(r.userId)} 对「${roleLabel(r.roleKey)}」的任职。`;
+                              })
+                            }
+                          >
+                            收回
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1512,7 +1420,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                 <div>
                   <h2 className="text-base font-semibold">飞书受控知识源（{governance?.feishuSources.length ?? 0}）</h2>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    按岗位授权矩阵同步资料，租约失效或撤权后立即停止引用。
+                    按神经元同步资料，租约失效或收回任职后立即停止引用。
                   </p>
                 </div>
                 <Button
@@ -1540,7 +1448,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                         <div>
                           <div className="font-medium">{src.title || "飞书共享资料"}</div>
                           <div className="mt-0.5 text-xs text-muted-foreground">
-                            {feishuTypeLabel(src.sourceType)} · 第 {src.rev} 版 · 可见岗位：
+                            {feishuTypeLabel(src.sourceType)} · 第 {src.rev} 版 · 可见神经元：
                             {src.grants.length ? src.grants.map((g) => roleLabel(g)).join("、") : "仅管理员"} · 同步至组织知识库：{src.syncToWiki ? "开启" : "关闭"}
                           </div>
                         </div>
