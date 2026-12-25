@@ -636,7 +636,7 @@ function CaseDetailPanel({
       {item.state === "draft_pending" && (
         <div className="space-y-3 rounded-2xl bg-muted/30 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-semibold">等待数字同事拟稿（也可直接代拟推进）</span>
+            <span className="text-sm font-semibold">等待 AI神经元拟稿（也可直接代拟推进）</span>
             <Button
               size="sm"
               variant="ghost"
@@ -644,11 +644,11 @@ function CaseDetailPanel({
               onClick={() =>
                 runAction.mutate(async () => {
                   const res = await reorchestratePluginFlow(companyId, item.id);
-                  setNotice({ kind: "ok", text: res.orchestrated ? "已重新唤醒对应数字同事继续起草。" : "当前无需重新唤醒。" });
+                  setNotice({ kind: "ok", text: res.orchestrated ? "已重新唤醒对应的 AI神经元继续起草。" : "当前无需重新唤醒。" });
                 })
               }
             >
-              <RotateCcw className="size-3.5" />重新唤醒同事
+              <RotateCcw className="size-3.5" />重新唤醒 AI神经元
             </Button>
           </div>
           <textarea
@@ -910,7 +910,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">智脉业务流程</h1>
           <p className="mt-1.5 text-sm tabular-nums text-muted-foreground">
-            {definitions.length} 条流程蓝图 · {cases.length} 份在途案卷 · {governance?.identities.length ?? 0} 位数字同事 · {governance?.feishuSources.length ?? 0} 处飞书资料源
+            {definitions.length} 条流程蓝图 · {cases.length} 份在途案卷 · {governance?.identities.length ?? 0} 个 AI神经元 · {governance?.feishuSources.length ?? 0} 处飞书资料源
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -932,7 +932,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
           {([
             ["cases", `在途案卷 ${cases.length}`, Workflow],
             ["definitions", `流程蓝图 ${definitions.length}`, GitPullRequest],
-            ["governance", `数字同事与授权 ${governance?.identities.length ?? 0}`, Users],
+            ["governance", `AI神经元与授权 ${governance?.identities.length ?? 0}`, Users],
             ["memories", "团队经验库", BookOpen],
           ] as const).map(([key, label, Icon]) => {
             const active = tab === key;
@@ -1281,7 +1281,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             <div>
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
                 <div>
-                  <h2 className="text-base font-semibold">数字同事阵容（{governance?.identities.length ?? 0} 位）</h2>
+                  <h2 className="text-base font-semibold">AI神经元列表（{governance?.identities.length ?? 0} 个）</h2>
                   <p className="mt-1 text-xs text-muted-foreground">
                     岗位资产与形象归属公司，在桌面端与管理端保持一致，支持随时暂停、平滑交接或与员工本机智能体联动。
                   </p>
@@ -1293,7 +1293,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
               </div>
 
               {(governance?.identities.length ?? 0) === 0 ? (
-                <p className="py-6 text-sm text-muted-foreground">尚未注册数字同事岗位。</p>
+                <p className="py-6 text-sm text-muted-foreground">尚未注册 AI神经元岗位。</p>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {(governance?.identities ?? []).map((id, idx) => {

@@ -2,7 +2,7 @@
   "id": "/",
   "name": "智脉管理端",
   "short_name": "智脉",
-  "description": "管理 AI 同事、任务和组织协作",
+  "description": "管理 AI神经元、任务和组织协作",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

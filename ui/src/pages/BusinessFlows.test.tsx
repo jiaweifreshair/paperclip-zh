@@ -81,7 +81,7 @@ it("copies only the local MCP endpoint and clears the success state when copying
     .mockResolvedValueOnce(undefined);
   await render();
   api.get.mockResolvedValue([]);
-  await act(async () => { button("数字同事与授权 0").click(); });
+  await act(async () => { button("AI神经元与授权 0").click(); });
   await flush();
   await vi.waitFor(() => expect(findButton("复制本地智能体接入配置")).toBeDefined());
   await act(async () => { button("复制本地智能体接入配置").click(); });

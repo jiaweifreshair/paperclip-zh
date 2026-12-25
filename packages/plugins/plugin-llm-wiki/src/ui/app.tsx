@@ -1694,7 +1694,7 @@ export function WikiPage({ context }: PluginPageProps) {
         <div style={{padding: "12px 20px", fontSize: 13, lineHeight: 1.8, borderBottom: "1px solid var(--border)"}}>
           <strong>智脉 · 授权索引</strong>　{stats.data.pages} 份资料　{stats.data.links} 条实体与引用记录
           <button type="button" style={{ marginLeft: 16, cursor: "pointer" }} onClick={() => void stats.refresh()}>刷新</button>
-          <div style={{ color: tokens.muted }}>在智脉的「知识库」中检索资料和管理 AI 同事权限。这里仅存放索引，正文保留在智脉。</div>
+          <div style={{ color: tokens.muted }}>在智脉的「知识库」中检索资料和管理 AI神经元权限。这里仅存放索引，正文保留在智脉。</div>
         </div>
       )}
       <style>{`@keyframes pcWikiPulse { 0%,100% { opacity:1 } 50% { opacity:0.45 } }`}</style>
@@ -1723,7 +1723,7 @@ export function WikiPage({ context }: PluginPageProps) {
                   ))}
                 </div>
                 <p style={{ fontSize: 13, margin: "20px 0", lineHeight: 1.8, color: tokens.muted }}>
-                  在智脉中打开「知识库 → 飞书同步」添加来源。AI 同事检索时会按当前权限核对原文，索引数量包含本组织的私有资料。
+                  在智脉中打开「知识库 → 飞书同步」添加来源。AI神经元检索时会按当前权限核对原文，索引数量包含本组织的私有资料。
                 </p>
                 <details style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}>
                   <summary style={{ cursor: "pointer", fontSize: 13 }}>单独配置 Markdown 文件夹（可选）</summary>

@@ -207,7 +207,7 @@ export function CoordinatorSidebar({ children }: { children?: ReactNode }) {
         <div className="design-sidebar-primary my-2">
           {responsibilitiesHome && <SidebarNavItem className="design-sidebar-item" to="/responsibilities" label="Dashboard" icon={PanelsTopLeft} />}
           {activeCrew && <SidebarNavItem className="design-sidebar-item" to="/dashboard" label={responsibilitiesHome ? "协作概览" : "工作概览"} icon={PanelsTopLeft} />}
-          {activeCrew && <SidebarNavItem className="design-sidebar-item" to="/agents/all" label="AI 同事" icon={ZhimaiColleague} />}
+          {activeCrew && <SidebarNavItem className="design-sidebar-item" to="/agents/all" label="AI神经元" icon={ZhimaiColleague} />}
           <SidebarNavItem className="design-sidebar-item" to="/chats" label="Chat" icon={MessagesSquare} badge={unreadChatCount} badgeLabel="unread chats" />
           <div className="group/coordinator-new relative">
             <SidebarNavItem to="/issues" label="Tasks" icon={CircleCheck} className="design-sidebar-item pr-9" />

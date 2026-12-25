@@ -909,7 +909,7 @@ index 0000000000000000000000000000000000000000..6adee74bc4e2cf6c127d842c8febb317
 +    cases.at(0)
 +
 +  return (
-+    <section className="crew-live" data-crew-live="" aria-label="AI 同事协作">
++    <section className="crew-live" data-crew-live="" aria-label="AI神经元协作">
 +      <div className="crew-seats">
 +        {crew.people.map((s) => (
 +          <button
@@ -1242,7 +1242,7 @@ index 23e11397cdb732ef3a19b4ef8f92732c9de8b5e3..987b62de55c27ae147f94a8b92db3e73
 +                          <button
 +                            onClick={start}
 +                            aria-label={`添加${name}`}
-+                            title={`添加 AI 同事 · ${name}`}
++                            title={`添加 AI神经元 · ${name}`}
 +                          >
 +                            <Portrait person={{ id: role, role }} />
 +                          </button>

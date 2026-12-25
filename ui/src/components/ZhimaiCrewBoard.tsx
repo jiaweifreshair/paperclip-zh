@@ -187,9 +187,9 @@ function Crew({ board, issues }: { board: Board; issues: CompactIssue[] }) {
   const selected = filtered.find(m => m.agentId === chosen);
   const updating = board.refreshing;
   return (
-    <section className="zm-work" aria-label="AI 同事协作" data-crew-motion={still ? "off" : "on"}>
+    <section className="zm-work" aria-label="AI神经元协作" data-crew-motion={still ? "off" : "on"}>
       <header className="zm-crew-header">
-        <h2>AI 同事</h2>
+        <h2>AI神经元</h2>
         <span className="zm-synced" data-online={board.connected && !!board.asOf}>
           {board.unavailable ? "记录暂不可用" : board.pending ? "同步中" : (board.connected ? "已同步 " : "最近同步 ") + (board.asOf ? clock(board.asOf) : "—")}
         </span>
@@ -204,7 +204,7 @@ function Crew({ board, issues }: { board: Board; issues: CompactIssue[] }) {
       </header>
       <div className="zm-crew-panel">
         <div className="zm-roster">
-          <div className="zm-seat-filter" role="group" aria-label="同事状态">
+          <div className="zm-seat-filter" role="group" aria-label="AI神经元状态">
             {([["all", "全部", members], ["running", "执行中", running], ["waiting", "待跟进", pending]] as const).map(([id, name, set]) => {
               const active = id === filter;
               return (

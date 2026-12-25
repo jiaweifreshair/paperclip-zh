@@ -426,7 +426,7 @@ export function Dashboard() {
               appearance={designSandbox ? "card" : "plain"}
               icon={Bot}
               value={data.agents.active + data.agents.running + data.agents.paused + data.agents.error}
-              label={crew?.seats.length ? "组织同事总数" : "Agents Enabled"}
+              label={crew?.seats.length ? "AI神经元总数" : "Agents Enabled"}
               to="/agents"
               description={
                 <span>

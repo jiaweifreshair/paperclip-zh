@@ -29,7 +29,9 @@ describe("workbench language", () => {
     browser();
     expect(initializeLanguage()).toBe("zh-CN");
     expect(document.documentElement.lang).toBe("zh-CN");
-    expect(uiText("Agents")).toBe("AI 同事");
+    expect(uiText("Agent")).toBe("AI神经元");
+    expect(uiText("Agents")).toBe("AI神经元");
+    expect(uiText("Create your first agent")).toBe("创建第一个 AI神经元");
     expect(uiText("Untranslated")).toBe("Untranslated");
     expect(uiText("constructor")).toBe("constructor");
   });
