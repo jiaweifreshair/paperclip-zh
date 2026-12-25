@@ -43,6 +43,21 @@ node deploy/bootstrap-org.mjs \
   --enable-wiki-distillation
 ```
 
+### 从独立目录导入组织流程
+
+业务配置可放在私有部署目录。目录中 `pack.json` 包含 `version` 和 `plans` 数组，`roles.json` 将岗位标识映射为显示名称。流程由目标公司的 `zhimai.plugin-org` 执行。请先启用所需的核算包，例如预存授权、锁定和利润试算使用的 `qianchuan-v1`，该包仅在步骤显式指定时启用，不发起交易。
+
+```sh
+node deploy/install-org-flows.mjs "$PACK_DIR" --check
+# 通过环境提供 PAPERCLIP_URL、PAPERCLIP_COMPANY_ID、PAPERCLIP_TOKEN
+node deploy/install-org-flows.mjs "$PACK_DIR" --apply
+node deploy/install-org-flows.mjs "$PACK_DIR" --verify
+```
+
+默认的 `--check` 在本地检查基本结构和岗位引用。`--apply` 使用组织管理员凭据，仅补齐缺少的岗位，每批导入最多 16 个定义。发生冲突时会停止，已完成的批次保留。相同版本和内容可重试，修改定义需要新版本。`--verify` 只读核对岗位、版本、名称、说明、启用状态和步骤数。导入不会变更成员权限、绑定代理或启动工单。
+
+### 迁移存量资产
+
 如需迁移「三尾鱼/皓湖」存量资产（5 条标准流程 / 76 个步骤、9 个岗位身份、人类成员角色授权、飞书源 ACL 与脱敏基线记忆），先 `--dry-run` 预演核对，再 `--apply` 幂等迁移并对账：
 
 ```bash
