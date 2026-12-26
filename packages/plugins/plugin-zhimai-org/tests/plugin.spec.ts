@@ -28,7 +28,8 @@ type MemTables = {
   flow_orchestration_outbox: Array<Record<string, unknown>>;
   decision_memories: Array<Record<string, unknown>>;
   company_events: Array<Record<string, unknown>>;
-  agents: Array<{ id: string; company_id: string }>;
+  agents: Array<{ id: string; company_id: string; status?: string }>;
+  child: { id: string; companyId: string; parentId: string; agentId: string; lead: string; runId: string } | null;
   stepSeq: number;
   eventSeq: number;
 };
@@ -50,6 +51,7 @@ function attachInMemoryDb(
     decision_memories: [],
     company_events: [],
     agents: [],
+    child: null,
     stepSeq: 0,
     eventSeq: 0,
   };
@@ -142,6 +144,17 @@ function attachInMemoryDb(
     if (q.includes(".flow_orchestration_outbox")) {
       return tables.flow_orchestration_outbox.filter((r) => r.company_id === params[0]);
     }
+    if (q.includes("LEFT JOIN public.agents")) {
+      return tables.org_identities.filter(i => i.company_id === params[0] && i.owned_by_company).map(i => {
+        const agent = tables.agents.find(a => a.id === i.agent_id && a.company_id === i.company_id);
+        return { ...i, agent_id: agent?.id ?? null, agent_status: agent?.status ?? (agent ? "idle" : null) };
+      });
+    }
+    if (q.includes("FROM public.issues")) {
+      const child = tables.child;
+      return child && child.companyId === params[0] && child.parentId === params[1] &&
+        child.agentId === params[2] && child.lead === params[3] && child.runId === params[5] ? [child] : [];
+    }
     if (q.includes("public.agents")) {
       return tables.agents.filter((r) => r.id === params[0] && r.company_id === params[1]);
     }
@@ -186,8 +199,8 @@ function attachInMemoryDb(
     if (q.startsWith("INSERT INTO") && q.includes(".flow_definitions")) {
       tables.flow_definitions.push({
         id: params[0], company_id: params[1], scene: params[2], version: params[3],
-        name: params[4], detail: params[5], spec: params[6], enabled: true,
-        require_source: false, rev: 1, created_at: nowIso, updated_at: nowIso,
+        name: params[4], detail: params[5], spec: params[6], enabled: params[7] ?? true,
+        require_source: params[8] ?? false, rev: params[9] ?? 1, created_at: nowIso, updated_at: nowIso,
       });
       return { rowCount: 1 };
     }
@@ -431,6 +444,9 @@ function attachInMemoryDb(
       if (idx >= 0) tables.org_admins[idx] = row;
       else tables.org_admins.push(row);
       return { rowCount: 1 };
+    }
+    if (q.includes(".org_admins SET status = status")) {
+      return { rowCount: tables.org_admins.some(r => r.company_id === params[0] && r.user_id === params[1] && r.status === "active") ? 1 : 0 };
     }
     if (q.startsWith("UPDATE") && q.includes(".org_admins")) {
       const row = tables.org_admins.find(
@@ -2276,5 +2292,113 @@ describe("@zhimai/plugin-org", () => {
       { actor: adminActor },
     );
     expect((idRegistered as { roleKey: string }).roleKey).toBe("ops");
+  });
+});
+
+describe("managed ganglia", () => {
+  const lead = "77777777-7777-4777-8777-777777777777";
+  const expert = "88888888-8888-4888-8888-888888888888";
+  const runId = "99999999-9999-4999-8999-999999999999";
+  const config = { name: "项目交付", leadRole: "chief", memberRoles: ["chief","expert"], mission: "审核交付", sop: "先审查后汇总" };
+
+  async function fixture() {
+    const { harness, tables, runTool } = await setupHarness();
+    tables.org_admins.push({ company_id: COMPANY_A, user_id: "ops-admin", status: "active" });
+    tables.org_member_roles.push({ company_id: COMPANY_A, user_id: "alice-finance", role_key: "expert", status: "active" });
+    const board = (key: string, params: Record<string, unknown>, userId = "ops-admin") =>
+      harness.performAction<any>(key, { companyId: COMPANY_A, ...params }, { actor: { type: "user", userId, companyId: COMPANY_A } });
+    for (const [roleKey,agentId] of [["chief",lead],["expert",expert]]) {
+      tables.agents.push({ id: agentId, company_id: COMPANY_A });
+      await board("identity-register", { roleKey, displayName: roleKey, agentId });
+    }
+    const wakeups: string[] = [];
+    Object.assign(harness.ctx.issues, {
+      create: async () => ({ id: "parent" }),
+      update: async () => ({}),
+      createComment: async () => ({}),
+      requestWakeup: async (id: string) => { wakeups.push(id); },
+    });
+    return { board, harness, runTool, tables, wakeups };
+  }
+
+  it("requires administrator ownership, active local seats and a unique current name", async () => {
+    const { board, runTool, tables } = await fixture();
+    await expect(board("ganglion-save", config, "alice-finance")).rejects.toThrow();
+    await expect(board("ganglion-save", { ...config, companyId: COMPANY_B })).rejects.toThrow();
+    await expect(board("ganglion-save", { ...config, memberRoles: ["chief","chief"] })).rejects.toThrow(/重复/);
+    const g = await board("ganglion-save", config);
+    expect(g).toMatchObject({ version: "g1", rev: 1, stepCount: 1, enabled: true });
+    expect(g.scene).toMatch(/^gang_[a-f0-9]{32}$/);
+    await expect(board("ganglion-save", config)).rejects.toThrow(/重复/);
+    const row = JSON.parse(String(tables.flow_definitions[0]!.spec));
+    expect(row.steps).toEqual([expect.objectContaining({ code: "D01", role: "chief", draftAllowedFields: ["目标"] })]);
+    expect((await runTool("zhimai_flow_install", { version: "g5", plans: [row] })).error).toBeTruthy();
+    expect((await runTool("zhimai_flow_start", { scene: g.scene }, COMPANY_A, { agentId: lead, runId })).error).toBeTruthy();
+    tables.agents[1]!.company_id = COMPANY_B;
+    await expect(board("ganglion-save", { ...config, name: "新组" })).rejects.toThrow(/空缺/);
+    await expect(board("flow-start", { scene: g.scene, inputText: "交付报告" })).rejects.toThrow(/空缺/);
+    expect(tables.flow_cases).toHaveLength(0);
+  });
+
+  it("keeps old cases pinned, blocks stale edits and paused dispatch, and rebinds live seats", async () => {
+    const { board, runTool, tables, wakeups } = await fixture();
+    const g = await board("ganglion-save", config);
+    const v = await board("flow-start", { scene: g.scene, inputText: "审查本期交付" });
+    const id = v.case.id;
+    expect(wakeups).toEqual(["parent"]);
+    const patch = { ...config, scene: g.scene, expectedRev: g.rev, sop: "修订后的步骤" };
+    const update = await board("ganglion-save", patch);
+    await expect(board("ganglion-save", patch)).rejects.toThrow(/刷新/);
+    await expect(board("flow-toggle", { definitionId: g.id, enabled: true })).rejects.toThrow(/历史版本/);
+    const list = (await runTool("zhimai_flow_list", {}, COMPANY_A, { agentId: lead })).data;
+    expect(list).toMatchObject({ definitions: [{ version: "g2", ganglion: { sop: patch.sop } }] });
+    const read = (agentId: string) => runTool("zhimai_flow_read", { caseId: id }, COMPANY_A, { agentId, runId });
+    expect((await read(lead)).data).toMatchObject({ ganglion: { sop: config.sop }, draftContext: { allowedMaterials: { 目标: "审查本期交付" } } });
+    await board("flow-toggle", { definitionId: update.id, enabled: false });
+    await expect(board("flow-reorchestrate", { caseId: id })).rejects.toThrow(/暂停/);
+    expect((await read(lead)).error).toBeTruthy();
+    expect(wakeups).toHaveLength(1);
+    await board("flow-toggle", { definitionId: update.id, enabled: true });
+    tables.agents[1]!.status = "paused";
+    expect((await read(lead)).error).toBeTruthy();
+    tables.agents[1]!.status = "idle";
+    const replacement = "44444444-4444-4444-8444-444444444444";
+    tables.agents.push({ id: replacement, company_id: COMPANY_A });
+    await board("identity-register", { roleKey: "chief", displayName: "新主岗", agentId: replacement });
+    expect((await read(lead)).error).toBeTruthy();
+    expect((await read(replacement)).data).toMatchObject({ ganglion: { members: [{ agentId: replacement }, { agentId: expert }] } });
+  });
+
+  it("checks child evidence, restricts final delivery to its human initiator and returns only safe instructions to the lead", async () => {
+    const { board, runTool, tables, harness } = await fixture();
+    const { scene } = await board("ganglion-save", config);
+    const initial = await board("flow-start", { scene, materials: { 目标: "审查本期交付" } }, "alice-finance");
+    const caseId = initial.case.id;
+    const read = (agentId: string) => runTool("zhimai_flow_read", { caseId }, COMPANY_A, { agentId, runId });
+    expect((await read(expert)).error).toBeTruthy();
+    tables.child = { id: "child", parentId: "parent", companyId: COMPANY_A, lead, agentId: expert, runId };
+    expect((await read(expert)).data).toMatchObject({ ganglion: { leadRole: "chief" } });
+    const draft = (rev: number, agentId: string) => runTool("zhimai_flow_submit", {
+      caseId, expectedRev: rev, action: "draft", draftText: "核查已经完成，报告待审核。",
+    }, COMPANY_A, { agentId, runId });
+    expect((await draft(initial.case.rev, expert)).error).toBeTruthy();
+    const first = await draft(initial.case.rev, lead);
+    expect(first.error).toBeUndefined();
+    const expectedRev = (first.data as any).case.rev;
+    const delivery = { caseId, expectedRev, decision: "accept", proof: "验收符合要求。" };
+    expect((await runTool("zhimai_flow_deliver", delivery, COMPANY_A, { agentId: lead, runId })).error).toBeTruthy();
+    await expect(board("flow-deliver", delivery)).rejects.toThrow(/发起人/);
+    const sendBack = (proof: string) => board("flow-deliver", { ...delivery, decision: "return", proof }, "alice-finance");
+    await expect(sendBack("请写入付款 1800 元")).rejects.toThrow();
+    const revisionNote = "请补充本期对比数据。";
+    const returned = await sendBack(revisionNote);
+    expect((await read(lead)).data).toMatchObject({ revisionNote });
+    expect((await read(expert)).data).not.toHaveProperty("revisionNote");
+    const inspect = await harness.getData("flow-detail", { caseId, companyId: COMPANY_A });
+    expect(inspect).not.toHaveProperty("revisionNote");
+    expect(inspect).toMatchObject({ ganglion: { mission: config.mission } });
+    const revised = await draft(returned.case.rev, lead);
+    const accepted = await board("flow-deliver", { ...delivery, expectedRev: (revised.data as any).case.rev }, "alice-finance");
+    expect(accepted.case.delivery.actor).toBe("alice-finance");
   });
 });

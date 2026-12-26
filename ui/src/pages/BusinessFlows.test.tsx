@@ -18,6 +18,7 @@ vi.mock("../api/companies-query", () => ({
 vi.mock("../components/ZhimaiCrewBoard", () => ({ ProcedureActivity: () => null }));
 vi.mock("../components/AgentAvatar", () => ({ AgentAvatar: () => null }));
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 
 const item = { id: "case", companyId: "org", scene: "O09", rev: 3, state: "need", name: "核算案卷", materialKeys: [] };
 const unavailable = new ApiError("Unavailable", 502, { code: "WORKER_UNAVAILABLE" });
@@ -34,19 +35,33 @@ async function flush() {
   });
 }
 
-async function render() {
+const ganglion = {
+  id: "team", scene: "gang_" + "a".repeat(32), name: "售后复盘", enabled: true, rev: 5, version: "g3",
+  ganglion: { leadRole: "custom", memberRoles: ["custom", "second"], mission: "控制退款率", sop: "对照账目" },
+};
+const governance = {
+  admins: [{ userId: "me", status: "active" }], memberRoles: [], feishuSources: [],
+  identities: ["custom", "second", "third"].map((roleKey, idx) => ({
+    id: roleKey, roleKey, agentId: "agent-" + roleKey, displayName: "岗位" + idx, status: "active",
+  })),
+};
+
+async function render(message = "", otherCases: Record<string, unknown>[] = [], route = "/", admin = true) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
   api.get.mockResolvedValue({ companyId: "org", plans: [] });
   api.post.mockImplementation(async (path: string) => {
     const key = path.split("/").at(-1)!;
     if (errors.has(key)) throw errors.get(key);
-    if (key === "flows") return { data: { cases: [item], definitions: [] } };
-    if (key === "flow-detail") return { data: { case: item, steps: [] } };
+    if (key === "flows") return { data: { cases: [{ ...item, message }, ...otherCases], definitions: route === "/" ? [] : [ganglion] } };
+    if (key === "governance" && route !== "/") return { data: { ...governance, admins: admin ? governance.admins : [] } };
+    if (key === "flow-start") return { data: { case: item } };
+    if (key === "flow-detail") return { data: { case: { ...item, message }, steps: [] } };
     return { data: { identities: [], admins: [], memberRoles: [], feishuSources: [] } };
   });
+  document.body.append(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<QueryClientProvider client={client}><MemoryRouter><BusinessFlows /></MemoryRouter></QueryClientProvider>);
+    root.render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[route]}><BusinessFlows /></MemoryRouter></QueryClientProvider>);
   });
   await flush();
   await flush();
@@ -71,6 +86,7 @@ function button(text: string) {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  host.remove();
   client.clear();
   errors.clear();
   vi.restoreAllMocks();
@@ -84,7 +100,7 @@ it("copies only the local MCP endpoint and clears the success state when copying
     .mockResolvedValueOnce(undefined);
   await render();
   api.get.mockResolvedValue([]);
-  await act(async () => { button("AI神经元 0").click(); });
+  await act(async () => { button("岗位治理").click(); });
   await flush();
   await vi.waitFor(() => expect(findButton("复制本地智能体接入配置")).toBeDefined());
   await act(async () => { button("复制本地智能体接入配置").click(); });
@@ -147,4 +163,150 @@ it.each([401, 403])("hides cached company data on %i without switching to the le
   expect(api.post).toHaveBeenCalledTimes(1);
   await refresh("flows");
   expect(host.textContent).toContain("核算案卷");
+});
+
+it("gives the operator a draft action instead of showing the agent tool prompt", async () => {
+  await render("Q07 待起草（请调用 zhimai_flow_read 获取脱敏上下文，生成草稿后调用 zhimai_flow_submit action=draft）。");
+  expect(host.textContent).toContain("等待 AI神经元起草，可重试或手动提交。");
+  expect(host.textContent).not.toContain("zhimai_flow_");
+});
+
+it("distinguishes all cases from work remaining in the desktop inbox", async () => {
+  await render("", [
+    { ...item, id: "accepted", state: "done", delivery: { decision: "accept" } },
+    { ...item, id: "stopped", state: "stopped" },
+    { ...item, id: "manual", state: "done", manualTransfer: true },
+    { ...item, id: "waiting", state: "done" },
+    { ...item, id: "review", state: "review" },
+    { ...item, id: "draft", state: "draft_pending" },
+  ]);
+  expect(host.textContent).toContain("7 份案卷（4 份待处理）");
+  expect(findButton("业务案卷 7")).toBeDefined();
+});
+
+it("shows the ganglion mark for a group and keeps the individual neuron count", async () => {
+  await render();
+  expect(host.querySelector("h1 img")?.getAttribute("src")).toContain("civilization.svg");
+  const tab = button("神经节");
+  expect(tab.querySelector("svg image")?.getAttribute("href")).toContain("team.svg");
+  api.get.mockResolvedValue([]);
+  await act(async () => { tab.click(); });
+  await flush();
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="神经节管理"]')).not.toBeNull());
+  expect(host.textContent).toContain("0 个神经节");
+  expect(host.textContent).toContain("0 个 AI神经元");
+  expect(host.textContent).toContain("创建神经节");
+});
+
+const ganglionRoute = "/business-flows?tab=ganglions";
+async function press(name: string) {
+  await act(async () => button(name).click());
+  await flush();
+}
+
+it("keeps a paused ganglion available for editing and resumes its own definition", async () => {
+  await render("", [], ganglionRoute);
+  await act(async () => {
+    client.setQueryData(["zhimai-plugin-org", "flows", "org"], {
+      definitions: [{ ...ganglion, enabled: false }], cases: [item],
+    });
+  });
+  await flush();
+  expect(button("下达目标").disabled).toBe(true);
+  expect(button("编辑").disabled).toBe(false);
+  await press("恢复");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/flow-toggle", {
+    companyId: "org", params: { definitionId: "team", enabled: true },
+  });
+});
+
+it("requires unavailable seats to be replaced before resuming work", async () => {
+  await render("", [], ganglionRoute);
+  await act(async () => {
+    client.setQueryData(["zhimai-plugin-org", "governance", "org"], {
+      ...governance, identities: governance.identities.map(id => id.roleKey === "second" ? { ...id, agentId: null } : id),
+    });
+  });
+  await flush();
+  expect(button("下达目标").disabled).toBe(true);
+  await press("编辑");
+  await press("保存神经节");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("不可用");
+  expect(api.post.mock.calls.some(([url]) => url.endsWith("ganglion-save"))).toBe(false);
+});
+
+it("shows the case's original ganglion roster without exposing a manual draft override", async () => {
+  await render();
+  await act(async () => {
+    client.setQueryData(["zhimai-plugin-org", "flow-detail", "org", item.id], {
+      case: { ...item, state: "draft_pending", scene: ganglion.scene, definitionVersion: "g1" }, steps: [],
+      ganglion: { ...ganglion.ganglion, members: governance.identities },
+    });
+  });
+  await flush();
+  expect(host.textContent).toContain("主协调神经元 · 岗位0");
+  expect(host.textContent).toContain("神经节 · g1");
+  expect(findButton("提交草稿并推进")).toBeUndefined();
+});
+
+async function fill(name: string, value: string) {
+  const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[name="${name}"]`)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+  });
+}
+
+it("creates a second ganglion from dynamic roles, including the lead, without modifying the first", async () => {
+  await render("", [], ganglionRoute);
+  await press("创建神经节");
+  await press("保存神经节");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(api.post.mock.calls.some(([url]) => url.endsWith("ganglion-save"))).toBe(false);
+  await fill("name", "新团队");
+  await fill("mission", "缩短答复时间");
+  await fill("leadRole", "third");
+  await fill("sop", "验收响应时长");
+  const lead = host.querySelector<HTMLButtonElement>('[role="checkbox"][aria-label="岗位2"]')!;
+  expect(lead.getAttribute("aria-checked")).toBe("true");
+  expect(lead.disabled).toBe(true);
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="checkbox"][aria-label="岗位0"]')!.click());
+  await press("保存神经节");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/ganglion-save", {
+    companyId: "org", params: { name: "新团队", mission: "缩短答复时间", leadRole: "third",
+      sop: "验收响应时长", memberRoles: ["third", "custom"] },
+  });
+});
+
+it("edits the precise revision, preserves a rejected draft and toggles only the chosen definition", async () => {
+  await render("", [], ganglionRoute);
+  expect(host.textContent).toContain("对照账目");
+  await press("编辑");
+  await fill("name", "新版复盘");
+  errors.set("ganglion-save", new ApiError("Revision conflict", 409, {}));
+  await press("保存神经节");
+  expect(host.textContent).toContain("刷新");
+  expect(host.querySelector<HTMLInputElement>('[name="name"]')!.value).toBe("新版复盘");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/ganglion-save", {
+    companyId: "org", params: { ...ganglion.ganglion, scene: ganglion.scene, expectedRev: 5, name: "新版复盘" },
+  });
+  await press("取消");
+  await press("暂停");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/flow-toggle", {
+    companyId: "org", params: { definitionId: "team", enabled: false },
+  });
+});
+
+it("starts a ganglion with just a free-form objective and keeps it out of fixed blueprints", async () => {
+  await render("", [], ganglionRoute, false);
+  expect(findButton("编辑")).toBeUndefined();
+  await press("下达目标");
+  await vi.waitFor(() => expect(findButton("确认下达")).toBeDefined());
+  expect(button("确认下达").disabled).toBe(true);
+  await fill("objective", "对照本周数据，分析退货原因。");
+  await press("确认下达");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/flow-start", {
+    companyId: "org", params: { scene: ganglion.scene, version: "g3", materials: { 目标: "对照本周数据，分析退货原因。" }, idempotencyKey: expect.any(String) },
+  });
+  expect(button("流程蓝图 0")).toBeDefined();
 });

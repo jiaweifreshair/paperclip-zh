@@ -42,6 +42,7 @@ import { usePublishSharedQueryData, useSharedPollingQuery } from "../hooks/useSh
 import { PluginSlotOutlet } from "@/plugins/slots";
 import { PluginLauncherOutlet } from "@/plugins/launchers";
 import { SidebarCompanyMenu } from "./SidebarCompanyMenu.production";
+import { SidebarBrand } from "./ZhimaiBrand";
 
 export function Sidebar() {
   const { openNewIssue } = useDialogActions();
@@ -116,7 +117,8 @@ export function Sidebar() {
 
   return (
     <aside className="zhimai-sidebar w-full h-full min-h-0 border-r border-border bg-background flex flex-col">
-      {/* Top bar: company name, aligned with top sections and borderless.
+      <SidebarBrand />
+      {/* Company name, aligned with top sections and borderless.
           Search deliberately does NOT live here:
           the header's spare width goes to the workspace/organization name,
           which is the user's orientation anchor and truncates otherwise.

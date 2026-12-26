@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentCharacter } from "./AgentCharacter";
 import { ZhimaiPortrait } from "./ZhimaiPortrait";
+import { SidebarBrand } from "./ZhimaiBrand";
 
 type TestSeat = {
   role: string;
@@ -34,6 +35,15 @@ afterEach(() => {
   delete document.documentElement.dataset.crewMotion;
   localStorage.removeItem("zhimai.crew.motion");
   vi.unstubAllGlobals();
+});
+
+it("names the AI organization separately from its ganglia and individual agents", () => {
+  render(<SidebarBrand />);
+  const brand = container.querySelector('[role="img"][aria-label="智脉 · AI神经组织"]');
+  expect(brand?.textContent).toBe("智脉AI神经组织");
+  expect(brand?.getAttribute("title")).toMatch(/目标.*神经节负责人.*SOP.*自主调度 AI神经元.*通知.*验收/);
+  expect(brand?.getAttribute("aria-description")).toBe(brand?.getAttribute("title"));
+  expect(brand?.querySelector("img")?.getAttribute("src")).toBe("/favicon.svg?v=starray");
 });
 
 it("renders a separate locally bundled illustration for each of the nine positions", () => {

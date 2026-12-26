@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { useQuery } from "@tanstack/react-query";
 import { Inbox, Boxes, CircleCheck, Folder, History, PanelsTopLeft, MessagesSquare, MoreHorizontal, Package, Layers, Plus, Repeat, Workflow, Search, Settings, SquarePen, Unplug, type LucideIcon } from "lucide-react";
 import { useZhimaiWork } from "@/context/ZhimaiSeats";
-import { ZhimaiColleague } from "./icons/zhimai-colleague";
+import { ZhimaiColleague, ZhimaiGanglion } from "./icons/zhimai-colleague";
+import { SidebarBrand } from "./ZhimaiBrand";
 import type { Agent, Issue, IssueSummary, Project } from "@paperclipai/shared";
 import { useCoordinatorAttentionCount } from "@/hooks/useCoordinatorAttentionCount";
 import { instanceSettingsApi } from "@/api/instanceSettings";
@@ -165,6 +166,7 @@ export function CoordinatorSidebar({ children }: { children?: ReactNode }) {
   const { isMobile, setSidebarOpen } = useSidebar();
   // Warm opens only while the Recents list is on screen.
   const location = useLocation();
+  const inGanglions = location.pathname.endsWith("/business-flows") && new URLSearchParams(location.search).get("tab") === "ganglions";
   useRecentTaskOpenWarmup({ companyId, userId, tasks: session.isSuccess ? recentTasks : NO_RECENT_TASKS, navigationKey: location.pathname });
   const { openNewIssue } = useDialogActions();
   const attentionCount = useCoordinatorAttentionCount(companyId);
@@ -197,6 +199,7 @@ export function CoordinatorSidebar({ children }: { children?: ReactNode }) {
     <span className="truncate">New task</span>
   </Button>;
   return <FlyoutAppearanceProvider><TruncatedTextMarqueeProvider><aside className="coordinator-sidebar design-sidebar w-full">
+    <SidebarBrand />
     <div className="design-sidebar-brand">
       <SidebarCompanyMenu showChevron={false} />
       <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" className="design-sidebar-search" aria-label="Global search" onClick={() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }))}><Search aria-hidden /></Button></TooltipTrigger><TooltipContent side="right">Search tasks, agents, projects</TooltipContent></Tooltip>
@@ -208,13 +211,14 @@ export function CoordinatorSidebar({ children }: { children?: ReactNode }) {
           {responsibilitiesHome && <SidebarNavItem className="design-sidebar-item" to="/responsibilities" label="Dashboard" icon={PanelsTopLeft} />}
           {activeCrew && <SidebarNavItem className="design-sidebar-item" to="/dashboard" label={responsibilitiesHome ? "协作概览" : "工作概览"} icon={PanelsTopLeft} />}
           {activeCrew && <SidebarNavItem className="design-sidebar-item" to="/agents/all" label="AI神经元" icon={ZhimaiColleague} />}
+          {activeCrew && <SidebarNavItem className="design-sidebar-item" to="/business-flows?tab=ganglions" label="神经节" icon={ZhimaiGanglion} active={inGanglions} />}
           <SidebarNavItem className="design-sidebar-item" to="/chats" label="Chat" icon={MessagesSquare} badge={unreadChatCount} badgeLabel="unread chats" />
           <div className="group/coordinator-new relative">
             <SidebarNavItem to="/issues" label="Tasks" icon={CircleCheck} className="design-sidebar-item pr-9" />
             <button type="button" aria-label="New task" title="New task" onClick={() => openNewIssue()}
               className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity group-hover/coordinator-new:opacity-100 group-focus-within/coordinator-new:opacity-100 pointer-coarse:opacity-100 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"><Plus className="size-4" /></button>
           </div>
-          <SidebarNavItem className="design-sidebar-item" to="/business-flows" label="业务流程" icon={Workflow} />
+          <SidebarNavItem className="design-sidebar-item" to="/business-flows" label="业务流程" icon={Workflow} active={activeCrew && inGanglions ? false : undefined} />
           <SidebarNavItem className="design-sidebar-item" to="/decisions" label="Inbox" icon={Inbox} badge={attentionCount} badgeLabel="decisions" />
           {orderedPins.length > 0 && <PinnedNavigationList key={`${companyId}:${userId}`} items={orderedPins} userId={userId} onReorder={pinnedNavigation.reorder} onUnpin={pinnedNavigation.toggle} />}
         </div>

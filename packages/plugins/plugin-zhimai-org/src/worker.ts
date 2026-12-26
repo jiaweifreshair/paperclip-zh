@@ -7,6 +7,7 @@ import {
   sanitizeCaseView,
   type FlowDefinitionSpec,
 } from "./flows/engine.js";
+import { isGanglion } from "./flows/ganglion.js";
 import { parseStructuredText } from "./flows/calculators.js";
 import { FeishuSyncService } from "./feishu/sync.js";
 import type { FeishuRegion, FeishuSourceType } from "./feishu/client.js";
@@ -217,6 +218,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
               userId: caller.callerUserId || undefined,
               agentId: caller.callerAgentId || undefined,
               runId: caller.callerRunId || undefined,
+              issueId: (runCtx as ToolRunContext & { issueId?: string }).issueId,
               roleKeys: caller.callerRoles,
               isAdmin: caller.callerIsAdmin,
             }),
@@ -250,6 +252,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
                 userId: caller.callerUserId || undefined,
                 agentId: caller.callerAgentId || undefined,
                 runId: caller.callerRunId || undefined,
+                issueId: (runCtx as ToolRunContext & { issueId?: string }).issueId,
                 roleKeys: caller.callerRoles,
                 isAdmin: caller.callerIsAdmin,
               },
@@ -545,6 +548,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         const safe = sanitizeCaseView(view);
         return {
           case: safe.case,
+          ...(safe.ganglion ? { ganglion: safe.ganglion } : {}),
           currentStep: safe.currentStep,
           latestHandoff: safe.latestHandoff,
           steps: safe.steps,
@@ -719,7 +723,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       };
 
       ctx.actions.register("flow-start", async (params, actorCtx) => {
-        const { companyId, isAdmin, roleKeys } = await resolveBoardFlowActor(params, actorCtx, "flow-start");
+        const { companyId, userId, isAdmin, roleKeys } = await resolveBoardFlowActor(params, actorCtx, "flow-start");
         const scene = typeof params.scene === "string" ? params.scene.trim() : "";
         const version =
           typeof params.version === "string" && params.version.trim()
@@ -750,8 +754,11 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         }
         const entityRefs = parseSafeEntityRefs(params.entityRefs);
         // Validate both `inputText` and `materials` through the unified cap/key guard (P1-4).
-        const materials = parseSafeMaterials(params.materials, inputText);
+        const materials = isGanglion(scene) && inputText
+          ? parseSafeMaterials({ 目标: inputText.replace(/^目标\s*[:：=＝]\s*/u, ""), ...obj(params.materials) })
+          : parseSafeMaterials(params.materials, inputText);
         const view = await flows.startCase(companyId, {
+          boardUserId: userId,
           scene,
           version,
           idempotencyKey,
@@ -765,6 +772,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         const safe = sanitizeCaseView(view);
         return {
           case: safe.case,
+          ...(safe.ganglion ? { ganglion: safe.ganglion } : {}),
           currentStep: safe.currentStep,
           latestHandoff: safe.latestHandoff,
           steps: safe.steps,
@@ -805,6 +813,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           materials,
           idempotencyKey,
           caller: {
+            verifiedBoard: true,
             userId,
             roleKeys,
             isAdmin,
@@ -813,6 +822,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         const safe = sanitizeCaseView(view);
         return {
           case: safe.case,
+          ...(safe.ganglion ? { ganglion: safe.ganglion } : {}),
           currentStep: safe.currentStep,
           latestHandoff: safe.latestHandoff,
           steps: safe.steps,
@@ -843,6 +853,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           proof,
           idempotencyKey: idempotencyKey || undefined,
           caller: {
+            verifiedBoard: true,
             userId,
             roleKeys,
             isAdmin,
@@ -851,6 +862,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         const safe = sanitizeCaseView(view);
         return {
           case: safe.case,
+          ...(safe.ganglion ? { ganglion: safe.ganglion } : {}),
           currentStep: safe.currentStep,
           latestHandoff: safe.latestHandoff,
           steps: safe.steps,
@@ -884,6 +896,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           actor: userId,
           idempotencyKey: idempotencyKey || undefined,
           caller: {
+            verifiedBoard: true,
             userId,
             roleKeys,
             isAdmin,
@@ -892,6 +905,7 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
         const safe = sanitizeCaseView(view);
         return {
           case: safe.case,
+          ...(safe.ganglion ? { ganglion: safe.ganglion } : {}),
           currentStep: safe.currentStep,
           latestHandoff: safe.latestHandoff,
           steps: safe.steps,
@@ -919,11 +933,12 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           action: "draft",
           draftText,
           idempotencyKey: idempotencyKey || undefined,
-          caller: { userId, roleKeys, isAdmin },
+          caller: { verifiedBoard: true, userId, roleKeys, isAdmin },
         });
         const safe = sanitizeCaseView(view);
         return {
           case: safe.case,
+          ...(safe.ganglion ? { ganglion: safe.ganglion } : {}),
           currentStep: safe.currentStep,
           latestHandoff: safe.latestHandoff,
           steps: safe.steps,
@@ -946,11 +961,12 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           expectedRev,
           action: "stop",
           idempotencyKey: idempotencyKey || undefined,
-          caller: { userId, roleKeys, isAdmin },
+          caller: { verifiedBoard: true, userId, roleKeys, isAdmin },
         });
         const safe = sanitizeCaseView(view);
         return {
           case: safe.case,
+          ...(safe.ganglion ? { ganglion: safe.ganglion } : {}),
           currentStep: safe.currentStep,
           latestHandoff: safe.latestHandoff,
           steps: safe.steps,
@@ -959,10 +975,15 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       });
 
       ctx.actions.register("flow-reorchestrate", async (params, actorCtx) => {
-        const { companyId } = await resolveBoardFlowActor(params, actorCtx, "flow-reorchestrate");
+        const { companyId, userId, isAdmin } = await resolveBoardFlowActor(params, actorCtx, "flow-reorchestrate");
         const caseId = typeof params.caseId === "string" ? params.caseId.trim() : "";
         if (!caseId) throw new Error("caseId is required");
-        return flows.reorchestrateCase(companyId, caseId);
+        return flows.reorchestrateCase(companyId, caseId, { userId, isAdmin });
+      });
+
+      ctx.actions.register("ganglion-save", async (params, actorCtx) => {
+        const { companyId, userId } = await assertBoardActionAdmin(params, actorCtx, "ganglion-save");
+        return flows.ganglions.save(companyId, userId, params);
       });
 
       ctx.actions.register("flow-toggle", async (params, actorCtx) => {

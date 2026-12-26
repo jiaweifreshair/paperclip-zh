@@ -1,12 +1,12 @@
 import { createLucideIcon } from "lucide-react";
+import seed from "../zhimai-crew/agent.svg?no-inline";
+import team from "../zhimai-crew/team.svg?no-inline";
 
-// Match the desktop colleague tab at the same 24-unit view box.
+// Navigation uses the neutral species mark, independent of the active role.
 export const ZhimaiColleague = createLucideIcon("ZhimaiColleague", [
-  ["path", {
-    d: "M5.2 8.2C5 5 7.6 3 11 3c4.2 0 7.4 2.5 7.8 6.2l.4 4c.4 3.9-2.3 6.6-6.4 7l-2.1.2c-4.2.4-7.3-1.9-7.5-5.6-.2-2.3.5-4.6 2-6.6Z",
-    key: "face",
-  }],
-  ["path", { d: "M5.2 8.2c3.1-.6 7.1.5 10.4 2.5", key: "visor" }],
-  ["rect", { x: "7.4", y: "10.7", width: "2.1", height: "5", rx: "1.05", fill: "currentColor", stroke: "none", key: "left" }],
-  ["rect", { x: "13.1", y: "12", width: "2.1", height: "4.8", rx: "1.05", fill: "currentColor", stroke: "none", key: "right" }],
+  ["image", { href: seed, width: "24", height: "24", key: "seed" }],
+]);
+
+export const ZhimaiGanglion = createLucideIcon("ZhimaiGanglion", [
+  ["image", { href: team, width: "24", height: "24", key: "team" }],
 ]);

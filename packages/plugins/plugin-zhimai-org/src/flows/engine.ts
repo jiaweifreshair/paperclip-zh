@@ -5,6 +5,7 @@ import { CalculatorRegistry, parseStructuredText } from "./calculators.js";
 import type { BusinessEntityStore, EntityAuthContext, EntityRefs } from "../entities/store.js";
 import type { DecisionMemoryStore } from "../memory/decisions.js";
 import type { CompanyEventStream } from "../events/stream.js";
+import { GanglionRegistry, hasGanglionPrefix, isGanglion, latestDefinitions, type Ganglion, type GanglionView } from "./ganglion.js";
 
 export type StepMode = "gate" | "compute" | "draft";
 
@@ -31,6 +32,7 @@ export type FlowDefinitionSpec = {
   name: string;
   detail?: string;
   steps: FlowStepSpec[];
+  ganglion?: Ganglion;
 };
 
 export type MaterialEntry = {
@@ -136,6 +138,8 @@ export type SanitizedCaseSummary = {
 };
 
 export type SanitizedCaseView = {
+  ganglion?: GanglionView;
+  revisionNote?: string;
   case: SanitizedCaseSummary;
   currentStep: {
     index: number;
@@ -210,6 +214,8 @@ export function detectSensitiveLeak(text: string): string | null {
 
 export type FlowCallerContext = {
   userId?: string;
+  verifiedBoard?: boolean;
+  issueId?: string;
   agentId?: string;
   runId?: string;
   roleKey?: string;
@@ -292,6 +298,8 @@ export function sanitizeCaseView(
 ): SanitizedCaseView {
   return {
     case: sanitizeCaseSummary(view.case),
+    ...(view.ganglion ? { ganglion: view.ganglion } : {}),
+    ...(view.revisionNote ? { revisionNote: view.revisionNote } : {}),
     currentStep: view.currentStep,
     latestHandoff: view.latestHandoff,
     draftContext: view.draftContext,
@@ -477,6 +485,7 @@ function beginChange(row: FlowCaseRecord): CaseChange {
 }
 
 export class FlowEngine {
+  readonly ganglions: GanglionRegistry;
   private readonly calculators: CalculatorRegistry;
   private readonly entities?: BusinessEntityStore;
   private readonly memories?: DecisionMemoryStore;
@@ -484,6 +493,7 @@ export class FlowEngine {
   private readonly now: () => number;
 
   constructor(private readonly ctx: PluginContext, deps: FlowEngineDeps = {}) {
+    this.ganglions = new GanglionRegistry(ctx, detectSensitiveLeak, deps.events);
     this.calculators = deps.calculators ?? new CalculatorRegistry();
     this.entities = deps.entities;
     this.memories = deps.memories;
@@ -644,6 +654,9 @@ export class FlowEngine {
     const seenScenes = new Set<string>();
     const validated = plans.map((p) => {
       const clean = validatePlan(p);
+      if (hasGanglionPrefix(clean.scene) || p.ganglion !== undefined) {
+        throw new Error("神经节必须通过管理员的 ganglion-save 操作管理。");
+      }
       if (seenScenes.has(clean.scene)) throw new Error(`Duplicate scene ${clean.scene} in install pack`);
       seenScenes.add(clean.scene);
       return clean;
@@ -713,6 +726,9 @@ export class FlowEngine {
     const nextEnabled = typeof patch.enabled === "boolean" ? patch.enabled : Boolean(current.enabled);
     const nextRequireSource =
       typeof patch.requireSource === "boolean" ? patch.requireSource : Boolean(current.require_source);
+    if (isGanglion(current.scene)) {
+      await this.ganglions.checkToggle(companyId, current.scene, definitionId, nextEnabled);
+    }
     const updated = await this.ctx.db.execute(
       `UPDATE ${table(this.ctx, "flow_definitions")}
        SET enabled = $1, require_source = $2, rev = rev + 1, updated_at = now()
@@ -783,7 +799,7 @@ export class FlowEngine {
     );
 
     return {
-      definitions: definitions.map((d) => {
+      definitions: latestDefinitions(definitions).map((d) => {
         const spec = asRecord<FlowDefinitionSpec>(d.spec, { scene: d.scene, name: d.name, steps: [] });
         return {
           id: d.id,
@@ -795,6 +811,7 @@ export class FlowEngine {
           requireSource: d.require_source,
           rev: d.rev,
           stepCount: spec.steps.length,
+          ...(spec.ganglion ? { ganglion: spec.ganglion } : {}),
           updatedAt: d.updated_at,
         };
       }),
@@ -815,14 +832,17 @@ export class FlowEngine {
       createTrackingIssue?: boolean;
       autoOrchestrate?: boolean;
       auth?: EntityAuthContext;
+      boardUserId?: string;
     },
   ) {
+    if (hasGanglionPrefix(input.scene) && !input.boardUserId) throw new Error("仅允许已验证的用户发起神经节任务。");
     const reservation = await this.reserveIdempotency<Awaited<ReturnType<FlowEngine["readCase"]>>>(
       companyId,
       input.idempotencyKey,
       "start",
       {
         scene: input.scene,
+        ...(isGanglion(input.scene) ? { boardUserId: input.boardUserId } : {}),
         version: input.version ?? null,
         referenceSourceId: input.referenceSourceId ?? null,
         entityRefs: input.entityRefs ?? null,
@@ -980,6 +1000,13 @@ export class FlowEngine {
         }
       }
 
+      if (spec.ganglion) {
+        if (!input.boardUserId) throw new Error("仅允许已验证的用户发起神经节任务。");
+        const goal = input.materials?.目标?.trim();
+        if (!goal || goal.length > 500 || detectSensitiveLeak(goal)) throw new Error("请填写 1 至 500 字的脱敏目标。");
+        await this.ganglions.dispatch(companyId, spec, defRow.id);
+        materials.__ganglionOwner = { value: input.boardUserId, origin: "user", updatedAt: nowIso };
+      }
       const caseId = randomUUID();
       let linkedIssueId: string | null = null;
       const firstStep = spec.steps[0];
@@ -1055,7 +1082,29 @@ export class FlowEngine {
       }
     }
     const safeRow = sourceBlockedMessage ? { ...row, message: sourceBlockedMessage } : row;
-    return this.caseView(safeRow, spec, steps, { stripDraftMaterials });
+    let ganglion: GanglionView | undefined;
+    let revisionNote: string | undefined;
+    if (spec.ganglion) {
+      const members = caller
+        ? await this.ganglions.dispatch(companyId, spec)
+        : await this.ganglions.members(companyId, spec.ganglion);
+      ganglion = { ...spec.ganglion, members };
+      if (caller) {
+        const member = members.find(m => m.agentId && m.agentId === caller.agentId);
+        if (!member) throw new Error("仅本神经节在岗成员可读取任务。");
+        if (member.roleKey !== ganglion.leadRole) {
+          const lead = members.find(m => m.roleKey === spec.ganglion?.leadRole);
+          await this.ganglions.assertChild(companyId, row.linkedIssueId, lead?.agentId ?? null, caller);
+        } else if (caller.issueId && caller.issueId !== row.linkedIssueId) {
+          throw new Error("主岗任务与神经节目标不符。");
+        }
+        if (member.roleKey === ganglion.leadRole && row.state === "draft_pending" && !stripDraftMaterials) {
+          const note = row.proofs.filter(p => p.stepCode === "DELIVERY" && p.decision === "return").at(-1)?.proof;
+          if (note && !detectSensitiveLeak(note)) revisionNote = note;
+        }
+      }
+    }
+    return { ...this.caseView(safeRow, spec, steps, { stripDraftMaterials }), ganglion, revisionNote };
   }
 
   private caseView(
@@ -1152,11 +1201,26 @@ export class FlowEngine {
       const spec = await this.loadDefinitionSpec(companyId, row.definitionId);
       const nowIso = new Date(this.now()).toISOString();
 
+      if (spec.ganglion) {
+        if (input.action === "stop") {
+          if (!input.caller?.verifiedBoard || (!input.caller.isAdmin && input.caller.userId !== row.materials.__ganglionOwner?.value)) {
+            throw new Error("只有发起人或管理员能停止神经节任务。");
+          }
+        } else {
+          const members = await this.ganglions.dispatch(companyId, spec);
+          const leadId = members.find(m => m.roleKey === spec.ganglion?.leadRole)?.agentId;
+          if (input.action !== "draft" || !leadId || input.caller?.agentId !== leadId ||
+              (input.caller.issueId && input.caller.issueId !== row.linkedIssueId) ||
+              !UUID_RE.test(input.caller.runId ?? "") || input.materials || input.inputText) {
+            throw new Error("只有当前主岗的有效运行才能提交神经节交付，不允许替换任务目标。");
+          }
+        }
+      }
       if (input.action === "stop") {
         const activeStep = spec.steps[row.nextIndex];
         if (
           input.caller &&
-          !input.caller.isAdmin &&
+          !input.caller.isAdmin && !spec.ganglion &&
           activeStep?.role &&
           !callerHasRole(input.caller, activeStep.role)
         ) {
@@ -1474,8 +1538,13 @@ export class FlowEngine {
 
       const steps = await this.loadSteps(companyId, row.id);
       const lastStep = steps.at(-1);
+      const owner = row.materials.__ganglionOwner?.value;
+      const isGroup = isGanglion(row.scene);
+      if (isGroup && (!owner || !input.caller?.verifiedBoard || input.caller.agentId || input.caller.userId !== owner)) {
+        throw new Error("仅已验证的任务发起人可验收或退回神经节成果。");
+      }
       if (
-        input.caller &&
+        !isGroup && input.caller &&
         !input.caller.isAdmin &&
         lastStep?.roleKey &&
         !callerHasRole(input.caller, lastStep.roleKey)
@@ -1502,6 +1571,12 @@ export class FlowEngine {
 
       const spec = await this.loadDefinitionSpec(companyId, row.definitionId);
       if (input.decision === "return") {
+        if (spec.ganglion) {
+          await this.ganglions.dispatch(companyId, spec);
+          if (/(?:https?:|@|sk-|Bearer |api[_-]?key|密码|密钥|\d+\s*(?:元|万元))/i.test(proof.normalize("NFKC"))) {
+            throw new Error("请在修改意见中移除链接、金额、账号和密钥。");
+          }
+        }
         const rewindIndex = findRewindIndex(spec, spec.steps.length);
         const returnProof: StepProof = {
           stepCode: "DELIVERY",
@@ -1583,6 +1658,7 @@ export class FlowEngine {
       if (this.memories && memoryId) {
         const stepHighlights = steps
           .filter((s) => s.kind === "checked" || s.kind === "confirmed" || s.kind === "draft")
+          .slice(isGroup ? -1 : -6)
           .map((s) => {
             const handoff = s.structuredOutput.handoff as HandoffEnvelope | undefined;
             const rawSummary = handoff?.sanitizedSummary ?? s.summary.slice(0, 120);
@@ -1591,7 +1667,6 @@ export class FlowEngine {
               : rawSummary;
             return `${s.stepCode}: ${safeSummary}`;
           })
-          .slice(-6)
           .join(" | ");
         const sourceRevs: Record<string, number> = {};
         if (row.referenceSourceId && row.referenceRev != null) {
@@ -1942,9 +2017,13 @@ export class FlowEngine {
   async reorchestrateCase(
     companyId: string,
     caseId: string,
+    actor?: { userId: string; isAdmin: boolean },
   ): Promise<{ orchestrated: boolean; state: FlowCaseState; stepCode: string | null }> {
     const row = await this.loadCaseRow(companyId, caseId);
     const spec = await this.loadDefinitionSpec(companyId, row.definitionId);
+    if (spec.ganglion && (!actor || (!actor.isAdmin && actor.userId !== row.materials.__ganglionOwner?.value))) {
+      throw new Error("只有发起人或管理员可重新派发神经节任务。");
+    }
     const step = spec.steps[row.nextIndex];
     if (!step) return { orchestrated: false, state: row.state, stepCode: null };
     if (row.state === "draft_pending" && step.mode === "draft") {
@@ -2004,8 +2083,12 @@ export class FlowEngine {
     caseId: string,
     step: FlowStepSpec,
   ): Promise<void> {
-    const agentId = await this.resolveRoleAgentId(companyId, step.role);
     const row = await this.loadCaseRow(companyId, caseId);
+    const agentId = isGanglion(row.scene)
+      ? (await this.ganglions.dispatch(companyId, await this.loadDefinitionSpec(companyId, row.definitionId)))
+          .find(member => member.roleKey === step.role)?.agentId
+      : await this.resolveRoleAgentId(companyId, step.role);
+    if (isGanglion(row.scene) && !agentId) throw new Error("神经节主岗不可用。");
     if (!agentId && !row.linkedIssueId) {
       await this.recordOutbox(companyId, row.id, row.rev, step.code, "wakeup", "failed", "vacant_role");
       await this.events?.emit(companyId, "flow.orchestration_failed", "flow_case", row.id, {
@@ -2016,7 +2099,7 @@ export class FlowEngine {
       });
       return;
     }
-    const issueId = await this.ensureTrackingIssue(companyId, row, agentId);
+    const issueId = await this.ensureTrackingIssue(companyId, row, agentId ?? null);
     if (!issueId) return;
 
     try {

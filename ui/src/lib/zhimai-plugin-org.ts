@@ -2,6 +2,13 @@ import { ApiError, api } from "../api/client";
 
 export const ZHIMAI_PLUGIN_ORG_ID = "zhimai.plugin-org";
 
+export interface PluginGanglion {
+  mission: string;
+  leadRole: string;
+  memberRoles: string[];
+  sop: string;
+}
+
 export interface PluginFlowDefinition {
   id: string;
   scene: string;
@@ -13,6 +20,18 @@ export interface PluginFlowDefinition {
   rev: number;
   stepCount: number;
   updatedAt: string;
+  ganglion?: PluginGanglion;
+}
+
+export type GanglionDefinition = PluginFlowDefinition & { ganglion: PluginGanglion };
+
+export function savePluginGanglion(
+  companyId: string,
+  params: PluginGanglion & { name: string } & (
+    { scene: string; expectedRev: number } | { scene?: never; expectedRev?: never }
+  ),
+) {
+  return callPluginAction<GanglionDefinition>(companyId, "ganglion-save", { ...params });
 }
 
 export interface PluginFlowDelivery {
@@ -87,6 +106,7 @@ export interface PluginFlowStepLog {
 
 export interface PluginFlowDetail {
   case: PluginFlowCase;
+  ganglion?: PluginGanglion & { members: Pick<PluginOrgIdentity, "roleKey" | "displayName" | "agentId" | "status">[] };
   currentStep: PluginFlowStepSpec | null;
   latestHandoff: PluginFlowHandoff | null;
   steps: PluginFlowStepLog[];

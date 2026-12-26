@@ -12,10 +12,12 @@ import { useAccountSessionQuery } from "../api/companies-query";
 import { useCompany } from "../context/CompanyContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { Button } from "../components/ui/button";
+import { Textarea } from "../components/ui/textarea";
+import { GanglionManager } from "./GanglionManager";
 import { ProcedureActivity } from "../components/ZhimaiCrewBoard";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { hasZhimaiPortrait, ZhimaiPortrait } from "../components/ZhimaiPortrait";
-import { ZhimaiColleague } from "../components/icons/zhimai-colleague";
+import { ZhimaiColleague, ZhimaiGanglion } from "../components/icons/zhimai-colleague";
 import civilization from "../components/zhimai-crew/civilization.svg?no-inline";
 import team from "../components/zhimai-crew/team.svg?no-inline";
 import { useCopyAction } from "../lib/use-copy-action";
@@ -38,6 +40,7 @@ import {
   supplyPluginFlow,
   syncPluginFeishuDue,
   togglePluginFlow,
+  type GanglionDefinition,
   type PluginFlowCase,
   type PluginFlowDefinition,
   type PluginFlowsData,
@@ -73,7 +76,7 @@ const ROLE_CAST: ReadonlyArray<{
   { key: "product", label: "商品运营", halo: "rgba(216, 80, 56, 0.1)" },
   { key: "creative", label: "内容策划", halo: "rgba(217, 107, 31, 0.1)" },
   { key: "live", label: "直播运营", halo: "rgba(217, 72, 121, 0.1)" },
-  { key: "media", label: "投放分析", halo: "rgba(107, 73, 212, 0.1)" },
+  { key: "media", label: "投放分析师", halo: "rgba(107, 73, 212, 0.1)" },
   { key: "care", label: "客服售后", halo: "rgba(15, 140, 139, 0.1)" },
   { key: "logistics", label: "仓配履约", halo: "rgba(45, 104, 184, 0.1)" },
 ];
@@ -139,12 +142,15 @@ function actorLabel(userId?: string | null): string {
   return clean;
 }
 
-function cleanStepSummary(text?: string | null): string {
+function cleanStepSummary(text?: string | null, ganglion = false): string {
   if (!text) return "";
-  return text
+  const summary = text
     .replace(/^[A-Z]\d{2,3}\s+/g, "")
     .replace(/【([^】/]+)\/[A-Z]\d{2,3}】/g, "【$1】")
     .trim();
+  return summary.startsWith("待起草（请调用 zhimai_flow_read ")
+    ? ganglion ? "等待主协调神经元汇总并提交成果。" : "等待 AI神经元起草，可重试或手动提交。"
+    : summary;
 }
 
 function feishuTypeLabel(sourceType?: string | null): string {
@@ -430,6 +436,7 @@ function CaseDetailPanel({
   const actionsDisabled = readOnly || detailQuery.isRefetchError || runAction.isPending;
   const stepOptions = currentStep?.options?.length ? currentStep.options : ["通过", "退回"];
   const isActive = item.state === "need" || item.state === "review" || item.state === "draft_pending";
+  const memberNames = new Map(detail.ganglion?.members.map(member => [member.roleKey, member.displayName]));
 
   return (
     <motion.article
@@ -449,9 +456,9 @@ function CaseDetailPanel({
             </span>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {sceneLabel(item.scene, definitions)} · 第 {item.rev} 次更新 · {new Date(item.updatedAt).toLocaleString("zh-CN")}
+            {detail.ganglion ? `神经节 · ${item.definitionVersion}` : sceneLabel(item.scene, definitions)} · 第 {item.rev} 次更新 · {new Date(item.updatedAt).toLocaleString("zh-CN")}
           </p>
-          {item.message && <p className="mt-2 max-w-[65ch] text-sm leading-relaxed text-muted-foreground">{cleanStepSummary(item.message)}</p>}
+          {item.message && <p className="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">{cleanStepSummary(item.message, !!detail.ganglion)}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <Button size="sm" variant="ghost" disabled={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>
@@ -492,6 +499,19 @@ function CaseDetailPanel({
         <p role="status" className="text-sm text-muted-foreground">详情刷新失败，当前显示上次读取的记录，请稍后刷新。</p>
       )}
 
+      {detail.ganglion && (
+        <div className="flex flex-col gap-2 text-sm">
+          <p className="flex flex-wrap items-center gap-2 font-medium"><ZhimaiGanglion className="size-6" />
+            主协调神经元 · {memberNames.get(detail.ganglion.leadRole) || detail.ganglion.leadRole}
+          </p>
+          <p className="text-muted-foreground">成员 · {detail.ganglion.memberRoles.map(role => memberNames.get(role) || role).join("、")}</p>
+          <details>
+            <summary className="cursor-pointer">查看本次协作步骤与验收标准</summary>
+            <p className="whitespace-pre-wrap break-words pt-2">{detail.ganglion.sop}</p>
+          </details>
+        </div>
+      )}
+
       {currentStep && (
         <div
           className="flex items-center gap-4 rounded-2xl p-4"
@@ -511,7 +531,7 @@ function CaseDetailPanel({
                 {currentStep.name}
               </span>
               <span className="text-xs text-muted-foreground">
-                {roleLabel(currentStep.role, currentStep.roleName)} · {modes[currentStep.mode]?.name ?? "协同处理"}
+                {memberNames.get(currentStep.role) || roleLabel(currentStep.role, currentStep.roleName)} · {modes[currentStep.mode]?.name ?? "协同处理"}
               </span>
             </div>
             {currentStep.output && <p className="text-xs leading-relaxed text-muted-foreground">预期成果：{currentStep.output}</p>}
@@ -526,7 +546,7 @@ function CaseDetailPanel({
         </p>
       )}
 
-      {item.state === "need" && (
+      {!detail.ganglion && item.state === "need" && (
         <div className="space-y-3 rounded-2xl bg-muted/30 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-semibold">补充所需资料</span>
@@ -573,7 +593,7 @@ function CaseDetailPanel({
         </div>
       )}
 
-      {item.state === "review" && (
+      {!detail.ganglion && item.state === "review" && (
         <div className="space-y-3 rounded-2xl bg-muted/30 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-semibold">选择核验结论</span>
@@ -642,10 +662,10 @@ function CaseDetailPanel({
         </div>
       )}
 
-      {item.state === "draft_pending" && (
+      {!detail.ganglion && item.state === "draft_pending" && (
         <div className="space-y-3 rounded-2xl bg-muted/30 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-semibold">等待 AI神经元拟稿（也可直接代拟推进）</span>
+            <span className="text-sm font-semibold">等待 AI神经元起草，可重试或手动提交。</span>
             <Button
               size="sm"
               variant="ghost"
@@ -729,7 +749,7 @@ function CaseDetailPanel({
       {detail.latestHandoff && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <Sparkles className="size-3.5 text-primary/70" />
-          <span>最近流转：{cleanStepSummary(detail.latestHandoff.sanitizedSummary)}</span>
+          <span>最近流转：{cleanStepSummary(detail.latestHandoff.sanitizedSummary, !!detail.ganglion)}</span>
         </div>
       )}
 
@@ -737,7 +757,7 @@ function CaseDetailPanel({
         <section className="space-y-3 pt-1">
           <h4 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
             <img src={team} alt="" className="size-5 shrink-0" />
-            协作推进历程（{detail.steps.length} 条）
+            {detail.ganglion ? "神经节协作记录" : "流程记录"}（{detail.steps.length} 条）
           </h4>
           <ol className="relative space-y-4 border-l border-border/70 pl-6">
             {detail.steps.map((s, idx) => (
@@ -753,14 +773,14 @@ function CaseDetailPanel({
                 </span>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="text-xs font-medium text-foreground">
-                    {roleLabel(s.roleKey)} · {STEP_KIND_NAMES[s.kind] ?? "协同处理"}
+                    {memberNames.get(s.roleKey) || roleLabel(s.roleKey)} · {STEP_KIND_NAMES[s.kind] ?? "协同处理"}
                   </span>
                   <span className="text-[11px] tabular-nums text-muted-foreground">
                     {new Date(s.createdAt).toLocaleString("zh-CN")}
                   </span>
                 </div>
                 <p className="mt-1 max-w-[62ch] text-sm leading-relaxed text-muted-foreground">
-                  {cleanStepSummary(s.sanitizedSummary)}
+                  {cleanStepSummary(s.sanitizedSummary, !!detail.ganglion)}
                 </p>
               </motion.li>
             ))}
@@ -779,9 +799,11 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
   const reduced = useReducedMotion() === true;
   const [search, setSearch] = useSearchParams();
   const initialScene = search.get("scene") ?? "";
-  const [tab, setTab] = useState<"cases" | "definitions" | "governance" | "memories">(
-    initialScene ? "definitions" : "cases",
-  );
+  const requestedTab = search.get("tab");
+  const tab = requestedTab === "ganglions" || requestedTab === "governance" || requestedTab === "memories" ||
+    requestedTab === "definitions" || requestedTab === "cases"
+    ? requestedTab : initialScene ? "definitions" : "cases";
+  const setTab = (next: typeof tab) => setSearch(next === "cases" ? {} : { tab: next });
   const [stateFilter, setStateFilter] = useState<string>("all");
   const [sceneFilter, setSceneFilter] = useState<string>(initialScene);
   const [selectedCaseId, setSelectedCaseId] = useState<string>("");
@@ -790,6 +812,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
   const [startSourceId, setStartSourceId] = useState("");
   const [startRefs, setStartRefs] = useState({ customer: "", order: "", product: "", session: "" });
   const [startInput, setStartInput] = useState("");
+  const [objective, setObjective] = useState("");
   const [memQuery, setMemQuery] = useState("");
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const { status: connectorStatus, copied: copiedConnector, copy: copyConnector } = useCopyAction(2400);
@@ -836,9 +859,21 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
   const holderName = incumbentName(session.data?.user?.name);
 
   const definitions = flowsQuery.data?.definitions ?? [];
+  const ganglions = definitions.filter((d): d is GanglionDefinition => !!d.ganglion);
+  const groupScenes = new Set(ganglions.map(d => d.scene));
+  const blueprints = definitions.filter(d => !d.ganglion);
+  const startDef = definitions.find(d => d.scene === startScene);
   const cases = flowsQuery.data?.cases ?? [];
+  // Match the desktop workflow inbox, including completed work awaiting acceptance.
+  const pendingCount = cases.filter((item) =>
+    item.state === "need" || item.state === "draft_pending" || item.state === "review"
+    || (item.state === "done" && !item.delivery && !item.manualTransfer),
+  ).length;
   const governance = isAccessDenied(govQuery.error) ? undefined : govQuery.data;
   const governanceDisabled = readOnly || !governance || govQuery.isRefetchError;
+  const isAdmin = !!holderId && !!governance?.admins.some(admin => admin.userId === holderId && admin.status === "active");
+  const readyRoles = new Set(governance?.identities.filter(i => i.status === "active" && i.agentId && i.ownedByCompany !== false).map(i => i.roleKey));
+  const blockedGanglion = startDef?.ganglion && (governanceDisabled || startDef.ganglion.memberRoles.some(key => !readyRoles.has(key)));
 
   const filteredCases = useMemo(() => {
     return cases.filter((c) => {
@@ -867,16 +902,20 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
         definitionId: input.def.id,
         [input.field]: !input.def[input.field],
       }),
-    onSuccess: () => {
-      setBanner({ kind: "ok", text: "流程策略已更新，已在全端即时生效。" });
+    onSuccess: (result, { def }) => {
+      setBanner({ kind: "ok", text: def.ganglion ? `神经节「${def.name}」已${result.enabled ? "恢复" : "暂停"}。` : "流程策略已更新。" });
       invalidateAll();
     },
     onError: (err) => setBanner({ kind: "err", text: formatPluginOrgError(err) }),
   });
 
   const startMutation = useMutation({
-    mutationFn: () =>
-      startPluginFlow(companyId, {
+    mutationFn: () => startDef?.ganglion
+      ? startPluginFlow(companyId, {
+        scene: startDef.scene, version: startDef.version,
+        materials: { 目标: objective.trim() }, idempotencyKey: makeIdempotencyKey("start"),
+      })
+      : startPluginFlow(companyId, {
         scene: startScene,
         referenceSourceId: startSourceId || undefined,
         entityRefs: Object.fromEntries(
@@ -889,6 +928,10 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
       setBanner({ kind: "ok", text: `已发起案卷：${created.case.name}` });
       setShowStartForm(false);
       setStartInput("");
+      setObjective("");
+      setStartSourceId("");
+      setSceneFilter("");
+      setStateFilter("all");
       setStartRefs({ customer: "", order: "", product: "", session: "" });
       setSelectedCaseId(created.case.id);
       setTab("cases");
@@ -917,29 +960,33 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             智脉业务流程
           </h1>
           <p className="mt-1.5 text-sm tabular-nums text-muted-foreground">
-            {definitions.length} 条流程蓝图 · {cases.length} 份在途案卷 · {governance?.identities.length ?? 0} 个 AI神经元 · {governance?.feishuSources.length ?? 0} 处飞书资料源
+            {ganglions.length} 个神经节 · {blueprints.length} 条流程蓝图 · {cases.length} 份案卷（{pendingCount} 份待处理） · {governance?.identities.length ?? 0} 个 AI神经元
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" disabled={flowsQuery.isFetching} onClick={invalidateAll}>
             <RefreshCw className={`size-3.5 ${flowsQuery.isFetching && !reduced ? "animate-spin" : ""}`} />刷新
           </Button>
-          <Button size="sm" className="rounded-full px-4" disabled={readOnly} onClick={() => { setTab("cases"); setShowStartForm((v) => !v); }}>
+          {tab !== "ganglions" && <Button size="sm" className="rounded-full px-4" disabled={readOnly} onClick={() => { setTab("cases"); setShowStartForm(tab !== "cases" || !showStartForm); }}>
             <Plus className="size-4" />发起新流程
-          </Button>
+          </Button>}
         </div>
       </header>
 
       {readOnly && (
         <p role="status" className="mb-3 text-sm text-muted-foreground">流程刷新失败，当前显示上次读取的记录，请稍后刷新。</p>
       )}
+      {(tab === "ganglions" || tab === "governance") && govQuery.isError && (
+        <p role="alert" className="mb-3 text-sm text-destructive">岗位信息加载失败，请确认组织权限并刷新。</p>
+      )}
 
       <nav className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3.5" aria-label="业务流程视图切换">
         <div className="inline-flex flex-wrap items-center gap-1 rounded-full bg-muted/45 p-1">
           {([
-            ["cases", `在途案卷 ${cases.length}`, Workflow],
-            ["definitions", `流程蓝图 ${definitions.length}`, GitPullRequest],
-            ["governance", `AI神经元 ${governance?.identities.length ?? 0}`, ZhimaiColleague],
+            ["cases", `业务案卷 ${cases.length}`, Workflow],
+            ["ganglions", "神经节", ZhimaiGanglion],
+            ["definitions", `流程蓝图 ${blueprints.length}`, GitPullRequest],
+            ["governance", "岗位治理", ZhimaiColleague],
             ["memories", "团队经验库", BookOpen],
           ] as const).map(([key, label, Icon]) => {
             const active = tab === key;
@@ -948,7 +995,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                 key={key}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setTab(key)}
+                onClick={() => { setTab(key); setShowStartForm(false); setBanner(null); }}
                 className={`relative z-10 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors duration-150 ${active ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
               >
                 {active && (
@@ -979,7 +1026,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
       )}
 
       <AnimatePresence initial={false}>
-        {showStartForm && (
+        {tab === "cases" && showStartForm && (
           <motion.section
             initial={reduced ? false : { opacity: 0, y: -8, scale: 0.99 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -988,12 +1035,11 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             className="mt-5 space-y-4 rounded-2xl bg-muted/30 p-5"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">发起新业务流程</h2>
-              <Button size="sm" variant="ghost" onClick={() => setShowStartForm(false)}>收起</Button>
+              <h2 className="text-base font-semibold">{startDef?.ganglion ? "向神经节下达目标" : "发起新业务流程"}</h2>
             </div>
 
             <div className="space-y-1.5">
-              <span className="text-xs font-medium text-muted-foreground">选择业务场景</span>
+              <span className="text-xs font-medium text-muted-foreground">选择神经节或流程蓝图</span>
               <div className="flex flex-wrap gap-2" role="group" aria-label="选择业务场景">
                 {definitions.filter((d) => d.enabled).map((d) => {
                   const active = startScene === d.scene;
@@ -1005,13 +1051,23 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                       onClick={() => setStartScene(d.scene)}
                       className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors duration-150 ${active ? "bg-primary text-primary-foreground shadow-xs" : "bg-background/85 text-foreground hover:bg-background"}`}
                     >
-                      {d.name} · {d.stepCount} 步
+                      {d.name} · {d.ganglion ? `神经节，${d.ganglion.memberRoles.length} 个成员` : `${d.stepCount} 步`}
                     </button>
                   );
                 })}
               </div>
             </div>
 
+            {startDef?.ganglion ? (
+              <label className="flex flex-col gap-2 text-sm">
+                业务目标（必填，最多 500 字）
+                <span className="text-muted-foreground">{startDef.ganglion.mission}</span>
+                <Textarea name="objective" rows={4} maxLength={500} required value={objective}
+                  placeholder="希望得到什么结果？可以直接描述目标和交付要求。"
+                  onChange={event => setObjective(event.target.value)} />
+                {blockedGanglion && <span role="status">请检查岗位治理中的成员绑定和启用状态。</span>}
+              </label>
+            ) : <>
             {(governance?.feishuSources.length ?? 0) > 0 && (
               <div className="space-y-1.5">
                 <span className="text-xs font-medium text-muted-foreground">关联飞书资料源（可选）</span>
@@ -1062,10 +1118,15 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
               value={startInput}
               onChange={(e) => setStartInput(e.target.value)}
             />
-            <Button size="sm" className="rounded-full px-5" disabled={readOnly || startMutation.isPending || !startScene} onClick={() => startMutation.mutate()}>
-              {startMutation.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
-              确认发起
-            </Button>
+            </>}
+            {!startDef?.enabled && <p role="status" className="text-sm">请选择已启用的神经节或流程蓝图。</p>}
+            <footer className="flex items-center justify-between gap-3">
+              <Button size="sm" variant="ghost" onClick={() => setShowStartForm(false)}>收起</Button>
+              <Button size="sm" disabled={readOnly || startMutation.isPending || !startDef?.enabled || blockedGanglion || (!!startDef.ganglion && !objective.trim())} onClick={() => startMutation.mutate()}>
+                {startMutation.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+                {startDef?.ganglion ? "确认下达" : "确认发起"}
+              </Button>
+            </footer>
           </motion.section>
         )}
       </AnimatePresence>
@@ -1128,7 +1189,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                         onClick={() => {
                           const next = active ? "" : d.scene;
                           setSceneFilter(next);
-                          if (next) setSearch({ scene: next }, { replace: true });
+                          if (next) setSearch({ tab: "cases", scene: next }, { replace: true });
                           else setSearch({}, { replace: true });
                         }}
                         className={`rounded-full px-2.5 py-1 text-xs transition-colors ${active ? "bg-foreground/10 font-medium text-foreground" : "text-muted-foreground hover:text-foreground"}`}
@@ -1143,7 +1204,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
 
             {filteredCases.length === 0 ? (
               <div className="py-12 text-center">
-                <p className="text-sm font-medium text-foreground">当前筛选下还没有在途案卷</p>
+                <p className="text-sm font-medium text-foreground">当前筛选下没有匹配的案卷</p>
                 <p className="mt-1 text-xs text-muted-foreground">点击右上角「发起新流程」即可启动协作推进。</p>
               </div>
             ) : (
@@ -1179,7 +1240,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                         <div className="mt-1 text-xs tabular-nums text-muted-foreground">
                           {new Date(item.updatedAt).toLocaleString("zh-CN")}
                         </div>
-                        {item.message && <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{cleanStepSummary(item.message)}</p>}
+                        {item.message && <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{cleanStepSummary(item.message, groupScenes.has(item.scene))}</p>}
                       </motion.button>
                     );
                   })}
@@ -1201,6 +1262,15 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
           </motion.section>
         )}
 
+        {tab === "ganglions" && (
+          <GanglionManager key="tab-ganglions" companyId={companyId} definitions={ganglions}
+            governance={governance} isAdmin={isAdmin} disabled={governanceDisabled || toggleMutation.isPending}
+            onGovernance={() => setTab("governance")}
+            onStart={def => { setStartScene(def.scene); setShowStartForm(true); setTab("cases"); }}
+            onToggle={def => toggleMutation.mutate({ def, field: "enabled" })}
+            onSaved={text => { setBanner({ kind: "ok", text }); invalidateAll(); }} />
+        )}
+
         {tab === "definitions" && (
           <motion.section
             key="tab-definitions"
@@ -1210,14 +1280,14 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             transition={{ duration: 0.18, ease: EASE_OUT_SMOOTH }}
             className="mt-6"
           >
-            {definitions.length === 0 ? (
+            {blueprints.length === 0 ? (
               <div className="py-12 text-center">
                 <p className="text-sm font-medium">当前组织尚未导入业务流程模板</p>
                 <p className="mt-1 text-xs text-muted-foreground">完成组织初始化后，标准业务流程将自动呈现在此。</p>
               </div>
             ) : (
               <div className="divide-y divide-border/55">
-                {definitions.map((def, idx) => (
+                {blueprints.map((def, idx) => (
                   <motion.article
                     key={def.id}
                     initial={reduced ? false : { opacity: 0, y: 5 }}
@@ -1289,11 +1359,11 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
                 <div>
                   <h2 className="flex items-center gap-2 text-base font-semibold">
-                    <img src={team} alt="" className="size-6 shrink-0" />
-                    AI神经元列表（{governance?.identities.length ?? 0} 个）
+                    <ZhimaiColleague className="size-8 shrink-0" />
+                    岗位治理 · {governance?.identities.length ?? 0} 个 AI神经元
                   </h2>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    每个神经元单独任职于你，形象在桌面端与管理端保持一致，可以暂停值守。
+                    这里管理单个 AI神经元的值守、任职和资料权限。暂停岗位会影响所有使用它的神经节。
                   </p>
                 </div>
                 <Button size="sm" variant="ghost" className="rounded-full" onClick={copyLocalAgentConnector}>

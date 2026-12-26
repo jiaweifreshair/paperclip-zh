@@ -329,9 +329,10 @@ export function Agents({ initialView = "list" }: { initialView?: AgentsView } = 
     return map;
   }, [agents, environmentsById, environmentCapabilities, instanceSettings?.defaultEnvironmentId]);
 
+  const rosterLabel = seatActivity.size > 0 ? "AI神经元" : "Agents";
   useEffect(() => {
-    setBreadcrumbs([{ label: "Agents" }]);
-  }, [setBreadcrumbs]);
+    setBreadcrumbs([{ label: rosterLabel }]);
+  }, [rosterLabel, setBreadcrumbs]);
 
   useEffect(() => {
     if (requestedTab !== "all") {

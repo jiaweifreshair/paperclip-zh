@@ -7,6 +7,7 @@ import { Link } from "../lib/router";
 import { agentUrl } from "../lib/utils";
 import { caseStatus, currentHandoff, describeSeats, type Colleague, type SceneRecord, type TrailStep } from "../lib/zhimai-work";
 import { AgentAvatar } from "./AgentAvatar";
+import team from "./zhimai-crew/team.svg?no-inline";
 import "./zhimai-crew/board.css";
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString("zh-CN", { hour12: false });
@@ -187,9 +188,9 @@ function Crew({ board, issues }: { board: Board; issues: CompactIssue[] }) {
   const selected = filtered.find(m => m.agentId === chosen);
   const updating = board.refreshing;
   return (
-    <section className="zm-work" aria-label="AI神经元协作" data-crew-motion={still ? "off" : "on"}>
+    <section className="zm-work" aria-label="AI神经元值守" data-crew-motion={still ? "off" : "on"}>
       <header className="zm-crew-header">
-        <h2>AI神经元</h2>
+        <h2>AI神经元值守</h2>
         <span className="zm-synced" data-online={board.connected && !!board.asOf}>
           {board.unavailable ? "记录暂不可用" : board.pending ? "同步中" : (board.connected ? "已同步 " : "最近同步 ") + (board.asOf ? clock(board.asOf) : "—")}
         </span>
@@ -199,6 +200,7 @@ function Crew({ board, issues }: { board: Board; issues: CompactIssue[] }) {
           <button type="button" title="刷新协作记录" aria-label="刷新协作记录" disabled={updating} onClick={board.refresh}>
             <RefreshCw className={updating && !still ? "motion-safe:animate-spin" : ""} size={15} /></button>
           <Link to="/dashboard/live" title="运行记录"><History size={15} /><span>运行记录</span></Link>
+          <Link to="/business-flows?tab=ganglions"><img src={team} alt="" className="size-5 shrink-0" />神经节</Link>
           <Link to="/business-flows"><Workflow size={15} />业务流程</Link>
         </div>
       </header>

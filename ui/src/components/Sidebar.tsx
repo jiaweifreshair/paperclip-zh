@@ -51,6 +51,7 @@ import { cn } from "../lib/utils";
 import { PluginSlotOutlet } from "@/plugins/slots";
 import { PluginLauncherOutlet } from "@/plugins/launchers";
 import { SidebarCompanyMenu } from "./SidebarCompanyMenu";
+import { SidebarBrand } from "./ZhimaiBrand";
 import { primarySidebarStyles } from "./primary-sidebar-styles";
 
 export function Sidebar({ children }: { children?: ReactNode }) {
@@ -169,7 +170,8 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
           : "border-r border-border bg-background",
       )}
     >
-      {/* Top bar: company name, aligned with top sections and borderless.
+      <SidebarBrand />
+      {/* Company name, aligned with top sections and borderless.
           Search deliberately does NOT live here:
           the header's spare width goes to the workspace/organization name,
           which is the user's orientation anchor and truncates otherwise.

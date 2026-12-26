@@ -1,5 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
-  <rect width="48" height="48" rx="15" fill="#253dee"/>
-  <path d="M7 25h7l5-12 8 22 5-12h9" stroke="#fffaf5" stroke-width="4.4" stroke-linejoin="round" stroke-linecap="round"/>
-  <circle cx="34.5" cy="11.5" r="3.3" fill="#ffd95b"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>智脉 · 星鳐</title>
+  <defs>
+    <radialGradient id="night" cx=".5" cy=".5" r=".62">
+      <stop stop-color="#242964"/><stop offset=".72" stop-color="#090b2b"/><stop offset="1" stop-color="#04051d"/>
+    </radialGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#344dff"/><stop offset=".34" stop-color="#5079ff"/><stop offset=".68" stop-color="#80bcff"/><stop offset="1" stop-color="#b9fff8"/>
+    </linearGradient>
+    <linearGradient id="thread" x2=".3" y2="1">
+      <stop stop-color="#54baff"/><stop offset=".47" stop-color="#abfcff"/><stop offset="1" stop-color="#ffe096"/>
+    </linearGradient>
+    <radialGradient id="aqua" cx=".32" cy=".2" r=".75">
+      <stop stop-color="#dcffff"/><stop offset=".42" stop-color="#58fbff"/><stop offset="1" stop-color="#03c0ec"/>
+    </radialGradient>
+    <radialGradient id="lilac" cx=".35" cy=".2" r=".77">
+      <stop stop-color="#ffeaff"/><stop offset=".4" stop-color="#e9a0ff"/><stop offset="1" stop-color="#9651ff"/>
+    </radialGradient>
+    <radialGradient id="ray">
+      <stop stop-color="#fffbc1"/><stop offset=".58" stop-color="#ffdd65"/><stop offset="1" stop-color="#ffb135"/>
+    </radialGradient>
+    <radialGradient id="dawn">
+      <stop stop-color="#efa647" stop-opacity=".5"/><stop offset="1" stop-color="#e9843b" stop-opacity="0"/>
+    </radialGradient>
+    <path id="star" d="M0-16C3-5 5-3 16 0 5 3 3 5 0 16-3 5-5 3-16 0-5-3-3-5 0-16Z"/>
+    <g id="side">
+      <path fill="#ffce65" stroke="#ffe8a9" stroke-width="1.1" d="M10 47Q19 36 23 24L28 26C14 49 30 40 41 29L44 33C27 44 23 49 42 49L30 56Z"/>
+      <circle cx="26" cy="22" r="8.4" fill="url(#aqua)"/>
+      <circle cx="41" cy="31" r="6.3" fill="url(#lilac)"/>
+      <path fill="white" d="M21 20Q22 16 26 16Q28 17 23 20Z"/>
+    </g>
+    <g id="eye">
+      <path fill="#c7feff" d="M25 63C22 50 60 58 59 81Q31 86 25 63Z"/>
+      <path fill="#070924" d="M26 62C23 50 60 58 59 80Q32 83 26 62Z"/>
+      <path fill="#354272" d="M29 62C28 56 40 58 48 64Q37 61 32 69Z"/>
+      <path fill="#edfbff" d="M30 64Q30 59 37 60Z"/>
+      <use href="#star" transform="translate(42 69) scale(.42)" fill="#ffdf76"/>
+      <circle cx="42" cy="69" r="2.05" fill="#fffde0"/>
+    </g>
+  </defs>
+  <rect width="128" height="128" rx="34" fill="url(#night)"/>
+  <circle cx="64" cy="24" r="27" fill="url(#dawn)"/>
+  <path d="M69 90C70 99 56 99 56 107Q56 112 66 112" stroke="url(#thread)" stroke-width="5.4" fill="none"/>
+  <circle cx="67" cy="112" r="5.6" fill="url(#ray)"/>
+  <use href="#side"/><use href="#side" transform="translate(128) scale(-1 1)"/>
+  <use href="#star" transform="translate(64 22)" fill="#fff9bd" stroke="#ffcf55" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M64 40C45 40 38 53 20 42 11 36 5 50 12 62 18 72 28 80 41 88 55 97 73 97 87 88 100 80 110 72 116 62 123 50 117 36 108 42 90 53 83 40 64 40Z" fill="url(#head)" stroke="#8fe5ff" stroke-width="1.7"/>
+  <path fill="#a1d8ff" d="M18 42C39 55 46 40 64 41 47 43 43 60 18 42ZM110 42C89 55 82 40 64 41 81 43 85 60 110 42Z" opacity=".55"/>
+  <use href="#eye"/><use href="#eye" transform="translate(128) scale(-1 1)"/>
+  <path d="M64 50 68 56 64 62 60 56Z" fill="none" stroke="#fff2c1" stroke-width="2.1"/>
+  <path d="M59.5 83Q64 88 68.5 83" fill="none" stroke="#0b1135" stroke-width="2.45" stroke-linecap="round"/>
 </svg>

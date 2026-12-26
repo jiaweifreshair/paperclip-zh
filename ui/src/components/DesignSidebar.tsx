@@ -3,6 +3,7 @@ import { Boxes, CircleCheck, CirclePlus, FolderOpen, History, LayoutDashboard, M
 import { useCompany } from "@/context/CompanyContext";
 import { SidebarAccountMenu } from "./SidebarAccountMenu";
 import { SidebarCompanyMenu } from "./SidebarCompanyMenu";
+import { SidebarBrand } from "./ZhimaiBrand";
 import { SidebarNavItem } from "./SidebarNavItem";
 import { SidebarSection } from "./SidebarSection";
 import { RecentTaskNavItem, recentTaskPathRef } from "./RecentTaskNavItem";
@@ -23,6 +24,7 @@ export function DesignSidebar({ onNewTask, recentTasks = [] }: { onNewTask: () =
   return (
     <FlyoutAppearanceProvider><TruncatedTextMarqueeProvider>
       <div className="design-sidebar">
+        <SidebarBrand />
         <div className="design-sidebar-brand">
           <SidebarCompanyMenu showChevron={false} />
           <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" className="design-sidebar-search" aria-label="Global search" onClick={() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }))}><Search aria-hidden /></Button></TooltipTrigger><TooltipContent side="right">Search tasks, agents, projects</TooltipContent></Tooltip>
