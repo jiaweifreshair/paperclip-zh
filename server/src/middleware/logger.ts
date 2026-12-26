@@ -127,11 +127,21 @@ function abortedRequestMessage(req: IncomingMessage, res: ServerResponse) {
   return `${req.method} ${requestLogUrl(req)} — request aborted${res.headersSent ? " during response" : " before response"}`;
 }
 
+// A delivery note belongs to the workflow only. Correlate the desktop and
+// HTTP logs with an opaque, untrusted id, never the note or idempotency key.
+const deliveryPath = "/api/plugins/zhimai.plugin-org/actions/flow-deliver";
+function isDelivery(url: unknown) {
+  return typeof url === "string" && url.split(/[?#]/, 1)[0].replace(/\/$/, "").toLowerCase() === deliveryPath;
+}
+
 export function createHttpLogger(baseLogger: Logger) {
+  // pino-http evaluates customProps at both ingress and completion.
+  const received = new WeakSet<IncomingMessage>();
   return pinoHttp({
     logger: baseLogger,
     serializers: {
       req(req: Record<string, unknown> & { url?: unknown }) {
+        if (isDelivery(req.url)) return { id: req.id, method: req.method, url: deliveryPath };
         if (isPrivateAgentObservabilityHttpRequest(typeof req.url === "string" ? req.url : undefined)) {
           return { id: req.id, method: req.method, url: "/api/companies/:companyId/observability" };
         }
@@ -182,7 +192,7 @@ export function createHttpLogger(baseLogger: Logger) {
       ) {
         // A provider error may also be reflected in response headers. Keep the
         // same content-free contract on both sides of a webhook request.
-        return res.raw?.req && (isPrivateWebhook(res.raw.req) || isPrivateMuseHttpRequest(requestClassificationUrl(res.raw.req)) || isPrivateDotPrincipalHttpRequest(requestClassificationUrl(res.raw.req)) || isPrivateAgentCommentaryHttpRequest(requestClassificationUrl(res.raw.req)) || isPrivateAgentObservabilityHttpRequest(requestClassificationUrl(res.raw.req)))
+        return res.raw?.req && (isDelivery(requestClassificationUrl(res.raw.req)) || isPrivateWebhook(res.raw.req) || isPrivateMuseHttpRequest(requestClassificationUrl(res.raw.req)) || isPrivateDotPrincipalHttpRequest(requestClassificationUrl(res.raw.req)) || isPrivateAgentCommentaryHttpRequest(requestClassificationUrl(res.raw.req)) || isPrivateAgentObservabilityHttpRequest(requestClassificationUrl(res.raw.req)))
           ? { statusCode: res.statusCode }
           : res;
       },
@@ -200,6 +210,7 @@ export function createHttpLogger(baseLogger: Logger) {
       return abortedRequestMessage(req, res) ?? `${req.method} ${requestLogUrl(req)} ${res.statusCode}`;
     },
     customErrorMessage(req, res, err) {
+      if (isDelivery(requestClassificationUrl(req))) return `POST ${deliveryPath} ${res.statusCode} — request failed`;
       const abortedMessage = abortedRequestMessage(req, res);
       if (abortedMessage) return abortedMessage;
       if (
@@ -216,6 +227,9 @@ export function createHttpLogger(baseLogger: Logger) {
       return `${req.method} ${stripSecretBearingUrlParts(req.url ?? "")} ${res.statusCode} — ${errMsg}`;
     },
     customErrorObject(req, _res, _err, value) {
+      if (isDelivery(requestClassificationUrl(req))) {
+        return { ...value, err: { type: "Error", message: "Delivery request failed" } };
+      }
       if (isPrivateAgentObservabilityHttpRequest(requestClassificationUrl(req))) {
         return { ...value, err: { type: "Error", message: "Agent observability request failed" } };
       }
@@ -234,6 +248,16 @@ export function createHttpLogger(baseLogger: Logger) {
         : value;
     },
     customProps(req, res) {
+      if (isDelivery(requestClassificationUrl(req))) {
+        const id = req.headers["x-zhimai-delivery-trace"];
+        if (req.method !== "POST" || typeof id !== "string" ||
+            !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id)) return {};
+        if (!received.has(req)) {
+          received.add(req);
+          baseLogger.info({ stage: "cloud_received", traceId: id }, "Delivery received");
+        }
+        return { traceId: id };
+      }
       if (res.statusCode >= 400) {
         const ctx = (res as any).__errorContext;
         if (/^\/mcp\/(?:oauth|paperclip)(?:\/|$)/.test(requestClassificationUrl(req) ?? "")) {
