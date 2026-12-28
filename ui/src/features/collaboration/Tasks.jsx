@@ -34,12 +34,15 @@ export function NewTask({ s, r, save, busy }) {
   const keys = ["reviewers", "deciders", "partners"].filter(
     (k) => r.policy?.[k].length > 1,
   );
+  const shops = s.merchants?.filter(m => m.owner === s.me.id && m.active) || [];
   const before = r.needsSales ?? (s.runner === "statistics");
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        const merchant = shops.find(m => m.id === e.currentTarget.elements.merchant?.value);
         save({
+          ...(merchant && {merchantId: merchant.id, merchantRev: merchant.rev}),
           scene: r.scene,
           rev: r.rev,
           title: e.target.goal.value,
@@ -53,6 +56,12 @@ export function NewTask({ s, r, save, busy }) {
         <p>{r.mission || "独立执行"}</p>
         {r.sop && <small>{r.sop}</small>}
       </div>
+      {shops.length > 0 && <label>关联商家
+        <select name="merchant" aria-label="选择商家">
+          <option value="">不关联商家</option>
+          {shops.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+      </label>}
       <label>
         本次任务目标
         <textarea
@@ -246,6 +255,7 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
                   <b>{a.name}</b>
                   <span className={"badge " + a.phase}>{uiText(phase[a.phase])}</span>
                 </div>
+                {a.merchantName && <small>{a.merchantName}</small>}
                 <p>{a.title}</p>
                 <small>
                   {a.issue ? a.issue + " · " : ""}#{number(a)}　·　{currentLanguage() === "en" ? "Round " + a.round : "第 " + a.round + " 轮"}
@@ -269,6 +279,7 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
                     : t.name}
               </small>
             </div>
+            {t.merchantName && <small>{uiText("关联商家")} · {t.merchantName}</small>}
             <h2>{t.title}</h2>
             {s.rehearsal && s.admin && t.issue && (
               <a

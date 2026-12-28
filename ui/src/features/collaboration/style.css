@@ -945,3 +945,30 @@ footer {
     flex: 1 1 8rem;
   }
 }
+
+/* Merchant records, delivery checks and employee performance use the same task filters. */
+.operations h2 { margin: 0 0 4px; }
+.operations input, .operations select { width: auto; min-width: 120px; max-width: 100%; font-size: 13px; }
+.operations button { font-size: 13px; }
+.operations .merchant-editor { margin-top: 18px; padding: 16px; align-items: end; background: var(--bg); border-radius: 10px; }
+.operations .merchant-editor label { margin: 0; flex: 1 1 155px; }
+.operations .merchant-editor :is(input,select) { width: 100%; }
+.op-filters { margin-top: 20px; gap: 8px; }
+.op-filters > :is(input,select) { flex: 1 1 120px; min-width: 0; }
+.op-totals { display: grid; grid-template-columns: repeat(6,1fr); border-block: 1px solid var(--line); margin-top: 22px; padding: 14px 0; gap: 12px; }
+.op-totals strong { font-size: 22px; line-height: 1.45; }
+.op-table { overflow: auto; margin-top: 16px; }
+.op-table table { width: 100%; border-spacing: 0; text-align: left; white-space: nowrap; font-size: 13px; }
+.op-table :is(th,td) { padding: 11px 12px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.op-table th { background: var(--bg); color: var(--muted); font-weight: 500; }
+.op-table tbody tr:hover { background: var(--bg); }
+.op-table :is(button,select) { padding: 6px 10px; }
+.op-table .op-detail { color: var(--accent); border: 0; background: transparent; padding: 0; font-weight: 600; }
+.op-table .op-detail:hover { text-decoration: underline; }
+.op-title { margin-top: 3px; text-overflow: ellipsis; max-width: clamp(210px,25vw,450px); overflow: hidden; }
+.op-warn { color: var(--amber); white-space: normal; }
+.op-ok { color: var(--accent); }
+@container (max-width: 900px) {
+  .op-totals { grid-template-columns: repeat(3,1fr); }
+  .operations { padding: 14px; }
+}

@@ -1,3 +1,4 @@
+import { Operations, operationsNav } from "./Operations";
 import { uiText } from "@/i18n/workbench";
 import { Center, tabs, historyTab, pendingCount } from "./agency/Center";
 import { AgencyEdit } from "./agency/Edit";
@@ -53,13 +54,14 @@ export function Workspace({
     [msg, toast] = useState(null);
   const [busy, setBusy] = useState(false),
     [selected, choose] = useState(taskId || null);
+  const [merchantFilter, setMerchantFilter] = useState("");
   const menu = s?.agency
     ? [
         ...tabs,
         ...navs.filter(([key]) => ["people", "groups", "units"].includes(key)),
         historyTab,
       ]
-    : navs;
+    : admin && s?.merchants ? [...navs, ...operationsNav] : navs;
   const [error, setError] = useState("");
   const generation = useRef(0),
     timer = useRef();
@@ -160,6 +162,7 @@ export function Workspace({
       notify(
         {
           merchant: "店铺已保存",
+          "link-merchant": "商家归属已更新",
           dispatch: "已创建 " + result.ids?.length + " 张独立任务",
           "agency-action": "操作已记录",
           configure: "协同配置已保存",
@@ -211,6 +214,7 @@ export function Workspace({
                     key={key}
                     className={nav === key ? "active" : ""}
                     onClick={() => {
+                      setMerchantFilter("");
                       go(key);
                       choose(null);
                     }}
@@ -256,6 +260,10 @@ export function Workspace({
             )}
             {s.agency && tabs.some(([k]) => k === nav) ? (
               <Center {...{ s, nav, open, act, selected, choose, busy, go }} />
+            ) : admin && s.merchants && operationsNav.some(([key]) => key === nav) ? (
+              <Operations key={nav} {...{s, nav, act, busy}} initialMerchant={merchantFilter}
+                go={(key, merchant) => {setMerchantFilter(merchant); go(key);}}
+                showTask={(id) => {choose(id); go("tasks");}} />
             ) : admin && nav === "people" ? (
               <People s={s} onEdit={(r, personId) => open({ r, personId })} />
             ) : ["groups", "units"].includes(nav) ? (

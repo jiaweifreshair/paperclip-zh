@@ -179,6 +179,8 @@ app.post("/api/:op", async (req, res, next) => {
         "logout",
         "state",
         "configure",
+        "merchant",
+        "link-merchant",
         "create",
         "run",
         "return",
@@ -220,7 +222,7 @@ app.post("/api/:op", async (req, res, next) => {
         prefix,
       });
     }
-    if (b.view === "admin" || op === "configure" || op === "handover")
+    if (b.view === "admin" || ["configure", "handover", "merchant", "link-merchant"].includes(op))
       check(d.admin && session.board, "仅协同管理员可操作");
     if (b.companyId !== undefined)
       check(company === b.companyId, "工作区已切换，请刷新后重试");

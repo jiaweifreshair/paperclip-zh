@@ -1,3 +1,4 @@
+import { merchantDirectory } from "./merchants.mjs";
 import { randomUUID } from "node:crypto";
 import {
   FlowEngine,
@@ -219,6 +220,9 @@ export async function collaborate(sql, auth, issuer, op, input = {}, accounting 
     const resource = (scene) => resources.find((x) => x.scene === scene);
     const audit = (kind, id, details) =>
       events.emit(c, kind, "collaboration", id, { userId: me.id, ...details });
+    const merchants = merchantDirectory({ q, ns, company: c, check, uuid, required, auth, audit });
+    if (op === "merchant") return merchants.save(input);
+    if (op === "link-merchant") return merchants.link(input);
     if (op === "configure") {
       check(auth.admin);
       const p = policyFor(input.policy, (_, id) =>
@@ -301,8 +305,11 @@ export async function collaborate(sql, auth, issuer, op, input = {}, accounting 
       });
       const rows = await q(
         `SELECT r.*,f.materials->'目标'->>'value' AS title,f.name,f.delivery,
-        m.summary AS memory,m.rationale AS evidence
+        m.summary AS memory,m.rationale AS evidence,shop.name AS merchant_name,
+        fd.spec->'ganglion'->'memberRoles' AS expected_roles
       FROM ${ns}.collaboration_routes r JOIN ${ns}.flow_cases f ON f.company_id=r.company_id AND f.id=r.case_id
+      LEFT JOIN ${ns}.flow_definitions fd ON fd.company_id=r.company_id AND fd.id=f.definition_id
+      LEFT JOIN ${ns}.collaboration_merchants shop ON shop.company_id=r.company_id AND shop.id=r.merchant_id
       LEFT JOIN ${ns}.decision_memories m ON m.case_id=f.id AND m.company_id=f.company_id AND m.status='active'
       WHERE r.company_id=$1 AND ($2::boolean OR EXISTS (SELECT 1 FROM ${ns}.collaboration_rules a
         WHERE a.company_id=r.company_id AND a.scene=r.scene
@@ -330,6 +337,13 @@ export async function collaborate(sql, auth, issuer, op, input = {}, accounting 
           memory: t.memory,
           evidence: t.evidence,
           createdAt: t.created_at,
+          merchantName: t.merchant_name,
+          ...(admin ? {
+            merchantId: t.merchant_id,
+            classificationRev: t.classification_rev,
+            createdBy: t.created_by,
+            expectedRuns: Array.isArray(t.expected_roles) ? t.expected_roles.length : 1,
+          } : {}),
           waiting: admin ? waiting : undefined,
           needsTransfer:
             admin &&
@@ -347,6 +361,7 @@ export async function collaborate(sql, auth, issuer, op, input = {}, accounting 
         ),
         people: admin ? auth.people : undefined,
         resources: list,
+        merchants: await merchants.list(admin),
         tasks,
         neurons: neurons
           .filter(
@@ -382,6 +397,7 @@ export async function collaborate(sql, auth, issuer, op, input = {}, accounting 
         [c, me.id, input.requestId],
       );
       if (prior) return { id: prior.case_id, replayed: true };
+      if (input.merchantId != null) await merchants.validate(input.merchantId, me.id, input.merchantRev);
       const title = required(input.title, 4);
       const participants = subPolicy(conf.policy, input.selection);
       flow = (
@@ -513,8 +529,8 @@ export async function collaborate(sql, auth, issuer, op, input = {}, accounting 
     }
     if (!t.rev) {
       await q(
-        `INSERT INTO ${ns}.collaboration_routes(case_id,company_id,scene,created_by,request_id,participants,phase,trace)
-      VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb)`,
+        `INSERT INTO ${ns}.collaboration_routes(case_id,company_id,scene,created_by,request_id,participants,phase,trace,merchant_id)
+      VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$9)`,
         [
           flow.id,
           c,
@@ -524,6 +540,7 @@ export async function collaborate(sql, auth, issuer, op, input = {}, accounting 
           JSON.stringify(t.participants),
           t.phase,
           JSON.stringify(t.trace),
+          input.merchantId ?? null,
         ],
       );
     } else {
