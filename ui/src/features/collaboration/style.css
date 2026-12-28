@@ -493,7 +493,8 @@ footer {
 .actions {
   margin: 17px 0;
 }
-.actions input {
+.actions textarea {
+  min-height: 0;
   margin-bottom: 10px;
 }
 .actions select {

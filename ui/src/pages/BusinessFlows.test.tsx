@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "../api/api-error";
+import { initializeLanguage } from "../i18n/workbench";
 import * as clipboard from "../lib/clipboard";
 import { BusinessFlows } from "./BusinessFlows";
 
@@ -48,6 +49,8 @@ const governance = {
 
 async function render(message = "", otherCases: Record<string, unknown>[] = [], route = "/", admin = true,
   fixture?: { definitions: Record<string, unknown>[]; governance: Record<string, unknown> }) {
+  // Rendering the page directly skips the browser entry point's language initialization.
+  initializeLanguage();
   client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
   api.get.mockResolvedValue({ companyId: "org", plans: [] });
   api.post.mockImplementation(async (path: string) => {
@@ -207,7 +210,7 @@ it("shows the ganglion mark for a group and keeps the individual neuron count", 
   await flush();
   await vi.waitFor(() => expect(host.querySelector('[aria-label="神经节管理"]')).not.toBeNull());
   expect(host.textContent).toContain("0 个神经节");
-  expect(host.textContent).toContain("0 个 AI神经元");
+  expect(host.querySelector("header")?.textContent).toContain("0 个神经元");
   expect(host.textContent).toContain("创建神经节");
 });
 

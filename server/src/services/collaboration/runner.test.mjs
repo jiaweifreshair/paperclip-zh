@@ -222,3 +222,20 @@ test("a sales brief does not recast comparison tasks or infer an unrelated chann
     else assert.doesNotMatch(result, /核验项/);
   }
 });
+
+test("the current creative revision follows the brief and supersedes earlier corrections", async () => {
+  const task = team();
+  task.members = [task.members[0]];
+  task.members[0].execution = { ...leader, tool: "none" };
+  task.goal = "请为玻璃罐写一句短视频开场白和一条拍摄动作。";
+  task.notes = ["只要俯拍", "这次改为平视，保留开场。"];
+  const calls = [];
+  await executeTeam(task, { env, request: async (_, init) => {
+    calls.push(JSON.parse(init.body).messages);
+    return response();
+  } });
+  const [system, user] = calls[0];
+  assert(!system.content.includes(task.notes[1]));
+  assert(user.content.includes(task.notes[0]));
+  assert(user.content.endsWith(task.notes[1]));
+});

@@ -197,3 +197,16 @@ it.each([[draft], [...history], [...history, revision, revision]])(
     expect(result).not.toContain("本轮已验收成果");
   },
 );
+
+it("preserves line breaks when a reviewer supplies a corrected script", async () => {
+  const view = setup({
+    employee: true, language: "zh-CN",
+    task: { phase: "review", actions: ["return", "review"], memory: null },
+  });
+  const editor = () => view()?.querySelector<HTMLTextAreaElement>('[aria-label="处理意见"]');
+  await vi.waitFor(() => expect(editor()).toBeTruthy());
+  const note = "开场：镜头里是什么？\n镜头：俯拍桌面。";
+  editor()!.value = note;
+  expect(editor()!.value).toBe(note);
+  expect(editor()!.maxLength).toBe(500);
+});

@@ -68,6 +68,7 @@ async function infer(task, profile, lead, prior, facts, env, request) {
     : subject && /开场/.test(task.goal) && /拍摄动作|镜头/.test(task.goal)
       ? "仅写两行，每行不超过二十字。开场用拍摄对象的完整名称提问，镜头只描述一个可实拍的动作。\n开场：一句简短提问\n镜头：一个具体动作"
       : undefined;
+  const revision = subject && guidance && task.notes?.at(-1);
   const messages = [
     {
       role: "system",
@@ -90,10 +91,11 @@ async function infer(task, profile, lead, prior, facts, env, request) {
         subject,
         channel: salesChannel || undefined,
         goal: task.goal,
-        notes: task.notes,
+        notes: revision ? task.notes.slice(0, -1) : task.notes,
         核算结果: facts || undefined,
         inputs: prior.map((p) => ({ role: p.name, text: p.text })),
-      }) + (guidance ? "\n" + guidance : ""),
+      }) + (guidance ? "\n" + guidance : "") +
+        (revision ? "\n本轮复核意见（仅用于修订文稿，以此代替先前冲突的意见）\n" + revision : ""),
     },
   ];
   try {

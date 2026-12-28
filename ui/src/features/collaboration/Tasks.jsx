@@ -141,7 +141,8 @@ function Actions({ task, s, act, busy }) {
         <small>复验沿用本单的神经元交付，保留上一轮记录，不会重复派单。</small>
       )}
       {(task.actions.some((a) => a !== "run") || canPass) && (
-        <input
+        <textarea
+          rows={3}
           aria-label="处理意见"
           maxLength={500}
           placeholder="填写处理意见或退回理由，至少 5 个字"
