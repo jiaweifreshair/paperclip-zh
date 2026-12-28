@@ -16,6 +16,7 @@ import manifest, {
   WIKI_MANAGED_SKILL_KEYS,
   WIKI_MAINTENANCE_ROUTINE_KEYS,
   WIKI_PROJECT_KEY,
+  WIKI_QUERY_SKILL_KEY,
 } from "../src/manifest.js";
 import {
   DEFAULT_AGENT_INSTRUCTION_FILES,
@@ -1456,6 +1457,62 @@ Duplicate headings receive stable suffixes.
     }
   });
 
+  it("admin-bootstrap installs only the verified admin's company query skill and preserves its ID", async () => {
+    const harness = createTestHarness({ manifest });
+    await plugin.definition.setup(harness.ctx);
+    const params = { companyId: COMPANY_ID, skillKey: WIKI_QUERY_SKILL_KEY, __hostBoardIsCompanyAdmin: true };
+    const created = await harness.performAction<{ status: string; skillId: string; resourceKey: string }>(
+      "admin-bootstrap",
+      params,
+    );
+    expect(created).toEqual({
+      status: "created",
+      skillId: expect.any(String),
+      resourceKey: WIKI_QUERY_SKILL_KEY,
+    });
+    expect(await harness.performAction("admin-bootstrap", params)).toEqual({
+      ...created,
+      status: "resolved",
+    });
+    for (const key of WIKI_MANAGED_SKILL_KEYS) {
+      if (key === WIKI_QUERY_SKILL_KEY) continue;
+      expect((await harness.ctx.skills.managed.get(key, COMPANY_ID)).status).toBe("missing");
+    }
+    expect((await harness.ctx.skills.managed.get(WIKI_QUERY_SKILL_KEY, OTHER_COMPANY_ID)).status).toBe("missing");
+  });
+
+  it("admin-bootstrap rejects a missing company without installing", async () => {
+    const harness = createTestHarness({ manifest });
+    await plugin.definition.setup(harness.ctx);
+    await expect(harness.performAction("admin-bootstrap", {
+      skillKey: WIKI_QUERY_SKILL_KEY, __hostBoardIsCompanyAdmin: true,
+    })).rejects.toThrow("companyId is required");
+    expect((await harness.ctx.skills.managed.get(WIKI_QUERY_SKILL_KEY, COMPANY_ID)).status).toBe("missing");
+  });
+
+  it.each([undefined, false, "true", 1])("admin-bootstrap rejects an unverified admin flag %s", async (flag) => {
+    const harness = createTestHarness({ manifest });
+    await plugin.definition.setup(harness.ctx);
+    await expect(harness.performAction("admin-bootstrap", {
+      companyId: COMPANY_ID, skillKey: WIKI_QUERY_SKILL_KEY, __hostBoardIsCompanyAdmin: flag,
+    })).rejects.toThrow("verified company administrator");
+    expect((await harness.ctx.skills.managed.get(WIKI_QUERY_SKILL_KEY, COMPANY_ID)).status).toBe("missing");
+  });
+
+  it.each([undefined, WIKI_MAINTAINER_SKILL_KEY, "wiki-query "])(
+    "admin-bootstrap rejects an unsupported skill %s even for a verified admin",
+    async (skillKey) => {
+      const harness = createTestHarness({ manifest });
+      await plugin.definition.setup(harness.ctx);
+      await expect(harness.performAction("admin-bootstrap", {
+        companyId: COMPANY_ID, skillKey, __hostBoardIsCompanyAdmin: true,
+      })).rejects.toThrow("Only wiki-query");
+      for (const key of WIKI_MANAGED_SKILL_KEYS) {
+        expect((await harness.ctx.skills.managed.get(key, COMPANY_ID)).status).toBe("missing");
+      }
+    },
+  );
+
   it("installs and resets managed company skills through setup actions", async () => {
     const harness = createTestHarness({ manifest });
     await plugin.definition.setup(harness.ctx);
@@ -1516,7 +1573,7 @@ Duplicate headings receive stable suffixes.
     const pages = await harness.executeTool<{ content?: string }>("wiki_list_pages", {
       companyId: COMPANY_ID,
       wikiId: "default",
-    });
+    }, { companyId: COMPANY_ID });
     expect(pages.content).toBe("No pages indexed yet.");
   });
 
@@ -3378,6 +3435,20 @@ Duplicate headings receive stable suffixes.
     expect(operations).toHaveLength(0);
   });
 
+  it("uses the calling company on every Wiki tool and includes the body in an MCP read", async () => {
+    const harness = createTestHarness({ manifest });
+    await plugin.definition.setup(harness.ctx);
+    const run = { companyId: COMPANY_ID, agentId: "", runId: "" };
+    for (const { name } of manifest.tools ?? []) {
+      await expect(harness.executeTool(name, { companyId: "other-company" }, run)).rejects.toThrow("company scope");
+    }
+    harness.ctx.localFolders.readText = async () => "# 复核资料";
+    const page = await harness.executeTool("wiki_read_page", {
+      companyId: COMPANY_ID, wikiId: "default", path: "wiki/concepts/sample.md",
+    }, run);
+    expect(page.data).toMatchObject({ contents: "# 复核资料" });
+  });
+
   it("writes pages atomically, records metadata, and rejects stale hashes", async () => {
     const harness = createTestHarness({ manifest });
     const files = new Map<string, string>([
@@ -3400,7 +3471,7 @@ Duplicate headings receive stable suffixes.
       path: "wiki/concepts/plugin-boundaries.md",
       contents: "# New Title\n",
       expectedHash: "stale",
-    });
+    }, { companyId: COMPANY_ID });
     await expect(staleWrite).rejects.toThrow("Refusing to overwrite");
 
     const result = await harness.executeTool<{ data?: { hash: string } }>("wiki_write_page", {
@@ -3408,7 +3479,7 @@ Duplicate headings receive stable suffixes.
       wikiId: "default",
       path: "wiki/concepts/plugin-boundaries.md",
       contents: "# Plugin Boundaries\n\nSee [Knowledge](wiki/areas/knowledge.md).",
-    });
+    }, { companyId: COMPANY_ID });
 
     expect(result.data?.hash).toHaveLength(64);
     expect(files.get("wiki/concepts/plugin-boundaries.md")).toContain("Plugin Boundaries");
@@ -3438,7 +3509,7 @@ Duplicate headings receive stable suffixes.
       wikiId: "default",
       path: "AGENTS.md",
       contents: "# LLM Wiki Maintainer\n\nCompromised instructions.\n",
-    })).rejects.toThrow("Refusing to overwrite protected wiki control file AGENTS.md");
+    }, { companyId: COMPANY_ID })).rejects.toThrow("Refusing to overwrite protected wiki control file AGENTS.md");
 
     const result = await harness.performAction<{ hash: string }>("write-page", {
       companyId: COMPANY_ID,

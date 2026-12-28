@@ -10,6 +10,7 @@ import {
 import {
   PAPERCLIP_DISTILL_SKILL_KEY,
   WIKI_MAINTENANCE_ROUTINE_KEYS,
+  WIKI_QUERY_SKILL_KEY,
   WIKI_ROOT_FOLDER_KEY,
 } from "./manifest.js";
 import {
@@ -769,6 +770,21 @@ const plugin = definePlugin({
 
     ctx.actions.register("reconcile-managed-project", async (params) => {
       return reconcileWikiProjectResource(ctx, readCompanyIdFromParams(params));
+    });
+
+    ctx.actions.register("admin-bootstrap", async (params) => {
+      // The host strips client-supplied flags and attests admin scope only for this action key.
+      if (params.__hostBoardIsCompanyAdmin !== true) {
+        throw new Error("A verified company administrator is required to install the query skill.");
+      }
+      if (params.skillKey !== WIKI_QUERY_SKILL_KEY) {
+        throw new Error("Only wiki-query can be installed through this action.");
+      }
+      const { status, skillId, resourceKey } = await ctx.skills.managed.reconcile(
+        WIKI_QUERY_SKILL_KEY,
+        readCompanyIdFromParams(params),
+      );
+      return { status, skillId, resourceKey };
     });
 
     ctx.actions.register("reconcile-managed-skills", async (params) => {
