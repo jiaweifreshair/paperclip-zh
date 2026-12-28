@@ -171,8 +171,15 @@ async function openMember(user) {
   assert.equal(claim.status(), 200);
   await p.goto(base + "/CMP/business-flows?tab=collaboration");
   await nav(p, "我的任务").waitFor({ timeout: 26000 });
-  assert.equal(await nav(p, "人员与 Agent").count(), 0);
-  assert.equal(await p.locator("aside").count(), 0);
+  const employeeMenu = p.locator("aside.employee-sidebar nav");
+  assert.equal(await employeeMenu.count(), 1);
+  assert.deepEqual(await employeeMenu.locator("button span").allTextContents(),
+    ["我的任务", "待我处理", "神经节", "神经元", "验收记录"]);
+  assert.equal(await nav(p, "人员与神经元").count(), 0);
+  assert.equal(await nav(p, "商家管理").count(), 0);
+  const sidebar = await employeeMenu.boundingBox();
+  const body = await p.locator(".employee-workspace main").boundingBox();
+  assert(sidebar && body && sidebar.x + sidebar.width <= body.x + 1);
   return p;
 }
 async function refresh(p) {
@@ -422,7 +429,7 @@ async function flow() {
   await p
     .getByLabel("处理意见")
     .fill("两期件数和降幅已核实，同意将本次分析归档。");
-  await click(btn(p, "确认验收"));
+  await click(btn(p, "确认演练验收"));
   await check(p, "已验收");
   await p.locator(".detail .accepted").waitFor();
   await snap("accepted");

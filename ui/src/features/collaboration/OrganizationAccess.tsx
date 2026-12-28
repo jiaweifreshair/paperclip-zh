@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { BriefcaseBusiness, Workflow } from "lucide-react";
 import { taskPanelLanguage } from "@/i18n/workbench";
 import { ZhimaiBrand } from "../../components/ZhimaiBrand";
 import { ManagedCollaboration, managed, rehearsalBoard } from "./ManagedBoard";
@@ -116,30 +115,15 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
       </main>
     );
   return (
-    <div className="h-dvh overflow-y-auto bg-background text-foreground">
-      {!taskLocale && <header className="flex items-center gap-6 border-b px-6 py-4">
-        <ZhimaiBrand />
-        <span className="flex items-center gap-2 border-l pl-6 text-sm font-medium">
-          <BriefcaseBusiness className="size-4" />
-          业务流程
-        </span>
-      </header>}
-      <main className="mx-auto max-w-6xl px-6 py-7">
-        {!taskLocale && <h1 className="mb-5 flex items-center gap-2 text-xl font-semibold">
-          <Workflow className="size-5" />
-          人机协同
-        </h1>}
-        <ManagedCollaboration
-          key={identity.companyId + ":" + identity.person}
-          inlineEmployee
-          embedded={!!taskLocale}
-          companyId={identity.companyId}
-          groupView={false}
-          edit={null}
-          start={null}
-          onChanged={() => {}}
-        />
-      </main>
-    </div>
+    <ManagedCollaboration
+      key={identity.companyId + ":" + identity.person}
+      inlineEmployee
+      embedded={!!taskLocale}
+      companyId={identity.companyId}
+      groupView={false}
+      edit={null}
+      start={null}
+      onChanged={() => {}}
+    />
   );
 }

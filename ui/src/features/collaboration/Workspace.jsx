@@ -38,6 +38,9 @@ export function Workspace({
   start,
 }) {
   const admin = !!Editor;
+  const employee = inlineEmployee && !admin && !rehearsal;
+  const selections = useRef({});
+  const content = useRef(null);
   const call = (op, data) =>
     request(op, { ...data, companyId }, admin ? "admin" : "client", rehearsal);
   const navs = admin ? adminNav : employeeNav;
@@ -181,6 +184,37 @@ export function Workspace({
       );
     });
 
+  const navigation = s && (
+    <nav className={employee ? "employee-menu" : "row wrap"} aria-label={uiText("人机协同")}>
+      {menu.map(([key, title, Icon]) => (
+        <button
+          key={key}
+          aria-current={nav === key ? "page" : undefined}
+          title={uiText(title)}
+          className={nav === key ? "active" : ""}
+          onClick={() => {
+            if (employee) {
+              selections.current[nav] = selected;
+              content.current.scrollTop = 0;
+            }
+            setMerchantFilter("");
+            go(key);
+            choose(employee ? selections.current[key] ?? null : null);
+          }}
+        >
+          <Icon />
+          <span>{uiText(title)}</span>
+          {key === "inbox" && pendingCount(s.agency.tasks) > 0 && (
+            <i>{pendingCount(s.agency.tasks)}</i>
+          )}
+          {key === "todo" && s.tasks.some(pending) && (
+            <i>{s.tasks.filter(pending).length}</i>
+          )}
+        </button>
+      ))}
+    </nav>
+  );
+
   return (
     <>
       {msg && (
@@ -206,31 +240,31 @@ export function Workspace({
           )}
         </div>
       ) : (
-        <div className="board">
-          <main>
+        <div className={employee ? "board employee-workspace" : "board"}>
+          {employee && (
+            <aside className="employee-sidebar">
+              <div className="employee-brand">
+                <img width="30" height="30" src="/favicon.svg?v=starray" alt="" draggable="false" />
+                <strong>{uiText("智脉")}</strong>
+                <small>{uiText("智能协同")}</small>
+              </div>
+              <div className="employee-organization" title={s.organization}>{s.organization}</div>
+              {navigation}
+              <div className="employee-person" title={s.me.name}>
+                <span className="employee-initial" aria-hidden="true">{Array.from(s.me.name)[0]}</span>
+                <span>{s.me.name}</span>
+              </div>
+            </aside>
+          )}
+          <main ref={content}>
             <header className="row spread">
-              <nav className="row wrap">
-                {menu.map(([key, title, Icon]) => (
-                  <button
-                    key={key}
-                    className={nav === key ? "active" : ""}
-                    onClick={() => {
-                      setMerchantFilter("");
-                      go(key);
-                      choose(null);
-                    }}
-                  >
-                    <Icon />
-                    {uiText(title)}
-                    {key === "inbox" && pendingCount(s.agency.tasks) > 0 && (
-                      <i>{pendingCount(s.agency.tasks)}</i>
-                    )}
-                    {key === "todo" && s.tasks.some(pending) && (
-                      <i>{s.tasks.filter(pending).length}</i>
-                    )}
-                  </button>
-                ))}
-              </nav>
+              {employee ? (
+                <div className="employee-heading">
+                  <h1>{uiText(menu.find(([key]) => key === nav)[1])}</h1>
+                  {!embedded && <a href="/organization">组织账号 ↗</a>}
+                  <small className="employee-compact-member">{s.organization} · {s.me.name}</small>
+                </div>
+              ) : navigation}
               <button
                 onClick={() =>
                   perform(async () => {
@@ -244,12 +278,10 @@ export function Workspace({
                 刷新
               </button>
             </header>
-            {inlineEmployee && !s.rehearsal && (
-              <div className="callout">
-                <b>{s.organization}</b>　{s.me.name}　
-                {s.practice && <span>· 模拟业务数据，演练验收与所有者签收分开记录。</span>}
-                {!embedded && <a href="/organization">组织账号 ↗</a>}
-              </div>
+            {employee && s.practice && (
+              <p className="employee-practice">
+                {uiText("模拟业务数据，演练验收与所有者签收分开记录。")}
+              </p>
             )}
             {s.rehearsal && (
               <div className="callout">
