@@ -92,6 +92,7 @@ export function ManagedBoardSidebar() {
 // Isolate styles shared with the native desktop inside the existing Paperclip router.
 export function ManagedCollaboration(props: {
   inlineEmployee?: boolean;
+  embedded?: boolean;
   companyId: string;
   onChanged: () => void;
   taskId?: string | null;

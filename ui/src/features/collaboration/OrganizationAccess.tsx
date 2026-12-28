@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { BriefcaseBusiness, Workflow } from "lucide-react";
+import { taskPanelLanguage } from "@/i18n/workbench";
 import { ZhimaiBrand } from "../../components/ZhimaiBrand";
 import { ManagedCollaboration, managed, rehearsalBoard } from "./ManagedBoard";
 
@@ -19,6 +20,7 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const trial = rehearsalBoard(trialId);
   const enabled = managed || trial;
+  const taskLocale = managed && !trial ? taskPanelLanguage() : null;
   const org = trial ? "http://127.0.0.1:46376/" : "/organization";
   useEffect(() => {
     if (!enabled) return;
@@ -57,7 +59,8 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
         const employeePath =
           "/" +
           encodeURIComponent(trial ? "CMP" : user.prefix) +
-          "/business-flows?tab=collaboration";
+          "/business-flows?tab=collaboration" +
+          (taskLocale ? "&taskLocale=" + taskLocale : "");
         if (!user.admin && location.pathname + location.search !== employeePath)
           history.replaceState(null, "", employeePath);
         setError("");
@@ -85,7 +88,7 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [enabled, trial]);
+  }, [enabled, trial, taskLocale]);
   if (!enabled || identity?.admin) return <>{children}</>;
   if (!identity)
     return (
@@ -114,21 +117,22 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
     );
   return (
     <div className="h-dvh overflow-y-auto bg-background text-foreground">
-      <header className="flex items-center gap-6 border-b px-6 py-4">
+      {!taskLocale && <header className="flex items-center gap-6 border-b px-6 py-4">
         <ZhimaiBrand />
         <span className="flex items-center gap-2 border-l pl-6 text-sm font-medium">
           <BriefcaseBusiness className="size-4" />
           业务流程
         </span>
-      </header>
+      </header>}
       <main className="mx-auto max-w-6xl px-6 py-7">
-        <h1 className="mb-5 flex items-center gap-2 text-xl font-semibold">
+        {!taskLocale && <h1 className="mb-5 flex items-center gap-2 text-xl font-semibold">
           <Workflow className="size-5" />
           人机协同
-        </h1>
+        </h1>}
         <ManagedCollaboration
           key={identity.companyId + ":" + identity.person}
           inlineEmployee
+          embedded={!!taskLocale}
           companyId={identity.companyId}
           groupView={false}
           edit={null}

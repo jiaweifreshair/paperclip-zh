@@ -232,6 +232,9 @@ app.post("/api/:op", async (req, res, next) => {
     },accounting(native.locals.paperclipDb,company));
     if (op === "state") {
       result.runner = env.ZM_RUNNER;
+      // Mark the isolated local test database without enabling the legacy
+      // rehearsal relay or changing the normal workflow and authorizations.
+      if (local) result.practice = true;
     }
     res.json(result);
   } catch (e) {

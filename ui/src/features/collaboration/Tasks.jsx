@@ -166,7 +166,7 @@ function Actions({ task, s, act, busy }) {
             }
             onClick={() => send(a)}
           >
-            {s.rehearsal && a === "accept"
+            {(s.rehearsal || s.practice) && a === "accept"
               ? "确认演练验收"
               : a === "run" && task.round > 1
                 ? "按意见重做"
@@ -221,6 +221,8 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
     .join("、");
   const trace = t?.trace || [];
   const last = trace.findLast((r) => r.label === "汇总交付");
+  const acceptance = s.practice ? trace.findLast((r) => r.label === "验收通过") : null;
+  const phaseLabel = (key) => uiText(s.practice && key === "accepted" ? phase.rehearsed : phase[key]);
   return (
     <>
       {!t ? (
@@ -253,7 +255,7 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
               >
                 <div className="row spread">
                   <b>{a.name}</b>
-                  <span className={"badge " + a.phase}>{uiText(phase[a.phase])}</span>
+                  <span className={"badge " + a.phase}>{phaseLabel(a.phase)}</span>
                 </div>
                 {a.merchantName && <small>{a.merchantName}</small>}
                 <p>{a.title}</p>
@@ -266,7 +268,7 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
           <div className="panel detail">
             <div className="row spread">
               <div className="row">
-                <span className={"badge " + t.phase}>{uiText(phase[t.phase])}</span>
+                <span className={"badge " + t.phase}>{phaseLabel(t.phase)}</span>
                 <small>
                   {t.issue ? t.issue + " · " : ""}#{number(t)}　·　{currentLanguage() === "en" ? "Round " + t.round : "第 " + t.round + " 轮"}
                 </small>
@@ -291,7 +293,7 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
             {nav === "knowledge" && t.memory ? (
               <div className="callout">
                 <b>验收依据</b>
-                <p>{t.memory}</p>
+                <p>{acceptance?.note || t.memory}</p>
                 <small>{t.evidence}</small>
               </div>
             ) : (

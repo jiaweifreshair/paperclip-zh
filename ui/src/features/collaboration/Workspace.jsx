@@ -27,6 +27,7 @@ async function request(op, data = {}, view = "client", rehearsal = false) {
 export function Workspace({
   rehearsal = false,
   inlineEmployee = false,
+  embedded = false,
   employeeNav,
   Editor,
   onChanged,
@@ -171,7 +172,7 @@ export function Workspace({
           return: "已退回负责人",
           review: "已提交决策人",
           run: "已重新提交",
-          accept: s?.rehearsal
+          accept: s?.rehearsal || s?.practice
             ? "演练已验收，正式签收仍由所有者办理"
             : "已验收，成果已归档",
           comment: "说明已添加",
@@ -246,7 +247,8 @@ export function Workspace({
             {inlineEmployee && !s.rehearsal && (
               <div className="callout">
                 <b>{s.organization}</b>　{s.me.name}　
-                <a href="/organization">组织账号 ↗</a>
+                {s.practice && <span>· 模拟业务数据，演练验收与所有者签收分开记录。</span>}
+                {!embedded && <a href="/organization">组织账号 ↗</a>}
               </div>
             )}
             {s.rehearsal && (

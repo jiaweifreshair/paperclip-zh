@@ -11,7 +11,7 @@ function browser(initial: string | null = null) {
     },
     alert: vi.fn(),
     confirm: vi.fn(() => true),
-    location: { reload: vi.fn() },
+    location: { reload: vi.fn(), pathname: "/", search: "" },
   };
   vi.stubGlobal("window", fake);
   vi.stubGlobal("document", { documentElement: { lang: "" } });
@@ -25,6 +25,23 @@ afterEach(() => {
 });
 
 describe("workbench language", () => {
+  it("seeds the employee page from Nuphos without changing the web preference", () => {
+    const view = browser();
+    view.location.search = "?tab=collaboration&taskLocale=en";
+    expect(initializeLanguage()).toBe("zh-CN");
+    view.location.pathname = "/HHL/business-flows";
+    expect(initializeLanguage()).toBe("en");
+    expect(view.localStorage.getItem()).toBeNull();
+    view.location.search = "?tab=sources&taskLocale=en";
+    expect(initializeLanguage()).toBe("zh-CN");
+    view.location.search = "?tab=collaboration&taskLocale=constructor";
+    expect(initializeLanguage()).toBe("zh-CN");
+    const web = browser("zh-CN");
+    web.location.pathname = "/HHL/business-flows";
+    web.location.search = "?tab=collaboration&taskLocale=en";
+    expect(initializeLanguage()).toBe("zh-CN");
+  });
+
   it("starts in Chinese and falls back to the literal, even for special property names", () => {
     browser();
     expect(initializeLanguage()).toBe("zh-CN");

@@ -4,6 +4,7 @@ export function Workspace(props: {
   rehearsal?: boolean;
   Editor?: typeof GanglionEditor;
   inlineEmployee?: boolean;
+  embedded?: boolean;
   employeeNav?: ReadonlyArray<readonly [string, string, unknown]>;
   onChanged: () => void;
   companyId: string;

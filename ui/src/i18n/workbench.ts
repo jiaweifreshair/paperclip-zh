@@ -9,6 +9,15 @@ export function currentLanguage() {
   return language;
 }
 
+// A presentation hint only. OrganizationAccess still verifies the employee
+// session before rendering the embedded task panel.
+export function taskPanelLanguage(): Language | null {
+  if (typeof window === "undefined" || !window.location?.pathname?.endsWith("/business-flows")) return null;
+  const query = new URLSearchParams(window.location.search);
+  const value = query.get("taskLocale");
+  return query.get("tab") === "collaboration" && (value === "zh-CN" || value === "en") ? value : null;
+}
+
 export function initializeLanguage() {
   let preference: string | null = null;
   try {
@@ -16,6 +25,9 @@ export function initializeLanguage() {
   } catch {
     // Browser storage is optional, including on a first visit.
   }
+  // Nuphos opens the employee page in fresh, temporary browser storage. Only
+  // seed that view, without overwriting any saved web preference.
+  preference ||= taskPanelLanguage();
   language = preference && Object.hasOwn(languages, preference) ? preference as Language : "zh-CN";
   relative = undefined;
   document.documentElement.lang = language;
