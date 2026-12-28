@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import {
   CircleCheck,
   CircleAlert,
@@ -115,9 +116,9 @@ export function RuntimeTestCard({
             aria-atomic="true"
             className="min-w-0 space-y-1"
           >
-            <h3 className="text-sm font-medium">{content.title}</h3>
+            <h3 className="text-sm font-medium">{uiText(content.title)}</h3>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {state === "fail" && error ? error : description}
+              {state === "fail" && error ? error : uiText(description)}
             </p>
           </div>
           <Button
@@ -128,7 +129,7 @@ export function RuntimeTestCard({
             disabled={disabled || state === "running"}
             onClick={onTest}
           >
-            {content.action}
+            {uiText(content.action)}
           </Button>
         </div>
       </div>

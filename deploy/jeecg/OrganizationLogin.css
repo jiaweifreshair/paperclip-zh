@@ -1,0 +1,75 @@
+.zm-signin {
+  --pine: #103f38;
+  --action: #116152;
+  --ink: #142d28;
+  --dim: #5a6e69;
+  --line: #cbd6d1;
+  --paper: #fcfdfa;
+  --radius: 9px;
+  display: grid;
+  grid-template-columns: 52fr 48fr;
+  min-height: 100vh;
+  min-height: 100dvh;
+  font: 15px/1.55 "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+}
+.zm-front {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  padding: clamp(36px, 5.4vw, 108px);
+  color: var(--paper);
+  background: radial-gradient(ellipse at 25% 60%, #206457, transparent 69%), var(--pine);
+}
+.zm-brand { display: flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 650; }
+.zm-caption { position: relative; margin-top: clamp(52px, 12vh, 180px); }
+.zm-caption h1, .zm-fields h2 { color: inherit; font-weight: 600; margin: 0; line-height: 1.35; }
+.zm-caption h1 { font-size: clamp(34px, 3.6vw, 74px); letter-spacing: .03em; }
+.zm-caption p { margin: 16px 0 0; color: #c4ded4; font-size: clamp(16px, 1.25vw, 24px); }
+.zm-weave { position: absolute; inset: auto 0 0; width: 100%; height: 56%; z-index: -1; }
+.zm-entry { display: grid; place-items: center; padding: 52px 9%; }
+.zm-fields { width: min(100%, 380px); }
+.zm-fields h2 { font-size: 32px; }
+.zm-fields p { margin: 8px 0 38px; color: var(--dim); }
+.zm-fields form { display: grid; grid-template-columns: minmax(0, 1fr); }
+.zm-fields form > label { margin: 21px 0 8px; font-size: 14px; font-weight: 550; color: var(--ink); }
+.zm-fields form > label:first-child { margin-top: 0; }
+.zm-fields .fix-auto-fill, .zm-code button { height: 48px; background: white; border: 1px solid var(--line); border-radius: var(--radius); font-size: 15px; }
+.zm-fields input, .zm-fields .fix-auto-fill { color: var(--ink); }
+.zm-fields input::placeholder { color: #82918c; font-weight: 400; }
+.zm-fields .fix-auto-fill:focus-within, .zm-fields button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.zm-code, .zm-options { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.zm-code button { flex: none; width: 124px; padding: 4px; cursor: pointer; }
+.zm-code img { height: 100%; width: 100%; object-fit: contain; }
+.zm-options { margin: 22px 0 28px; }
+.zm-options button { background: none; color: var(--action); border: none; padding: 0; cursor: pointer; }
+.zm-options label { color: var(--dim); }
+.zm-fields .aui-link-login { height: 48px; border: none; border-radius: var(--radius); background: var(--action); color: white; font-size: 16px; font-weight: 550; box-shadow: none; }
+.zm-fields .aui-link-login:hover { background: var(--pine); }
+@media(max-width: 800px) {
+  .zm-signin { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .zm-front { padding: 26px max(6vw, 24px); }
+  .zm-brand { font-size: 20px; gap: 6px; }
+  .zm-brand svg { width: 30px; }
+  .zm-caption { margin-top: 18px; }
+  .zm-caption h1 { font-size: 24px; }
+  .zm-caption p { display: none; }
+  .zm-weave { width: 56%; height: 100%; left: auto; right: -6%; opacity: .8; }
+  .zm-entry { padding: 34px max(6vw, 24px); }
+  .zm-fields h2 { font-size: 26px; }
+  .zm-fields p { margin-bottom: 24px; }
+  .zm-fields .fix-auto-fill { font-size: 16px; }
+  .zm-code button { width: 106px; }
+}
+.zm-signin .zm-fields input.fix-auto-fill { padding-inline: 13px; }
+.zm-fields .ant-input-password input { font: inherit; }
+.zm-fields .ant-input-password input::placeholder { color: #82918c; }
+@media(max-width: 800px) {
+  .zm-weave { mask-image: linear-gradient(to right, transparent, black 40%); }
+}
+
+.zm-language { position: absolute; top: 22px; right: 28px; color: var(--dim); }
+@media(max-width: 800px) {
+  .zm-language { color: var(--paper); top: 30px; right: 22px; }
+}

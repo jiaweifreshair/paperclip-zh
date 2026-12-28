@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { executeTeam } from "./runner.mjs";
+import { processAdapter } from "../../adapters/process/index.ts";
+
+const env = {
+  ZM_RUNNER: "statistics",
+  ZM_MODEL_CATALOG: JSON.stringify([
+    {
+      id: "store",
+      model: "qwen-local",
+      url: "http://127.0.0.1:9991/run",
+      keyEnv: "STORE_KEY",
+      provider: "local",
+      inputCentsPerMillion: 0,
+      outputCentsPerMillion: 0,
+    },
+    { id: "report", model: "report-v1", url: "https://model.example.test/run", provider: "report" },
+  ]),
+  STORE_KEY: "private-value",
+};
+const sales = { runner: "statistics", tool: "comparison", precision: 2 };
+const leader = {
+  runner: "model",
+  model: "store",
+  tool: "summary",
+  instructions: "先说变化量",
+  knowledge: "件数不含退款",
+  temperature: 0.1,
+  maxTokens: 240,
+  timeoutSec: 15,
+};
+function team() {
+  return {
+    goal: "上期 80 件，本期 100 件",
+    notes: [],
+    leadRole: "ops",
+    members: [
+      {
+        role: "ops",
+        name: "总助",
+        agent: "1",
+        execution: leader,
+        title: "运营",
+        capabilities: "分析",
+      },
+      { role: "product", name: "商品", agent: "2", execution: sales },
+      {
+        role: "finance",
+        name: "财务",
+        agent: "3",
+        execution: { runner: "statistics", tool: "audit", precision: 1 },
+      },
+    ],
+  };
+}
+const response = () =>
+  Response.json({
+    choices: [{ message: { content: "本期 100 件，增长25%。" } }],
+    usage: { prompt_tokens: 99, completion_tokens: 12 },
+  });
+test("native process schema describes real process settings", async () => {
+  const { fields } = await processAdapter.getConfigSchema();
+  for (const key of ["command", "args", "cwd"]) assert(fields.some((f) => f.key === key));
+});
+test("each member uses its own settings, only completed reports reach the lead, no private config in receipts", async () => {
+  const calls = [];
+  const results = await executeTeam(team(), {
+    env,
+    request: async (url, init) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) });
+      return response();
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.match(results[0].text, /增长25.00%/);
+  assert.match(results[1].text, /变化 20 件/);
+  const { url, body } = calls[0];
+  assert.equal(url, "http://127.0.0.1:9991/run");
+  assert.equal(body.model, "qwen-local");
+  assert.equal(body.max_tokens, 240);
+  assert.equal(body.temperature, 0.1);
+  for (const term of ["先说变化量", "件数不含退款", "增长25.00%", "变化 20 件", "分析"])
+    assert(JSON.stringify(body.messages).includes(term));
+  assert.equal(results[2].receipt.outputTokens, 12);
+  assert.equal(new Set(results.map((x) => x.receipt.version)).size, 3);
+  assert.doesNotMatch(JSON.stringify(results), /private-value|件数不含退款|先说变化量|9991/);
+});
+test("two providers keep distinct settings and credentials", async () => {
+  const task = team();
+  task.members[1].execution = { runner: "model", tool: "none", model: "report" };
+  const models = [];
+  await executeTeam(task, {
+    env,
+    request: async (url, init) => {
+      const { model } = JSON.parse(init.body);
+      models.push(model);
+      assert.equal(Boolean(init.headers.Authorization), model === "qwen-local");
+      return response();
+    },
+  });
+  assert.deepEqual(models, ["report-v1", "qwen-local"]);
+});
+test("invalid profile, unknown model and over-budget member stop before execution", async () => {
+  for (const change of [
+    { execution: { ...leader, model: "other" } },
+    { execution: { ...leader, url: "https://invalid" } },
+    { execution: { ...leader, temperature: 9 } },
+    { budget: 1, spent: 1 },
+  ]) {
+    const task = team();
+    Object.assign(task.members[0], change);
+    let calls = 0;
+    await assert.rejects(
+      executeTeam(task, {
+        env,
+        request: async () => {
+          calls++;
+          return response();
+        },
+      }),
+    );
+    assert.equal(calls, 0);
+  }
+});
+test("old tasks inherit the deployment default and a changed precision has a different version", async () => {
+  const t = team();
+  for (const m of t.members) delete m.execution;
+  const first = await executeTeam(t, { env });
+  assert.match(first.at(-1).text, /商品与财务口径一致/);
+  t.members[1].execution = sales;
+  const next = await executeTeam(t, { env });
+  assert.notEqual(next[0].receipt.version, first[0].receipt.version);
+  assert.equal(next[2].receipt.version, first[2].receipt.version);
+});
+test("model errors do not produce fallback deliveries", async () => {
+  for (const result of [new Response(null, { status: 503 }), Response.json({ choices: [] })])
+    await assert.rejects(executeTeam(team(), { env, request: async () => result }));
+});
+
+test("the English sales example works for an individual agent and a team", async () => {
+  const task = team();
+  task.members[0].execution = { runner: "statistics", tool: "summary" };
+  task.goal = "Compare sales. Previous 320 units, current 400 units.";
+  task.notes = ["Please show the formula."];
+  const result = await executeTeam(task, { env });
+  assert.match(result[0].text, /up 25.00%/);
+  assert.match(result[1].text, /80 units/);
+  assert.match(result[2].text, /Calculation/);
+  assert.doesNotMatch(result.map((r) => r.text).join(""), /[一-龥]/);
+  const solo = await executeTeam(
+    { ...task, members: [task.members[1]], leadRole: "product" },
+    { env },
+  );
+  assert.equal(solo.length, 1);
+  assert.equal(solo[0].lead, true);
+});
+
+test("incomplete generations are accounted for and never reach a reviewer", async () => {
+  const task = team();
+  task.members = task.members.slice(0, 1);
+  for (const finish_reason of ["length", "content_filter", undefined, "stop"]) {
+    const usage = [];
+    const result = executeTeam(task, {
+      env,
+      recordUsage: async (_id, _run, value) => usage.push(value),
+      request: async () =>
+        Response.json({
+          choices: [{ finish_reason, message: { content: "文案" } }],
+          usage: { prompt_tokens: 44, completion_tokens: leader.maxTokens },
+        }),
+    });
+    if (finish_reason === "stop") assert.equal((await result).length, 1);
+    else await assert.rejects(result, /未提交/);
+    assert.equal(usage.length, 1);
+    assert.equal(usage[0].outputTokens, leader.maxTokens);
+  }
+});

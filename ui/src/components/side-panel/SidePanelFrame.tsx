@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import type { CSSProperties, ReactNode } from "react";
 import { Maximize2, Minimize2, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -33,7 +34,7 @@ export function SidePanelFrame({
   open = true,
   maximized = false,
   resizing = false,
-  label = "Side panel",
+  label = uiText("Side panel"),
   headerSize = "default",
   className,
   bodyClassName,
@@ -110,7 +111,7 @@ export function SidePanelToggleButton({
   className?: string;
   highlightWhenOpen?: boolean;
 }) {
-  const label = "Toggle side panel";
+  const label = uiText("Toggle side panel");
   return (
     <Tooltip>
       <TooltipTrigger asChild>

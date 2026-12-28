@@ -1,3 +1,4 @@
+import { uiText, currentLanguage } from "@/i18n/workbench";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Coins, DollarSign, PlayCircle, ReceiptText } from "lucide-react";
@@ -50,7 +51,7 @@ export function AgentCostsPanel({ agentId, agentName, companyId }: { agentId: st
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Cost period">
         {PRESET_KEYS.map((key) => (
           <Button key={key} variant={preset === key ? "secondary" : "ghost"} size="sm" onClick={() => setPreset(key)} aria-pressed={preset === key}>
-            {PRESET_LABELS[key]}
+            {uiText(PRESET_LABELS[key])}
           </Button>
         ))}
       </div>
@@ -68,13 +69,13 @@ export function AgentCostsPanel({ agentId, agentName, companyId }: { agentId: st
       ) : spend.error && !spend.data ? (
         <p role="alert" className="text-sm text-destructive">{agentName}'s costs could not be loaded. Please try again shortly.</p>
       ) : !row ? (
-        <EmptyState icon={DollarSign} message={`No cost events for ${agentName} in this period.`} />
+        <EmptyState icon={DollarSign} message={currentLanguage() === "en" ? `No cost events for ${agentName} in this period.` : `${agentName} 在此期间没有费用记录。`} />
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
-            <MetricCard appearance="card" icon={ReceiptText} value={formatCents(row.costCents)} label="Spend" description={`${row.eventCount} ledger events`} />
-            <MetricCard appearance="card" icon={Coins} value={formatTokens(totalTokens)} label="Tokens" description={`in ${formatTokens(row.inputTokens + row.cachedInputTokens)} (${formatTokens(row.cachedInputTokens)} cached) · out ${formatTokens(row.outputTokens)}`} />
-            <MetricCard appearance="card" icon={PlayCircle} value={row.apiRunCount + row.subscriptionRunCount} label="Runs" description={`${row.apiRunCount} api · ${row.subscriptionRunCount} subscription`} />
+            <MetricCard appearance="card" icon={ReceiptText} value={formatCents(row.costCents)} label="Spend" description={currentLanguage() === "en" ? `${row.eventCount} ledger events` : `${row.eventCount} 条用量记录`} />
+            <MetricCard appearance="card" icon={Coins} value={formatTokens(totalTokens)} label="Tokens" description={currentLanguage() === "en" ? `in ${formatTokens(row.inputTokens + row.cachedInputTokens)} (${formatTokens(row.cachedInputTokens)} cached) · out ${formatTokens(row.outputTokens)}` : `输入 ${formatTokens(row.inputTokens + row.cachedInputTokens)}（缓存 ${formatTokens(row.cachedInputTokens)}） · 输出 ${formatTokens(row.outputTokens)}`} />
+            <MetricCard appearance="card" icon={PlayCircle} value={row.apiRunCount + row.subscriptionRunCount} label="Runs" description={currentLanguage() === "en" ? `${row.apiRunCount} api · ${row.subscriptionRunCount} subscription` : `接口 ${row.apiRunCount} · 订阅 ${row.subscriptionRunCount}`} />
           </div>
           <section className="space-y-3" aria-labelledby="agent-cost-models-heading">
             <h3 id="agent-cost-models-heading" className="text-sm font-medium text-foreground">By model</h3>
@@ -93,7 +94,7 @@ export function AgentCostsPanel({ agentId, agentName, companyId }: { agentId: st
                           <span className="font-mono">{model.model}</span>
                         </div>
                         <div className="truncate text-xs text-muted-foreground">
-                          {providerDisplayName(model.biller)} · {billingTypeDisplayName(model.billingType)}
+                          {providerDisplayName(model.biller)} · {uiText(billingTypeDisplayName(model.billingType))}
                         </div>
                       </div>
                       <div className="text-right tabular-nums">
@@ -104,7 +105,7 @@ export function AgentCostsPanel({ agentId, agentName, companyId }: { agentId: st
                           suffix={<span className="ml-1 font-normal text-muted-foreground">({share}%)</span>}
                         />
                         <div className="text-xs text-muted-foreground">
-                          {formatTokens(model.inputTokens + model.cachedInputTokens + model.outputTokens)} tok
+                          {formatTokens(model.inputTokens + model.cachedInputTokens + model.outputTokens)} {uiText("tokens")}
                         </div>
                       </div>
                     </li>

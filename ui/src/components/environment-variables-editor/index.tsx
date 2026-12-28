@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import {
   forwardRef,
   useCallback,
@@ -464,7 +465,7 @@ export const EnvironmentVariablesEditor = forwardRef<EnvironmentVariablesEditorH
   }, [recentlyUsedSecrets, rows]);
 
   const hasRows = rows.length > 0;
-  const hint = footerHint === undefined ? DEFAULT_HINT : footerHint;
+  const hint = footerHint === undefined ? uiText(DEFAULT_HINT) : footerHint;
   const committedRowsById = useMemo(
     () => new Map(committedRows.map((row) => [row.id, row])),
     [committedRows],
@@ -532,7 +533,7 @@ export const EnvironmentVariablesEditor = forwardRef<EnvironmentVariablesEditorH
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
         >
           <Plus className="size-3.5" />
-          {addLabel}
+          {uiText(addLabel)}
         </button>
 
         {quickBind.length > 0 && !disabled ? (

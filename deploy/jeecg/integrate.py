@@ -42,15 +42,39 @@ if args.frontend:
     locale.write_text(locale.read_text().replace('locale: LOCALE.EN_US,','locale: LOCALE.ZH_CN,'))
     login=args.frontend/'src/views/system/loginmini/MiniLogin.vue'
     text=login.read_text()
-    if 'class="zm-login-name"' not in text:
-        text=text.replace('<img :src="logoImg" alt="jeecg" />','<strong class="zm-login-name" style="font-size:28px;color:#155487">智脉</strong>')
-        text=text.replace('<img :src="adTextImg" />','<div style="font-size:42px;font-weight:650;color:white;text-align:center">组织管理</div><p style="font-size:20px;color:white;text-align:center">用户　·　部门　·　角色</p>')
-        text=re.sub(r"    username: 'admin',", "    username: '',", text)
-        text=re.sub(r"    password: '[^']*',", "    password: '',", text)
-        text=text.replace('class="aui-flex-box" :class="activeIndex === \'phoneLogin\'', 'v-if="false" class="aui-flex-box" :class="activeIndex === \'phoneLogin\'')
-        text=text.replace('<a-form @keyup.enter.native="loginHandleClick">','<a-form v-if="false" @keyup.enter.native="loginHandleClick">')
-        for method in ('codeHandleClick','registerHandleClick'):
-            text=text.replace('<a class="aui-linek-code aui-flex-box" @click="'+method+'"', '<a v-if="false" class="aui-linek-code aui-flex-box" @click="'+method+'"')
-        login.write_text(text)
+    # Keep JeecgBoot's own account login, department selection, captcha and recovery code.
+    # Only replace the entry markup. Accept both the vendor and previously branded copies.
+    start=text.index('<template>')
+    end=text.index("""    <div v-show="type === 'forgot'" """, start)
+    assert 'loginHandleClick' in text[end:] and 'handleChangeCheckCode' in text[end:]
+    text=text[:start]+(here/'OrganizationLogin.html').read_text()+text[end:]
+    text=re.sub(r"    username: 'admin',", "    username: '',", text)
+    text=re.sub(r"    password: '[^']*',", "    password: '',", text)
+    style='<style scoped src="./OrganizationLogin.css"></style>'
+    if style not in text:
+        text=text.rstrip()+'\n'+style+'\n'
+    copyfile(here/'OrganizationLogin.css',login.parent/'OrganizationLogin.css')
+    login.write_text(text)
     icon=here.parent.parent.parent/'nuphos/apps/desktop/build/icon.png'
     if icon.exists(): copyfile(icon,args.frontend/'public/logo.png')
+
+    # The short name is a storage namespace (for example zhimai_directory).
+    # Display a localized product name without changing that namespace.
+    logo=args.frontend/'src/components/Application/src/AppLogo.vue'
+    text=logo.read_text()
+    if '{{ shortTitle }}' in text:
+        text=text.replace("import { useGlobSetting } from '/@/hooks/setting';",
+                          "import { useLocale } from '/@/locales/useLocale';")
+        text=text.replace("const { title, shortTitle } = useGlobSetting();",
+                          "const { getLocale } = useLocale();")
+        text=text.replace('{{ shortTitle }}', """{{ getLocale === 'en' ? 'Zhimai' : '智脉组织管理' }}""")
+        text=text.replace('<img src="../../../assets/images/logo.png" />',
+                          '<img src="/logo.png" alt="" />')
+        assert 'const { getLocale }' in text
+        logo.write_text(text)
+    text=header.read_text()
+    if 'const { title } = useGlobSetting();' in text:
+        text=text.replace('const { title } = useGlobSetting();',
+                          """const { getLocale } = useLocale();
+      const title = computed(() => getLocale.value === 'en' ? 'Zhimai' : '智脉组织管理');""")
+        header.write_text(text)

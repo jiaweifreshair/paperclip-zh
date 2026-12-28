@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { preferredLoginEnvironmentId, environmentLoginRequiresAgent, environmentSupportsLoginPty } from "@paperclipai/shared";
 import {
   normalizeSubmittedBrowserCode,
@@ -1822,7 +1823,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
             : <div className="px-4 py-2 text-xs font-medium text-muted-foreground">Secret access</div>
           }
           <div data-agent-tile={panels ? "" : undefined} className={cn(cards ? cardBody : "space-y-3 px-4 pb-3")}>
-            <p className="text-xs text-muted-foreground">{help.secretAccess}</p>
+            <p className="text-xs text-muted-foreground">{uiText(help.secretAccess)}</p>
             <AgentSecretAccessEditor
               config={effectiveSecretsAdapterConfig}
               secrets={availableSecrets}
@@ -4491,7 +4492,7 @@ export function AdapterTypeDropdown({
   return <SelectPopover aria-label="Harness" value={value} onValueChange={onChange}
     displayValue={<span className="inline-flex min-w-0 items-center gap-1.5">
       <span aria-hidden="true" className="inline-flex shrink-0"><AdapterMark type={value} className="size-4" /></span>
-      <span className="truncate">{adapterLabels[value] ?? getAdapterLabel(value)}</span>
+      <span className="truncate">{uiText(adapterLabels[value] ?? getAdapterLabel(value))}</span>
       {selectedDisplay.experimental && <ExperimentalBadge />}
     </span>}
     options={adapterList.map(item => ({ value: item.value,
@@ -4660,7 +4661,7 @@ export function ModelDropdown({
           }}
         >
           <option value="" disabled={!allowDefault}>
-            {allowDefault ? (defaultLabel ?? "Default") : loadingModels ? "Loading models…" : required ? "Select model (required)" : "Select model"}
+            {allowDefault ? (defaultLabel ?? uiText("Default")) : loadingModels ? "Loading models…" : required ? "Select model (required)" : "Select model"}
           </option>
           {extraModels.map(id => <option key={id} value={id}>{models.find(model => model.id === id)?.label ?? id}</option>)}
           {groupedModels.map(({ provider, heading, entries }) => groupByProvider || heading ? (
@@ -4688,7 +4689,7 @@ export function ModelDropdown({
     <Field label="Model" hint={help.model}>
       <SelectPopover aria-label="Model" value={value}
         displayValue={<span className={cn("truncate", !value && "text-muted-foreground")}>
-          {selected?.label ?? (value || (allowDefault ? (defaultLabel ?? "Default") : required ? "Select model (required)" : "Select model"))}
+          {selected?.label ?? (value || (allowDefault ? (defaultLabel ?? uiText("Default")) : required ? "Select model (required)" : "Select model"))}
         </span>}
         open={open}
         onOpenChange={(nextOpen) => {

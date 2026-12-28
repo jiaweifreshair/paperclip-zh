@@ -819,7 +819,7 @@ export function Inbox() {
         throw err;
       }
     },
-    enabled: !!selectedCompanyId,
+    enabled: !!selectedCompanyId && import.meta.env.MODE !== "organization",
   });
   const {
     data: joinRequests = [],

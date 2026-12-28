@@ -36,6 +36,18 @@ describe("workbench language", () => {
     expect(uiText("constructor")).toBe("constructor");
   });
 
+  it("localizes runtime controls in both directions without rewriting user values", () => {
+    browser("zh-CN");
+    initializeLanguage();
+    expect(uiText("Check that your runtime and model can respond.")).toBe("检查运行环境和模型能否正常响应。");
+    expect(uiText("任务执行配置")).toBe("任务执行配置");
+    browser("en");
+    initializeLanguage();
+    expect(uiText("任务执行配置")).toBe("Task execution");
+    expect(uiText("已独立配置")).toBe("Custom configuration");
+    expect(uiText("运营总助")).toBe("运营总助");
+  });
+
   it("restores a choice and can switch both ways", () => {
     const page = browser("en");
     expect(initializeLanguage()).toBe("en");

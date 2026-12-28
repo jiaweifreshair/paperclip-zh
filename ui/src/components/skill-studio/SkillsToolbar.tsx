@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { ToolbarSearch } from "@/components/ToolbarSearch";
 import type { ReactNode } from "react";
 import { ChevronDown, Compass, FolderSearch, Globe, Pencil, Plus, RefreshCw } from "lucide-react";
@@ -56,7 +57,7 @@ export function SkillsToolbar({ viewTitle, viewDescription, searchLabel, search,
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm">
             <span className="text-muted-foreground">Sort</span>
-            <span>{DISCOVERY_SORT_LABELS[sort]}</span>
+            <span>{uiText(DISCOVERY_SORT_LABELS[sort])}</span>
             <ChevronDown className="ml-1 h-3.5 w-3.5" />
           </Button>
         </DropdownMenuTrigger>
@@ -64,7 +65,7 @@ export function SkillsToolbar({ viewTitle, viewDescription, searchLabel, search,
           <DropdownMenuRadioGroup value={sort} onValueChange={(value) => onSortChange(value as DiscoverySort)}>
             {DISCOVERY_SORTS.map((option) => (
               <DropdownMenuRadioItem key={option} value={option}>
-                {DISCOVERY_SORT_LABELS[option]}
+                {uiText(DISCOVERY_SORT_LABELS[option])}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>

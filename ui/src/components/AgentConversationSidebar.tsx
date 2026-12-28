@@ -1,3 +1,4 @@
+import { uiText, currentLanguage } from "@/i18n/workbench";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronsUpDown, PanelLeftOpen, Plus, Search, Users, X } from "lucide-react";
 import { SortablePinnedList, SortablePinnedRow } from "./PinnedNavigationList";
@@ -150,7 +151,7 @@ export function AgentConversationSidebar({ agents, compact = false, mobileSwitch
       </div>
     </div>
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3 scrollbar-auto-hide">
-      <span role="status" className="sr-only">{loading ? "Loading agents" : `${visible.length} ${visible.length === 1 ? "agent" : "agents"}`}</span>
+      <span role="status" className="sr-only">{loading ? "Loading agents" : currentLanguage() === "en" ? `${visible.length} ${visible.length === 1 ? "agent" : "agents"}` : `${visible.length} 个神经元`}</span>
       {historyLoading && <p role="status" className="px-2 text-xs text-muted-foreground">Loading chat history…</p>}
       {historyError && <div role="alert" className="flex flex-col items-start gap-2 px-2 py-3">
         <p className="text-xs text-muted-foreground">Some chat history couldn’t load.</p>
@@ -170,7 +171,7 @@ export function AgentConversationSidebar({ agents, compact = false, mobileSwitch
           const routeRef = encodeURIComponent(agent.status === "terminated" ? agent.id : agentRouteRef(agent));
           const content = <><div className={cn("agent-contact-row relative flex min-w-0 items-center gap-3 rounded-md px-2.5 py-3 text-left transition-colors", renderAgentAction && hasUnread && "pr-12", canReorder && "pr-20", activeId === agent.id ? "bg-accent text-accent-foreground" : "group-hover/agent-pin:bg-accent/60 group-focus-within/agent-pin:bg-accent/60")}>
           <Link to={`/chats/${routeRef}`}
-            aria-label={`Open chat with ${agent.name}`}
+            aria-label={currentLanguage() === "en" ? `Open chat with ${agent.name}` : `与${agent.name}对话`}
             aria-current={activeId === agent.id ? "page" : undefined}
             title={`${agent.name}${agent.title ? ` · ${agent.title}` : ""}`}
             onClick={event => { if (onSelect) { event.preventDefault(); onSelect(agent); } }}
@@ -179,7 +180,7 @@ export function AgentConversationSidebar({ agents, compact = false, mobileSwitch
           </Link>
           <span className="agent-pin-text pointer-events-none relative flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="truncate text-sm font-medium">{agent.name}</span>
-            <span className="truncate text-xs text-muted-foreground">{agent.status === "terminated" ? "Terminated" : agent.title ?? agent.role}</span>
+            <span className="truncate text-xs text-muted-foreground">{agent.status === "terminated" ? "Terminated" : agent.title ?? uiText(agent.role)}</span>
           </span>
           {unreadCount > 0 ? <Badge variant="ghost" aria-label={`${unreadCount} unread ${unreadCount === 1 ? "message" : "messages"} from ${agent.name}`} className="shrink-0 bg-primary font-mono tabular-nums text-primary-foreground">{unreadCount}</Badge>
             : unreadIds.has(agent.id) && <span role="img" aria-label={`Unread messages from ${agent.name}`} className="size-2 shrink-0 rounded-full bg-primary" />}

@@ -1,8 +1,9 @@
+import { uiText, currentLanguage } from "@/i18n/workbench";
 import { useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 export const phase = {
   queued: "待执行",
-  running: "Agent 执行中",
+  running: "神经元执行中",
   rehearsed: "演练已验收",
   review: "待复核",
   decision: "待决策",
@@ -33,7 +34,7 @@ export function NewTask({ s, r, save, busy }) {
   const keys = ["reviewers", "deciders", "partners"].filter(
     (k) => r.policy?.[k].length > 1,
   );
-  const before = s.runner === "statistics";
+  const before = r.needsSales ?? (s.runner === "statistics");
   return (
     <form
       onSubmit={(e) => {
@@ -69,12 +70,12 @@ export function NewTask({ s, r, save, busy }) {
         />
       </label>
       {before && (
-        <small>当前使用本机销量计算工具，请写明“上期”和“本期”的件数。</small>
+        <small>本次协同需要核对销量，请写明“上期”和“本期”的件数。</small>
       )}
       {keys.map((k) => (
         <div className="row assign" key={k}>
           <span>
-            {{ reviewers: "复核人", deciders: "决策人", partners: "协作人" }[k]}
+            {uiText({ reviewers: "复核人", deciders: "决策人", partners: "协作人" }[k])}
           </span>
           {r.policy[k].map((id) => {
             const a = selection[k] || r.policy[k];
@@ -128,7 +129,7 @@ function Actions({ task, s, act, busy }) {
   return (
     <div className="actions">
       {task.actions.includes("recheck") && (
-        <small>复验沿用本单的 Agent 交付，保留上一轮记录，不会重复派单。</small>
+        <small>复验沿用本单的神经元交付，保留上一轮记录，不会重复派单。</small>
       )}
       {(task.actions.some((a) => a !== "run") || canPass) && (
         <input
@@ -160,7 +161,7 @@ function Actions({ task, s, act, busy }) {
               ? "确认演练验收"
               : a === "run" && task.round > 1
                 ? "按意见重做"
-                : actionLabel[a]}
+                : uiText(actionLabel[a])}
           </button>
         ))}
         {canPass && (
@@ -243,12 +244,11 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
               >
                 <div className="row spread">
                   <b>{a.name}</b>
-                  <span className={"badge " + a.phase}>{phase[a.phase]}</span>
+                  <span className={"badge " + a.phase}>{uiText(phase[a.phase])}</span>
                 </div>
                 <p>{a.title}</p>
                 <small>
-                  {a.issue ? a.issue + " · " : ""}#{number(a)}　·　第 {a.round}{" "}
-                  轮
+                  {a.issue ? a.issue + " · " : ""}#{number(a)}　·　{currentLanguage() === "en" ? "Round " + a.round : "第 " + a.round + " 轮"}
                 </small>
               </button>
             ))}
@@ -256,17 +256,16 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
           <div className="panel detail">
             <div className="row spread">
               <div className="row">
-                <span className={"badge " + t.phase}>{phase[t.phase]}</span>
+                <span className={"badge " + t.phase}>{uiText(phase[t.phase])}</span>
                 <small>
-                  {t.issue ? t.issue + " · " : ""}#{number(t)}　·　第 {t.round}{" "}
-                  轮
+                  {t.issue ? t.issue + " · " : ""}#{number(t)}　·　{currentLanguage() === "en" ? "Round " + t.round : "第 " + t.round + " 轮"}
                 </small>
               </div>
               <small>
                 {t.needsTransfer
                   ? "需重新移交"
                   : people
-                    ? "等待 " + people
+                    ? uiText("等待") + " " + people
                     : t.name}
               </small>
             </div>
@@ -310,10 +309,17 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
                   <div>
                     <div className="row">
                       <b>{a.actor}</b>
-                      <span>{a.label}</span>
+                      <span>{uiText(a.label)}</span>
                       <small>{when(a.at)}</small>
                     </div>
                     <p>{a.note}</p>
+                    {a.receipt && (
+                      <small>
+                        {[uiText(a.receipt.toolName), a.receipt.model, a.receipt.outputTokens != null ?
+                          `${uiText("输入")} ${a.receipt.inputTokens} / ${uiText("输出")} ${a.receipt.outputTokens} ${uiText("词元")}` : null,
+                          uiText("配置") + " " + a.receipt.version].filter(Boolean).join(" · ")}
+                      </small>
+                    )}
                   </div>
                 </div>
               ))}

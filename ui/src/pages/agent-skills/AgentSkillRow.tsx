@@ -1,3 +1,5 @@
+import { bundledSkill } from "@/i18n/bundled-skills";
+import { uiText } from "@/i18n/workbench";
 import type { ReactNode } from "react";
 import { Lock, type LucideIcon } from "lucide-react";
 import { Link } from "@/lib/router";
@@ -66,6 +68,7 @@ export function AgentSkillRow({
   accessory,
 }: AgentSkillRowProps) {
   const readOnly = variant === "readonly";
+  const localized = bundledSkill(data.name, data.sourceMeta?.label);
   const SourceIcon = data.sourceMeta?.icon;
 
   const leading = (
@@ -73,7 +76,7 @@ export function AgentSkillRow({
       <SkillCardIcon card={data.icon} size={32} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="truncate text-sm font-medium text-foreground">{data.name}</span>
+          <span className="truncate text-sm font-medium text-foreground">{localized?.[0] ?? data.name}</span>
           {badge ? <span className="shrink-0">{badge}</span> : null}
           {data.chip ? (
             <span className="hidden shrink-0 items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-(length:--text-nano) capitalize text-muted-foreground sm:inline-flex">
@@ -82,12 +85,12 @@ export function AgentSkillRow({
           ) : null}
         </div>
         {data.summary ? (
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">{data.summary}</p>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">{localized?.[1] ?? data.summary}</p>
         ) : null}
         {data.sourceMeta && SourceIcon ? (
           <p className="mt-0.5 flex min-w-0 items-center gap-1 text-(length:--text-nano) text-muted-foreground/80">
             <SourceIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{data.sourceMeta.label}</span>
+            <span className="truncate">{uiText(data.sourceMeta.label)}</span>
           </p>
         ) : null}
         {readOnly && data.originLabel ? (
@@ -128,7 +131,7 @@ export function AgentSkillRow({
           checked={checked}
           disabled={disabled}
           onCheckedChange={(next) => onCheckedChange?.(next)}
-          aria-label={`${checked ? "Disable" : "Enable"} ${data.name}`}
+          aria-label={`${uiText(checked ? "Disable" : "Enable")} ${localized?.[0] ?? data.name}`}
         />
       );
       if (disabled && disabledReason) {

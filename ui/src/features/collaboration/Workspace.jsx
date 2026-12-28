@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { Center, tabs, historyTab, pendingCount } from "./agency/Center";
 import { AgencyEdit } from "./agency/Edit";
 import { useState, useEffect, useRef } from "react";
@@ -64,7 +65,7 @@ export function Workspace({
     timer = useRef();
   const notify = (text, error = false) => {
     clearTimeout(timer.current);
-    toast({ text, error });
+    toast({ text: uiText(text), error });
     timer.current = setTimeout(() => toast(null), 3600);
   };
   const reset = () => {
@@ -79,7 +80,7 @@ export function Workspace({
       (e.status === 403 && admin && e.message.includes("协同管理员"))
     )
       reset();
-    setError(e.message);
+    setError(uiText(e.message));
     notify(e.message, true);
   };
   const refresh = async () => {
@@ -215,7 +216,7 @@ export function Workspace({
                     }}
                   >
                     <Icon />
-                    {title}
+                    {uiText(title)}
                     {key === "inbox" && pendingCount(s.agency.tasks) > 0 && (
                       <i>{pendingCount(s.agency.tasks)}</i>
                     )}
@@ -249,7 +250,7 @@ export function Workspace({
                 <b>{s.organization}</b>　{s.me.name}
                 　·　模拟业务数据，演练验收与所有者签收分开记录。
                 <a href="http://127.0.0.1:46376/">
-                  {admin ? " 组织管理" : " 组织账号"} ↗
+                  {admin ? "组织管理" : "组织账号"} ↗
                 </a>
               </div>
             )}
@@ -286,7 +287,7 @@ export function Workspace({
                       {modal.start
                         ? "发起任务"
                         : modal.r
-                          ? "配置协同 · " + modal.r.name
+                          ? uiText("配置协同") + " · " + modal.r.name
                           : "新建神经节"}
                     </h2>
                     <button onClick={() => open(null)} aria-label="关闭">

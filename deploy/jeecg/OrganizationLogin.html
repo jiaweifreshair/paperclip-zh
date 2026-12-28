@@ -1,0 +1,71 @@
+<template>
+  <div :class="prefixCls">
+    <main v-show="type === 'login'" class="zm-signin">
+      <section class="zm-front">
+        <div class="zm-brand">
+          <svg aria-hidden="true" width="36" height="36" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="3">
+            <path d="M7 12v7q0 8 13 11 13-3 13-11v-7M20 10v20M7 13l13 7 13-7"/>
+            <circle v-for="[x,y] in [[7,10],[20,7],[33,10],[20,32]]" :key="y+x" :cx="x" :cy="y" r="4" fill="currentColor" stroke="none"/>
+          </svg>
+          {{ localeStore.getLocale === 'en' ? 'Zhimai' : '智脉' }}
+        </div>
+        <div class="zm-caption">
+          <h1>{{ localeStore.getLocale === 'en' ? 'People and agents' : '组织与智能协同' }}</h1>
+          <p>{{ localeStore.getLocale === 'en' ? 'Manage teams and coordinate people and agents.' : '管理成员和部门，安排人与智能体的分工。' }}</p>
+        </div>
+        <svg class="zm-weave" viewBox="0 0 720 492" fill="none" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <linearGradient id="zm-silk" x1="0%" x2="100%">
+              <stop stop-color="#61bfae"/><stop offset=".48" stop-color="#e4f6d7"/><stop offset="1" stop-color="#6fbcaa"/>
+            </linearGradient>
+          </defs>
+          <g stroke="url(#zm-silk)" stroke-width=".85">
+            <path v-for="n in 60" :key="'a'+n" opacity=".48"
+              :d="'M-20 '+(224+2.65*n)+' C159 '+(256-4*n)+' 228 '+(70+5.4*n)+' 375 212 S600 '+(448-6*n)+' 749 '+(126+2*n)" />
+            <path v-for="n in 42" :key="'b'+n" opacity=".33"
+              :d="'M-8 '+(92+4*n)+' C160 '+(134+6*n)+' 170 '+(466-6*n)+' 375 212 S600 '+(148-4*n)+' 741 '+(255-3*n)" />
+          </g>
+          <g stroke="#ebc993" stroke-width="1.6">
+            <path d="M-5 293 Q89 95 191 148 T375 212 Q558 342 734 56"/>
+            <path d="M191 148 Q262 194 277 320 T565 131" opacity=".65"/>
+            <path d="M375 212 Q448 41 565 131 T725 204" />
+          </g>
+          <g v-for="[x,y,r] in [[191,148,6],[375,212,10],[277,320,5],[565,131,7]]" :key="x" :transform="'translate('+x+' '+y+')'">
+            <circle :r="r*3.6" stroke="#eed09e" opacity=".4"/>
+            <circle :r="r*1.8" fill="#0d443e" stroke="#eed09e"/>
+            <circle :r="r" fill="#ffe0a7"/>
+          </g>
+        </svg>
+      </section>
+      <section class="zm-entry">
+        <div class="zm-language" v-if="showLocale"><AppLocalePicker :showText="true" /></div>
+        <div class="zm-fields">
+          <h2>{{ localeStore.getLocale === 'en' ? 'Sign in to Zhimai' : '登录智脉' }}</h2>
+          <p>{{ localeStore.getLocale === 'en' ? 'Use your organization account' : '请使用你的组织账号' }}</p>
+          <a-form ref="loginRef" :model="formData" @finish="!loginLoading && loginHandleClick()">
+            <label for="zm-username">{{ localeStore.getLocale === 'en' ? 'Account' : '账号' }}</label>
+            <a-input id="zm-username" class="fix-auto-fill" autocomplete="username" :placeholder="localeStore.getLocale === 'en' ? 'Enter your account' : '请输入账号'" v-model:value="formData.username" />
+            <label for="zm-password">{{ localeStore.getLocale === 'en' ? 'Password' : '密码' }}</label>
+            <a-input-password id="zm-password" class="fix-auto-fill" autocomplete="current-password" :placeholder="localeStore.getLocale === 'en' ? 'Enter your password' : '请输入密码'" v-model:value="formData.password" />
+            <label for="zm-code">{{ localeStore.getLocale === 'en' ? 'Verification code' : '验证码' }}</label>
+            <div class="zm-code">
+              <a-input id="zm-code" class="fix-auto-fill" autocomplete="off" :placeholder="localeStore.getLocale === 'en' ? 'Enter the code' : '输入图中字符'" v-model:value="formData.inputCode" />
+              <button type="button" :aria-label="localeStore.getLocale === 'en' ? 'Refresh the code' : '更换验证码'" :title="localeStore.getLocale === 'en' ? 'Refresh the code' : '更换验证码'" @click="handleChangeCheckCode">
+                <img :src="randCodeData.requestCodeSuccess ? randCodeData.randCodeImage : codeImg" :alt="localeStore.getLocale === 'en' ? 'Verification code' : '验证码'" />
+              </button>
+            </div>
+            <template v-if="showDepart">
+              <label for="zm-department">{{ localeStore.getLocale === 'en' ? 'Department' : '部门' }}</label>
+              <a-select id="zm-department" allow-clear v-model:value="formData.loginOrgCode" :placeholder="localeStore.getLocale === 'en' ? 'Select a department' : '请选择部门'">
+                <a-select-option v-for="d in departList" :key="d.orgCode" :value="d.orgCode">{{ getShortDeptName(d.label) }}</a-select-option>
+              </a-select>
+            </template>
+            <div class="zm-options">
+              <a-checkbox v-model:checked="rememberMe">{{ localeStore.getLocale === 'en' ? 'Remember account' : '记住账号' }}</a-checkbox>
+              <button type="button" @click="forgetHandelClick">{{ localeStore.getLocale === 'en' ? 'Forgot password?' : '忘记密码？' }}</button>
+            </div>
+            <a-button class="aui-link-login" :loading="loginLoading" type="primary" html-type="submit">{{ localeStore.getLocale === 'en' ? 'Sign in' : '登录' }}</a-button>
+          </a-form>
+        </div>
+      </section>
+    </main>

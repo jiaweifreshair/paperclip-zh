@@ -1,3 +1,5 @@
+import { bundledSkill } from "@/i18n/bundled-skills";
+import { uiText } from "@/i18n/workbench";
 import { SkillsNavigationTabs } from "@/components/skill-studio/SkillsNavigationTabs";
 import { SkillsToolbar, type DiscoverySort } from "@/components/skill-studio/SkillsToolbar";
 import { SkillBinaryFile } from "../components/SkillBinaryFile";
@@ -872,9 +874,9 @@ function SkillCard({
         ) : null}
         <SkillCardIcon card={card} />
         <div className="min-w-0 flex-1">
-          <div className="truncate font-mono text-sm font-medium text-foreground">{card.name}</div>
+          <div className="truncate font-mono text-sm font-medium text-foreground">{bundledSkill(card.slug, card.sourceLabel)?.[0] ?? card.name}</div>
           <div className="truncate text-xs text-muted-foreground">
-            by {card.author}{card.version ? ` · ${card.version}` : ""}
+            by {card.author === "Paperclip bundled" ? uiText(card.author) : card.author}{card.version ? ` · ${card.version}` : ""}
           </div>
           {badgeFolder !== undefined ? (
             <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -926,7 +928,7 @@ function SkillCard({
 
       {/* Always reserve two lines so cards line up even without a description. */}
       <p className="mt-2 line-clamp-2 min-h-8 text-xs text-muted-foreground">
-        {resolveSkillSummaryText({
+        {bundledSkill(card.slug, card.sourceLabel)?.[1] ?? resolveSkillSummaryText({
           tagline: card.tagline,
           description: card.description,
           key: card.key,
@@ -1242,7 +1244,7 @@ export function DiscoveryGrid({
         {/* Search + sort + actions */}
         <SkillsToolbar
           navigation={navigation}
-          viewTitle={viewTitle} viewDescription={viewDescription} searchLabel={searchLabel}
+          viewTitle={uiText(viewTitle)} viewDescription={uiText(viewDescription)} searchLabel={uiText(searchLabel)}
           search={search} onSearchChange={onSearchChange} sort={sort} onSortChange={onSortChange}
           availableSources={availableSources} sourceBadgeFilter={sourceBadgeFilter} setSourceBadgeFilter={setSourceBadgeFilter}
           onScan={onScan} scanPending={scanPending} onCreate={onCreate} onBrowseDiscover={onBrowseDiscover}

@@ -1,3 +1,5 @@
+import { uiText, currentLanguage } from "@/i18n/workbench";
+import { managedAgentLabels } from "@/features/collaboration/agentLabels";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -97,13 +99,21 @@ function useAgentContextualNavigation({
           })),
         });
       }
+      const managed = import.meta.env.MODE === "organization";
+      const items = [...section.items];
+      if (managed && section.label === "Agent") {
+        items.splice(3, 0, ...(["skills", "tools", "channels", "revisions", "api-keys"] as const)
+          .map(value => ({ value, label: managedAgentLabels[value] })));
+      }
       result.push({
-        key: section.label,
-        items: section.items.map((item) => ({
-          key: item.value,
-          to: agentDetailHref(agentRef, item.value),
-          label: labels?.[item.value] ?? item.label,
-          icon: localIcons[item.value],
+        key: managed ? uiText(section.label === "Agent" ? "神经元设置" : "运行与审计") : section.label,
+        items: items.map(({ value, label }) => ({
+          key: value,
+          to: agentDetailHref(agentRef, value),
+          label: managed && value in managedAgentLabels
+            ? uiText(managedAgentLabels[value as keyof typeof managedAgentLabels])
+            : labels?.[value] ?? label,
+          icon: localIcons[value],
         })),
       });
     }
@@ -125,7 +135,7 @@ export function AgentContextualSidebar(props: AgentContextualNavigationProps) {
       className="border-r border-border bg-background"
     >
       <nav
-        aria-label={`${resolvedName} navigation`}
+        aria-label={currentLanguage() === "en" ? `${resolvedName} navigation` : `${resolvedName} 导航`}
         data-slot="contextual-sidebar-nav"
         className={contextualSidebarStyles.nav}
       >
@@ -157,7 +167,7 @@ export function AgentContextualMobileNav(props: AgentContextualNavigationProps) 
   return (
     <MobileContextualNav
       surface="agent"
-      ariaLabel={`${resolvedName} navigation`}
+      ariaLabel={currentLanguage() === "en" ? `${resolvedName} navigation` : `${resolvedName} 导航`}
       groups={groups}
     />
   );

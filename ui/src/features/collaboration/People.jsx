@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { useState } from "react";
 import { Network, Plus, Settings2, Search } from "lucide-react";
 import { IP, roleNames, modes } from "./Resources";
@@ -5,7 +6,7 @@ import { IP, roleNames, modes } from "./Resources";
 function duties(r, id) {
   return Object.keys(roleNames)
     .filter((k) => r.policy?.[k]?.includes(id))
-    .map((k) => roleNames[k]);
+    .map((k) => uiText(roleNames[k]));
 }
 export function People({ s, onEdit }) {
   const [filter, search] = useState("");
@@ -15,7 +16,7 @@ export function People({ s, onEdit }) {
     s.departments
       .filter((d) => p.departments.includes(d.id))
       .map((d) => d.name)
-      .join(" / ") || "未分配部门";
+      .join(" / ") || uiText("未分配部门");
   const people = s.people.filter((p) =>
     (p.name + " " + dept(p))
       .toLowerCase()
@@ -123,7 +124,7 @@ export function People({ s, onEdit }) {
                   <strong>{r.name}</strong>
                   <small>
                     {r.version ? "神经节" : "神经元"} ·{" "}
-                    {r.active ? modes[r.mode] : "已暂停"}
+                    {r.active ? uiText(modes[r.mode]) : "已暂停"}
                   </small>
                 </div>
               </div>

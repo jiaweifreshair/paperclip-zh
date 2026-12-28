@@ -1,3 +1,4 @@
+import { uiText, currentLanguage } from "@/i18n/workbench";
 import { CompanyAssignments } from "../features/collaboration/CompanyAssignments";
 import { managed, ManagedCollaboration, rehearsalBoard } from "../features/collaboration/ManagedBoard";
 import { useEffect, useMemo, useState } from "react";
@@ -977,7 +978,11 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
             智脉业务流程
           </h1>
           <p className="mt-1.5 text-sm tabular-nums text-muted-foreground">
-            {ganglions.length} 个神经节 · {blueprints.length} 条流程蓝图 · {cases.length} 份案卷（{pendingCount} 份待处理） · {governance?.identities.length ?? 0} 个 AI神经元
+            {currentLanguage() === "en" ? (
+              <>{ganglions.length} {ganglions.length === 1 ? "team" : "teams"} · {blueprints.length} {blueprints.length === 1 ? "blueprint" : "blueprints"} · {cases.length} {cases.length === 1 ? "case" : "cases"} ({pendingCount} pending) · {governance?.identities.length ?? 0} agents</>
+            ) : (
+              <>{ganglions.length} 个神经节 · {blueprints.length} 条流程蓝图 · {cases.length} 份案卷（{pendingCount} 份待处理） · {governance?.identities.length ?? 0} 个神经元</>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -1011,9 +1016,9 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
       <nav className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3.5" aria-label="业务流程视图切换">
         <div className="inline-flex flex-wrap items-center gap-1 rounded-full bg-muted/45 p-1">
           {([
-            ["cases", `业务案卷 ${cases.length}`, Workflow],
+            ["cases", `${uiText("业务案卷")} ${cases.length}`, Workflow],
             ["ganglions", "神经节", ZhimaiGanglion],
-            ["definitions", `流程蓝图 ${blueprints.length}`, GitPullRequest],
+            ["definitions", `${uiText("流程蓝图")} ${blueprints.length}`, GitPullRequest],
             ["sources", "资料管理", FolderOpen],
             ["collaboration", "人机协同", UsersRound],
             ["governance", "岗位治理", ZhimaiColleague],
@@ -1036,7 +1041,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                   />
                 )}
                 <Icon className="size-3.5" />
-                {label}
+                {uiText(label)}
               </button>
             );
           })}
@@ -1440,7 +1445,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
                 <div>
                   <h2 className="flex items-center gap-2 text-base font-semibold">
                     <ZhimaiColleague className="size-8 shrink-0" />
-                    岗位治理 · {governance?.identities.length ?? 0} 个 AI神经元
+                    岗位治理 · {governance?.identities.length ?? 0} 个神经元
                   </h2>
                   <p className="mt-1 text-xs text-muted-foreground">
                     这里管理 AI 神经元的值守状态。人员分工请到“人机协同”设置。

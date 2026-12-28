@@ -1,3 +1,4 @@
+import { currentLanguage } from "@/i18n/workbench";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "@/lib/router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -448,7 +449,7 @@ export function AgentActionButtons({
         {children}
         <Popover open={moreOpen} onOpenChange={setMoreOpen}>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label={`Open actions for ${agent.name}`}>
+            <Button variant="ghost" size="icon" aria-label={currentLanguage() === "en" ? `Open actions for ${agent.name}` : `${agent.name} 的操作`}>
               <MoreHorizontal className="size-4" />
             </Button>
           </PopoverTrigger>
@@ -548,7 +549,7 @@ export function AgentActionButtons({
             )}
           </PopoverContent>
         </Popover>
-        {showChat && <Button variant="outline" size={size} aria-label={`Chat with ${agent.name}`} title="Chat with this agent"
+        {showChat && <Button variant="outline" size={size} aria-label={currentLanguage() === "en" ? `Chat with ${agent.name}` : `与${agent.name}对话`} title="Chat with this agent"
           disabled={disabled} onClick={() => { if (!onBeforeNavigate || onBeforeNavigate()) navigate(`/chats/${canonicalAgentRef}`); }}>
           <MessagesSquare className="size-4" />
           Chat
@@ -657,7 +658,7 @@ export function AgentActionButtons({
       {children}
       <Popover open={moreOpen} onOpenChange={setMoreOpen}>
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon-xs" aria-label={`Open actions for ${agent.name}`}>
+          <Button variant="ghost" size="icon-xs" aria-label={currentLanguage() === "en" ? `Open actions for ${agent.name}` : `${agent.name} 的操作`}>
             <MoreHorizontal className="h-4 w-4" />
           </Button>
         </PopoverTrigger>

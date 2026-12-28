@@ -1,7 +1,7 @@
 // Build-time only. ESTree offsets point at literals in the original TSX.
 // Never inspect rendered nodes, variables, API responses or user-written text.
 const attributes = new Set([
-  "label", "aria-label", "placeholder", "title", "subtitle", "tooltip", "badgeLabel",
+  "description", "message", "assignLabel", "label", "aria-label", "placeholder", "title", "subtitle", "tooltip", "badgeLabel",
   "emptyMessage", "emptyTitle", "emptyDescription", "confirmLabel", "cancelLabel",
   "primaryLabel", "secondaryLabel", "ariaLabel", "surfaceLabel", "actionLabel", "submitLabel", "searchPlaceholder", "loadingLabel", "buttonLabel",
 ]);
@@ -9,6 +9,7 @@ const excludedTags = new Set(["pre", "code", "kbd", "script", "style", "textarea
 const helper = "__paperclipUiText";
 
 export function isUiFile(file) {
+  if (/^features\/collaboration\/\w+\.[jt]sx$/.test(file)) return true;
   if (file === "lib/task-views.ts" || file === "lib/task-list-views.ts") return true;
   return /^(?:App|(?:components|pages)\/.+)\.tsx$/.test(file)
     && !/(?:^|\/)(?:__[^/]+__|fixtures|examples|dev|stories|labs?)\/|\.(?:test|spec|stories)\.|(?:Sandbox|Lab)(?:\.|\/)/.test(file);
@@ -57,7 +58,8 @@ export function visitCopy(program, source, report, file = "") {
       }
       return;
     }
-    if (node.type === "JSXAttribute" && attributes.has(node.name.name)) {
+    if (node.type === "JSXAttribute" && (attributes.has(node.name.name) ||
+        (node.name.name === "action" && parent?.name?.name === "EmptyState"))) {
       if (node.value?.type === "JSXExpressionContainer") expression(node.value.expression);
       else literal(node.value, true);
     }

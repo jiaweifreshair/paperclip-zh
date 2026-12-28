@@ -1,5 +1,5 @@
 import { useSeatActivity } from "../context/ZhimaiSeats";
-import { uiText } from "../i18n/workbench";
+import { uiText, currentLanguage } from "../i18n/workbench";
 import { PrimaryAgentIndicator } from "@/components/primary-agent/PrimaryAgentPresentation";
 import { AgentBulkRoster } from "@/components/agents/AgentBulkRoster";
 import { AgentRosterFilters, useAgentRosterFilters } from "@/components/agents/AgentRosterFilters";
@@ -329,7 +329,7 @@ export function Agents({ initialView = "list" }: { initialView?: AgentsView } = 
     return map;
   }, [agents, environmentsById, environmentCapabilities, instanceSettings?.defaultEnvironmentId]);
 
-  const rosterLabel = seatActivity.size > 0 ? "AI神经元" : "Agents";
+  const rosterLabel = uiText("Agents");
   useEffect(() => {
     setBreadcrumbs([{ label: rosterLabel }]);
   }, [rosterLabel, setBreadcrumbs]);
@@ -484,7 +484,7 @@ export function Agents({ initialView = "list" }: { initialView?: AgentsView } = 
                   <button
                     type="button"
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover/agent-row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
-                    aria-label={`Chat with ${agent.name}`}
+                    aria-label={currentLanguage() === "en" ? `Chat with ${agent.name}` : `与${agent.name}对话`}
                     onClick={() => navigate(`/chats/${agentRouteRef(agent)}`)}
                   >
                     <MessagesSquare className="size-3.5" aria-hidden />

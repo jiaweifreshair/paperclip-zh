@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { companyProjectsQuery } from "@/lib/company-projects-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -483,7 +484,7 @@ export function Search() {
         value,
         label: (
           <span className="flex items-center">
-            {SCOPE_LABELS[value as CompanySearchScope]}
+            {uiText(SCOPE_LABELS[value as CompanySearchScope])}
             {dashOut ? (
               <span className="ml-1.5 text-(length:--text-nano) text-muted-foreground">—</span>
             ) : count !== null ? (
@@ -616,7 +617,7 @@ export function Search() {
                   className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 hover:bg-accent/60"
                 >
                   <span className="font-mono text-(length:--text-micro)">{suggestion.token}</span>
-                  <span className="hidden text-(length:--text-micro) sm:inline">{suggestion.description}</span>
+                  <span className="hidden text-(length:--text-micro) sm:inline">{uiText(suggestion.description)}</span>
                 </button>
               ))}
             </div>

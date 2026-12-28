@@ -158,7 +158,7 @@ function host(query, company, person, auth, gate) {
   return { engine, events };
 }
 
-export async function collaborate(sql, auth, issuer, op, input = {}) {
+export async function collaborate(sql, auth, issuer, op, input = {}, accounting = {}) {
   return sql.begin(async (tx) => {
     // Plugin SDK passes JSON already serialized. Force text parameters so postgres.js
     // does not serialize the same payload again as a JSON string.
@@ -178,7 +178,10 @@ export async function collaborate(sql, auth, issuer, op, input = {}) {
       gate = {};
     const { engine, events } = host(q, c, me, auth, gate);
     const neurons = await q(
-      `SELECT i.role_key AS role,i.display_name AS name,a.id AS agent
+      `SELECT i.role_key AS role,i.display_name AS name,a.id AS agent,
+      a.runtime_config->'collaboration' AS execution,a.adapter_config->>'model' AS "nativeModel",
+      a.title,a.capabilities,a.budget_monthly_cents AS budget,
+      CASE WHEN a.spend_month_utc=to_char(now() at time zone 'UTC','YYYY-MM') THEN a.spent_monthly_cents ELSE 0 END AS spent
     FROM ${ns}.org_identities i JOIN public.agents a ON a.company_id=i.company_id AND a.id=i.agent_id
     WHERE i.company_id=$1 AND i.status='active' AND i.owned_by_company AND a.status IN ('active','running','idle')
     ORDER BY i.role_key`,
@@ -285,6 +288,10 @@ export async function collaborate(sql, auth, issuer, op, input = {}) {
         const conf = rule(r.scene);
         return {
           ...r,
+          needsSales: r.memberRoles.some(key => {
+            const n=neuron(key);
+            return n?.execution ? n.execution.tool!=="none" : !n?.nativeModel && process.env.ZM_RUNNER==="statistics";
+          }),
           rev: conf?.rev ?? 0,
           policy: admin ? conf?.policy : undefined,
           mode: conf?.policy.mode,
@@ -474,14 +481,14 @@ export async function collaborate(sql, auth, issuer, op, input = {}) {
         notes: t.trace
           .filter((i) => ["退回修改", "补充说明"].includes(i.label))
           .map((i) => i.note),
-      });
+      }, accounting);
       for (const r of reports) {
         record(
           r.lead ? "汇总交付" : "提交结果",
           required(r.text, 1, 3500),
           r.name,
           r.agent,
-          { runId: r.runId, runner: r.runner },
+          { runId: r.runId, runner: r.runner, receipt: r.receipt },
         );
       }
       const lead = reports.at(-1);

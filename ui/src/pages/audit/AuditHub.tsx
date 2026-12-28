@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { useCallback, useEffect } from "react";
 import { History } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
@@ -45,7 +46,7 @@ export function AuditHub({ section }: { section: AuditSection }) {
     const current = AUDIT_SECTIONS.find((candidate) => candidate.value === section);
     setBreadcrumbs([
       { label: "Audit", href: section === "activity" ? undefined : "/activity" },
-      ...(section === "activity" || !current ? [] : [{ label: current.label }]),
+      ...(section === "activity" || !current ? [] : [{ label: uiText(current.label) }]),
     ]);
   }, [section, setBreadcrumbs]);
 
@@ -130,7 +131,7 @@ export function AuditHub({ section }: { section: AuditSection }) {
         value={section}
         onValueChange={handleSectionChange}
       >
-        <PageTabBar items={AUDIT_SECTIONS} value={section} onValueChange={handleSectionChange} align="start" />
+        <PageTabBar items={AUDIT_SECTIONS.map(item => ({ ...item, label: uiText(item.label) }))} value={section} onValueChange={handleSectionChange} align="start" />
       </Tabs>
 
       {section === "commentary" ? (

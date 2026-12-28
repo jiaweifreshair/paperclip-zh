@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { useLayoutEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { agentsApi } from "../api/agents";
@@ -63,7 +64,7 @@ export function AgentPausePill({ state }: { state?: PauseState }) {
 
   return (
     <span role="status" aria-live="polite" className="relative inline-flex shrink-0 items-center">
-      <span className="sr-only">{state === "paused" ? "Paused" : state && phases[state][0]}</span>
+      <span className="sr-only">{state && uiText(state === "paused" ? "Paused" : phases[state][0])}</span>
       <span ref={shell} aria-hidden="true" data-visible={Boolean(state)}
         className="agent-pause-status relative inline-flex h-6 min-w-6 items-center overflow-hidden rounded-full bg-secondary px-2 text-xs font-medium whitespace-nowrap text-secondary-foreground">
         {(["pausing", "paused", "resuming"] as const).map((phase) => {
@@ -72,7 +73,7 @@ export function AgentPausePill({ state }: { state?: PauseState }) {
           return (
             <span key={phase} data-active={phase === state} className="agent-pause-label absolute inset-y-0 left-2 flex w-max items-center gap-1">
               <Icon className={phase !== "paused" && phase === state ? "size-3 motion-safe:animate-spin" : "size-3"} />
-              {label}
+              {uiText(label)}
             </span>
           );
         })}
@@ -97,7 +98,7 @@ export function AgentLifecycleStatus({ agent, onRetry, retryPending, refreshErro
         {!agent.lifecycleError && <Loader2 aria-hidden="true" className="mr-1 size-3 animate-spin motion-reduce:animate-none" />}
         {agent.lifecycleError ? failedPhases[agent.lifecycleState as keyof typeof failedPhases] : phase[0]}
       </Badge>
-      {!agent.lifecycleError && phase[1] && <span className="text-muted-foreground">{phase[1]}</span>}
+      {!agent.lifecycleError && phase[1] && <span className="text-muted-foreground">{uiText(phase[1])}</span>}
     </div>}
     {phase && agent.lifecycleError && <div className="flex flex-wrap items-center gap-2 text-destructive">
       <span>{agent.lifecycleError}</span>

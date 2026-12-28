@@ -1,0 +1,17 @@
+export const managedAgentLabels = {
+  overview: "概览",
+  instructions: "身份与指令",
+  runtime: "任务执行配置",
+  skills: "技能",
+  tools: "工具",
+  channels: "沟通渠道",
+  secrets: "密钥与变量",
+  "api-keys": "接口密钥",
+  permissions: "权限与信任",
+  advanced: "高级配置",
+  activity: "活动记录",
+  runs: "运行记录",
+  costs: "用量与成本",
+  budgets: "预算",
+  revisions: "配置历史",
+} as const;

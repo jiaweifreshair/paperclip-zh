@@ -24,7 +24,12 @@ export function initializeLanguage() {
 
 export function uiText(english: string): string {
   const catalog = catalogs[language];
-  return Object.hasOwn(catalog, english) ? catalog[english] : english;
+  const value = Object.hasOwn(catalog, english) ? catalog[english] : english;
+  // Translate product terminology only in catalog labels, never in names or task content.
+  if (language === "zh-CN" && import.meta.env.MODE === "organization" && Object.hasOwn(catalog, english)) {
+    return value.replace(/AI\s*神经元/g, "神经元");
+  }
+  return value;
 }
 
 export function requestLanguage(next: string) {

@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import {
   UsersRound,
   Network,
@@ -8,7 +9,7 @@ import {
   Settings2,
 } from "lucide-react";
 export const adminNav = [
-  ["people", "人员与 Agent", UsersRound],
+  ["people", "人员与神经元", UsersRound],
   ["units", "按神经元", Blend],
   ["groups", "按神经节", Network],
   ["tasks", "任务跟踪", ClipboardList],
@@ -84,7 +85,7 @@ export function Resources({ s, nav, onCreate, onEdit, onStart }) {
                 <h2>{r.name}</h2>
               </div>
               <span className="badge">
-                {r.active ? modes[r.mode] || "待授权" : "已暂停"}
+                {r.active ? uiText(modes[r.mode] || "待授权") : "已暂停"}
               </span>
             </div>
             {group && (
@@ -111,7 +112,7 @@ export function Resources({ s, nav, onCreate, onEdit, onStart }) {
                   (key) =>
                     !!r.policy?.[key].length && (
                       <div key={key}>
-                        <small>{roleNames[key]}</small>
+                        <small>{uiText(roleNames[key])}</small>
                         {r.policy[key]
                           .map(
                             (id) =>
@@ -123,7 +124,7 @@ export function Resources({ s, nav, onCreate, onEdit, onStart }) {
                     ),
                 )
               ) : (
-                <p>我的职责　{r.duties.map((k) => roleNames[k]).join("、")}</p>
+                <p>我的职责　{r.duties.map((k) => uiText(roleNames[k])).join("、")}</p>
               )}
               {!r.rev && <small>暂未分配人员</small>}
             </div>

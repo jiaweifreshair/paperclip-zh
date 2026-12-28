@@ -1,3 +1,4 @@
+import { uiText, currentLanguage } from "@/i18n/workbench";
 import { FastResponseHistory } from "../components/fast-responses/FastResponseHistory";
 import { DecisionHistory } from "../components/decision-models/DecisionHistory";
 import { SubscriptionCostCard, SubscriptionTokenUsage } from "../components/SubscriptionCostCard";
@@ -165,7 +166,7 @@ function FinanceSummaryCard({
         <MetricTile
           label="Debits"
           value={formatCents(debitCents)}
-          subtitle={`${eventCount} total event${eventCount === 1 ? "" : "s"} in range`}
+          subtitle={currentLanguage() === "zh-CN" ? `所选期间共 ${eventCount} 条记录` : `${eventCount} total event${eventCount === 1 ? "" : "s"} in range`}
           icon={ArrowUpRight}
         />
         <MetricTile
@@ -292,7 +293,7 @@ export function Costs({
   const discoverSubscriptions = useMutation({ mutationFn: (id: string) => subscriptionsApi.refresh(id),
     onSuccess: (_data, id) => { void queryClient.invalidateQueries({ queryKey: ["cost-subscriptions", id] }); } });
   useEffect(() => {
-    if (!selectedCompanyId || !showSummaryChrome || !subscriptions?.canRefresh || discoveryCompany.current === selectedCompanyId) return;
+    if (import.meta.env.MODE === "organization" || !selectedCompanyId || !showSummaryChrome || !subscriptions?.canRefresh || discoveryCompany.current === selectedCompanyId) return;
     discoveryCompany.current = selectedCompanyId;
     discoverSubscriptions.mutate(selectedCompanyId);
   }, [selectedCompanyId, showSummaryChrome, subscriptions?.canRefresh, discoverSubscriptions.mutate]);
@@ -677,7 +678,7 @@ export function Costs({
                   onClick={() => setPreset(key)}
                   aria-pressed={preset === key}
                 >
-                  {PRESET_LABELS[key]}
+                  {uiText(PRESET_LABELS[key])}
                 </Button>
               ))}
             </div>
@@ -747,7 +748,7 @@ export function Costs({
             <MetricTile
               label="Finance events"
               value={financeData ? String(financeData.summary.eventCount) : "—"}
-              subtitle={financeData ? `${formatCents(financeData.summary.estimatedDebitCents)} estimated in range` : "Financial data unavailable"}
+              subtitle={financeData ? currentLanguage() === "zh-CN" ? `期间预估 ${formatCents(financeData.summary.estimatedDebitCents)}` : `${formatCents(financeData.summary.estimatedDebitCents)} estimated in range` : "Financial data unavailable"}
               icon={ArrowUpRight}
             />
           </div>
@@ -871,7 +872,7 @@ export function Costs({
                                             <span className="font-mono">{modelRow.model}</span>
                                           </div>
                                           <div className="truncate text-muted-foreground">
-                                            {providerDisplayName(modelRow.biller)} · {billingTypeDisplayName(modelRow.billingType)}
+                                            {providerDisplayName(modelRow.biller)} · {uiText(billingTypeDisplayName(modelRow.billingType))}
                                           </div>
                                         </div>
                                         <div className="text-right tabular-nums">

@@ -27,9 +27,25 @@ export async function bindBoard(sql, who, issuer) {
     await tx`insert into public."user"(id,name,email,email_verified,created_at,updated_at)
       values(${id},${who.me.name},${email},false,now(),now())
       on conflict(id) do update set name=excluded.name,updated_at=now()`;
-    await tx`insert into public.company_memberships(company_id,principal_type,principal_id,status,membership_role)
-      values(${company},'user',${id},'active','operator')
-      on conflict(company_id,principal_type,principal_id) do nothing`;
+    const [membership] = await tx`insert into public.company_memberships as m(company_id,principal_type,principal_id,status,membership_role)
+      values(${company},'user',${id},'active','admin')
+      on conflict(company_id,principal_type,principal_id) do update
+      set membership_role=case when m.membership_role='owner' then 'owner' else 'admin' end,updated_at=now()
+      where m.status='active' and m.membership_role in ('operator','admin','owner')
+      returning membership_role`;
+    check(membership, "当前工作区管理员资格已停用或受限");
+    // These are company grants on the directory principal only. Preserve explicit scopes.
+    const grants = await tx`insert into public.principal_permission_grants
+      (company_id,principal_type,principal_id,permission_key,granted_by_user_id)
+      select ${company},'user',${id},k,${id} from unnest(array[
+        'agents:create','agents:read','agents:configure','skills:create','audit:view_agent_actions'
+      ]) as granted(k)
+      on conflict(company_id,principal_type,principal_id,permission_key) do nothing returning permission_key`;
+    if (grants.length) {
+      await tx.unsafe(`insert into ${ns}.company_events(company_id,event_type,entity_type,entity_id,payload)
+        values ($1,'collaboration.admin.bound','member',$2,$3::text::jsonb)`,
+        [company,id,JSON.stringify({actor:id,grants:grants.map(g=>g.permission_key)})]);
+    }
     return { id, prefix, company };
   });
 }

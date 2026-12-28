@@ -58,13 +58,15 @@ export function AppLogo({
   // Do not expose a remote caller URL until the local manifest has had a
   // chance to resolve this provider. Otherwise the browser requests the
   // remote asset during the first render even when a bundled mark exists.
+  // Managed deployments serve only bundled icons under the organization image policy.
+  const remote = allowRemoteFallback && import.meta.env.MODE !== "organization";
   const resolvedLogoUrl = localLookupComplete
-    ? localAssets?.light ?? (allowRemoteFallback ? logoUrl : null)
+    ? localAssets?.light ?? (remote ? logoUrl : null)
     : null;
   const resolvedDarkLogoUrl = localLookupComplete
     ? localAssets
       ? localAssets.dark ?? localAssets.light
-      : (allowRemoteFallback ? darkLogoUrl : null)
+      : (remote ? darkLogoUrl : null)
     : null;
   const lightLogoUrlForRender = resolvedLogoUrl && !failedLogoUrls.has(resolvedLogoUrl)
     ? resolvedLogoUrl

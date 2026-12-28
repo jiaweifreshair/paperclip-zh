@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/lib/router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -407,11 +408,11 @@ export function AgentSkillsTab({ agent, companyId }: { agent: Agent; companyId?:
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className="inline-flex cursor-default items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground">
-                  {applicationLabel}
+                  {uiText(applicationLabel)}
                 </span>
               </TooltipTrigger>
               <TooltipContent side="bottom" className="max-w-xs">
-                {unsupported ? unsupportedMessage : MATERIALIZATION_NOTE}
+                {unsupported && unsupportedMessage ? uiText(unsupportedMessage) : uiText(MATERIALIZATION_NOTE)}
               </TooltipContent>
             </Tooltip>
           ) : null}
@@ -450,7 +451,7 @@ export function AgentSkillsTab({ agent, companyId }: { agent: Agent; companyId?:
       {/* Unsupported adapter banner */}
       {unsupportedMessage ? (
         <div className="rounded-lg border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-          {unsupportedMessage}
+          {uiText(unsupportedMessage)}
         </div>
       ) : null}
 
@@ -537,7 +538,7 @@ export function AgentSkillsTab({ agent, companyId }: { agent: Agent; companyId?:
           ) : null}
 
           <div className="text-xs text-muted-foreground">
-            Adapter: {adapterLabels[agent.adapterType] ?? agent.adapterType}
+            Adapter: {uiText(adapterLabels[agent.adapterType] ?? agent.adapterType)}
           </div>
         </div>
       )}

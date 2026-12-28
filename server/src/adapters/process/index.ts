@@ -8,6 +8,13 @@ export const processAdapter: ServerAdapterModule = {
   execute,
   testEnvironment,
   models: [],
+  getConfigSchema: () => ({
+    fields: [
+      { key: "command", label: "Command", type: "text", required: true },
+      { key: "args", label: "Arguments", type: "text", hint: "Comma-separated command arguments" },
+      { key: "cwd", label: "Working directory", type: "text" },
+    ],
+  }),
   supportsLocalAgentJwt: true,
   agentConfigurationDoc: `# process agent configuration
 

@@ -1,3 +1,6 @@
+import { uiText, currentLanguage } from "@/i18n/workbench";
+import { AgentExecutionPanel, CollaborationRuns } from "../features/collaboration/AgentExecutionPanel";
+import { managedAgentLabels } from "../features/collaboration/agentLabels";
 import { companyProjectsQuery } from "@/lib/company-projects-query";
 import { describeError } from "../api/errors";
 import { useSelectedHeartbeatRun } from "../hooks/useSelectedHeartbeatRun";
@@ -321,6 +324,16 @@ const UNTITLED_AGENT_VIEWS: ReadonlySet<AgentDetailView> = new Set(["overview", 
 const OVERVIEW_ACTIVITY_LIMIT = 200;
 
 function agentViewDescription(view: AgentDetailView, name: string): string | null {
+  if (organizationMode && currentLanguage() === "zh-CN") {
+    const descriptions: Partial<Record<AgentDetailView,string>> = {
+      secrets: "可供此神经元使用的密钥。这里不会显示密钥内容。",
+      permissions: "管理此神经元能够独立执行的操作及适用范围。",
+      activity: "查看此神经元的操作和相关变更。",
+      runs: "最近执行的任务排在前面。",
+      costs: "按模型查看此神经元的用量和费用。",
+    };
+    return descriptions[view] ?? null;
+  }
   switch (view) {
     case "runtime":
       return `How ${name} runs: harness, model and environment.`;
@@ -337,6 +350,14 @@ function agentViewDescription(view: AgentDetailView, name: string): string | nul
     default:
       return null;
   }
+}
+
+const organizationMode = import.meta.env.MODE === "organization";
+const RuntimeContainer = organizationMode ? "details" : "div";
+function detailLabel(view: Parameters<typeof agentDetailViewLabel>[0]) {
+  return organizationMode && view in managedAgentLabels
+    ? uiText(managedAgentLabels[view as keyof typeof managedAgentLabels])
+    : agentDetailViewLabel(view);
 }
 
 export function AgentDetail() {
@@ -677,7 +698,7 @@ export function AgentDetail() {
         crumbs.push({ label: "Runs", href: agentDetailHref(canonicalAgentRef, "runs") });
         crumbs.push({ label: `Run ${urlRunId.slice(0, 8)}` });
       } else {
-        crumbs.push({ label: agentDetailViewLabel(activeView === "run-detail" ? "overview" : activeView) });
+        crumbs.push({ label: detailLabel(activeView === "run-detail" ? "overview" : activeView) });
       }
     }
     setBreadcrumbs(crumbs);
@@ -875,7 +896,7 @@ export function AgentDetail() {
       ) : null}
       {/* Header */}
       <header className="agent-character-header flex items-center gap-2">
-        <div role="img" aria-label={`${agent.name} avatar`} className="relative shrink-0">
+        <div role="img" aria-label={currentLanguage() === "en" ? `${agent.name} avatar` : `${agent.name} 头像`} className="relative shrink-0">
           <AgentCharacter agent={agent} state={characterState === "rest" ? "idle" : characterState} size={128} className="agent-header-character" transitionStates trackingScope="page" followCursor />
           {sleeping && !agent.appearance?.customAvatarAssetId && <SleepingZs />}
         </div>
@@ -895,20 +916,20 @@ export function AgentDetail() {
           <div className="mt-1 flex min-w-0 items-center gap-2 text-sm leading-5 text-muted-foreground">
             <Link
               to={agentDetailHref(canonicalAgentRef, "runtime")}
-              aria-label={`Open ${getAdapterDisplay(agentDisplayAdapterType(agent)).label} harness settings`}
+              aria-label={currentLanguage() === "en" ? `Open ${getAdapterDisplay(agentDisplayAdapterType(agent)).label} harness settings` : `打开执行环境设置`}
               className="flex shrink-0 items-center gap-1 rounded-sm no-underline transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             >
               {agent.adapterType === "claude_local" || agent.adapterType === "codex_local"
                 ? <img src={`/brands/${agent.adapterType === "claude_local" ? "claude" : "codex"}-color.svg`} className="-ml-0.5 size-4" alt="" />
                 : null}
-              <span>{getAdapterDisplay(agentDisplayAdapterType(agent)).label}</span>
+              <span>{uiText(getAdapterDisplay(agentDisplayAdapterType(agent)).label)}</span>
             </Link>
             <span aria-hidden="true">•</span>
             <InlineEditor
               fitContent
               value={agent.title ?? ""}
               nullable
-              placeholder={roleLabels[agent.role] ?? agent.role}
+              placeholder={uiText(roleLabels[agent.role] ?? agent.role)}
               className="agent-header-custom-title min-w-0 truncate text-sm leading-5 text-muted-foreground"
               onSave={(title) => saveHeaderField({ title: title || null })}
             />
@@ -931,7 +952,7 @@ export function AgentDetail() {
         ) : <AgentActionButtons
           agent={currentAgent}
           companyId={resolvedCompanyId}
-          assignLabel="New task"
+          assignLabel={uiText("New task")}
           size="default"
           assignIcon={Paperclip}
           showChat
@@ -1073,14 +1094,19 @@ export function AgentDetail() {
 
       {activeView !== "run-detail" && activeView !== "channels" && !UNTITLED_AGENT_VIEWS.has(activeView) ? (
         <div className="mb-4 space-y-1">
-          <h2 className="text-lg font-semibold text-foreground">{agentDetailViewLabel(activeView)}</h2>
-          {agentViewDescription(activeView, agent.name) ? (
+          <h2 className="text-lg font-semibold text-foreground">{detailLabel(activeView)}</h2>
+          {organizationMode && activeView === "runtime" ? (
+            <p className="text-sm text-muted-foreground">设置单岗任务和神经节协同使用的工具与模型。</p>
+          ) : agentViewDescription(activeView, agent.name) ? (
             <p className="text-sm text-muted-foreground">{agentViewDescription(activeView, agent.name)}</p>
           ) : null}
         </div>
       ) : null}
 
       {/* View content */}
+      {organizationMode && activeView === "runs" && resolvedCompanyId && (
+        <CollaborationRuns agentId={agent.id} companyId={resolvedCompanyId} />
+      )}
       {isAgentAuditView(activeView) && resolvedCompanyId ? (
         <AgentAuditTab agent={agent} companyId={resolvedCompanyId} section={activeView} />
       ) : null}
@@ -1115,7 +1141,16 @@ export function AgentDetail() {
       )}
 
       {activeView === "runtime" && (
-        <div>
+        <div className="space-y-6">
+          {organizationMode && resolvedCompanyId && (
+            <AgentExecutionPanel key={agent.id} companyId={resolvedCompanyId} agentId={agent.id} />
+          )}
+          <RuntimeContainer open={organizationMode || undefined}>
+            {organizationMode && (
+              <summary className="cursor-pointer border-t pt-4 text-sm font-medium">
+                原生任务的运行环境
+              </summary>
+            )}
           <ConfigurationTab
             agent={agent}
             companyId={resolvedCompanyId ?? undefined}
@@ -1130,6 +1165,7 @@ export function AgentDetail() {
             hidePromptTemplate
             hideInstructionsFile
           />
+          </RuntimeContainer>
         </div>
       )}
 
@@ -1440,7 +1476,7 @@ export function AgentOverview({
     "Research a topic and summarize the key findings",
     "Create a step-by-step plan for a project",
     "Review a document and suggest improvements",
-  ];
+  ].map(uiText);
   const hasHumanCreator = Boolean(humanAgentCreatorUserId(agent.createdByUserId));
   const userDirectory = useQuery({
     queryKey: queryKeys.access.companyUserDirectory(agent.companyId),
@@ -1476,7 +1512,7 @@ export function AgentOverview({
           icon={PlayCircle}
           value={formatWindowCount(runsThisWeek)}
           label="Runs"
-          description={`${formatWindowCount(recentFailures)} failed in the last 2 days`}
+          description={currentLanguage() === "en" ? `${formatWindowCount(recentFailures)} failed in the last 2 days` : `近两天失败 ${formatWindowCount(recentFailures)} 次`}
           to={agentDetailHref(agentRef, "runs")}
         />
         <AgentMetricTile
@@ -1490,12 +1526,14 @@ export function AgentOverview({
           icon={Gauge}
           value={budgetPercent === null ? "–" : `${budgetPercent}%`}
           label="Budget used"
-          description={budgetPercent === null ? "No monthly budget set" : `of ${formatCents(budget)} this month`}
+          description={budgetPercent === null ? "No monthly budget set" : currentLanguage() === "en" ? `of ${formatCents(budget)} this month` : `本月上限 ${formatCents(budget)}`}
           to={agentDetailHref(agentRef, "budgets")}
         />
         <AgentPanel title="Profile" className="min-h-(--agent-detail-tile-min-h) sm:col-span-2" aria-label="Profile"
           meta={<span className={creatorFailed ? "text-destructive" : undefined}>
-            {creatorFailed ? "Could not load creator" : creatorLabel ? `Created by ${creatorLabel} · ${formatDate(agent.createdAt)}` : `Created ${formatDate(agent.createdAt)}`}
+            {creatorFailed ? uiText("Could not load creator") : currentLanguage() === "en" ?
+              (creatorLabel ? `Created by ${creatorLabel} · ${formatDate(agent.createdAt)}` : `Created ${formatDate(agent.createdAt)}`) :
+              `${creatorLabel ?? ""} 创建于 ${formatDate(agent.createdAt)}`}
           </span>}>
           <div className="flex flex-col pb-3">
             <AgentReportingManager key={agent.id} agent={agent} />
@@ -1605,7 +1643,7 @@ export function AgentRevisionsTab({
                   <span className="mx-1">·</span>
                   <span>{formatDate(revision.createdAt)}</span>
                   <span className="mx-1">·</span>
-                  <span>{revision.source}</span>
+                  <span>{uiText(revision.source)}</span>
                 </div>
                 <Button
                   size="sm"
@@ -1847,7 +1885,7 @@ export function ConfigurationTab({
             <div className="space-y-1">
               <div>Can assign tasks</div>
               <p className="text-xs text-muted-foreground">
-                {taskAssignHint}
+                {uiText(taskAssignHint)}
               </p>
             </div>
             <ToggleSwitch
@@ -3680,7 +3718,9 @@ export function KeysTab({ agentId, companyId }: { agentId: string; companyId?: s
           Create API Key
         </h3>
         <p className="text-xs text-muted-foreground">
-          API keys allow this agent to authenticate calls to the Paperclip server.
+          {organizationMode
+            ? "此处管理原生接口密钥。组织管理网页仍需通过组织账号登录。"
+            : "API keys allow this agent to authenticate calls to the Paperclip server."}
         </p>
         <div className="flex items-center gap-2">
           <Input

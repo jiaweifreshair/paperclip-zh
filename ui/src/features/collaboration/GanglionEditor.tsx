@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { useState } from "react";
 import { Check } from "lucide-react";
 import { roleNames, modes, IP } from "./Resources.jsx";
@@ -200,19 +201,19 @@ export function GanglionEditor({ s, r, save, busy, personId }: EditorProps) {
               onClick={() => set({ ...p, mode: key as Policy["mode"] })}
               className={p.mode === key ? "active" : ""}
             >
-              {name}
+              {uiText(name)}
             </button>
           ))}
       </div>
-      <small className="hint">{summary[p.mode]}</small>
+      <small className="hint">{uiText(summary[p.mode])}</small>
       {fields.map((k) => (
         <div key={k} className="row assign">
-          <span>{roleNames[k]}</span>
+          <span>{uiText(roleNames[k])}</span>
           {s.people.map((person) => (
             <button
               key={person.id}
               type="button"
-              aria-label={roleNames[k] + " " + person.name}
+              aria-label={uiText(roleNames[k]) + " " + person.name}
               aria-pressed={p[k].includes(person.id)}
               className={p[k].includes(person.id) ? "active" : ""}
               onClick={() => set({ ...p, [k]: toggle(p[k], person.id) })}

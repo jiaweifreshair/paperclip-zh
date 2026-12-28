@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { KeyRound, Plus, ServerCog, Trash2, Variable } from "lucide-react";
 import type {
@@ -679,7 +680,7 @@ export function AgentSecretAccessEditor({
       </div>
 
       <p className="text-(length:--text-micro) text-muted-foreground/70">
-        {deliveryModeDescription("api")} The agent reads them by alias through <code>GET /agents/me/secrets</code>.
+        {uiText(deliveryModeDescription("api"))} The agent reads them by alias through <code>GET /agents/me/secrets</code>.
       </p>
     </div>
   );

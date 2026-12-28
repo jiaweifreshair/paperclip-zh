@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { ArrowUpDown, Check, Plus } from "lucide-react";
 import { ToolbarSearch } from "./ToolbarSearch";
 import { Button } from "./ui/button";
@@ -29,7 +30,7 @@ export function ProjectsToolbar({ query, onQueryChange, sortField, sortDir, onSo
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" title="Sort">
           <ArrowUpDown className="h-3.5 w-3.5 sm:h-3 sm:w-3 sm:mr-1" />
-          <span>Sort: {sortLabel}</span>
+          <span>Sort: {uiText(sortLabel)}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-44 p-0">
@@ -49,7 +50,7 @@ export function ProjectsToolbar({ query, onQueryChange, sortField, sortDir, onSo
                   : (option.field === "name" || option.field === "targetDate" ? "asc" : "desc"));
               }}
             >
-              <span>{option.label}</span>
+              <span>{uiText(option.label)}</span>
               {sortField === option.field ? (
                 <span className="flex items-center gap-1 text-xs text-muted-foreground">
                   <Check className="h-3 w-3" />

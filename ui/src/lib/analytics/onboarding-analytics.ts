@@ -61,7 +61,7 @@ function fallbackToBrowserAnalytics(payload: OnboardingTelemetryEventInput): voi
 }
 
 function defaultSendOnboardingTelemetry(payload: OnboardingTelemetryEventInput): void {
-  if (typeof fetch !== "function") return;
+  if (import.meta.env.MODE === "organization" || typeof fetch !== "function") return;
   try {
     void fetch("/api/onboarding/telemetry", {
       method: "POST",

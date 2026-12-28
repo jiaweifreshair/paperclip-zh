@@ -1,3 +1,4 @@
+import { currentLanguage } from "@/i18n/workbench";
 import type { CostByAgent } from "@paperclipai/shared";
 import { Badge } from "./ui/badge";
 
@@ -12,7 +13,7 @@ export function CostEstimateLabel({
     <Badge
       variant="outline"
       className="font-normal text-muted-foreground"
-      title={`${estimatedEventCount} estimated ${estimatedEventCount === 1 ? "charge" : "charges"}. Calculated from token usage and published rates; provider bills may differ.`}
+      title={currentLanguage() === "zh-CN" ? `${estimatedEventCount} 条费用按用量和单价估算，实际以账单为准。` : `${estimatedEventCount} estimated ${estimatedEventCount === 1 ? "charge" : "charges"}. Calculated from token usage and published rates; provider bills may differ.`}
     >
       {allEstimated ? "Estimated" : "Partially estimated"}
     </Badge>

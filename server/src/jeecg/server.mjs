@@ -1,4 +1,5 @@
 // Jeecg-managed deployment entry point. Never mounts Better Auth, board bypass or local registration.
+import { accounting, checkExecution, executionOverview } from "./execution.mjs";
 import { nativeBoard, bindBoard, organizationScope } from "./paperclip.mjs";
 import { registerDeviceLogin } from "./device-login.mjs";
 import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.ts";
@@ -226,7 +227,7 @@ app.post("/api/:op", async (req, res, next) => {
     const result = await collaborate(sql, d, issuer, op, {
       ...b,
       companyId: company,
-    });
+    },accounting(native.locals.paperclipDb,company));
     if (op === "state") {
       result.runner = env.ZM_RUNNER;
     }
@@ -291,6 +292,14 @@ app.use(async (req, res, next) => {
     }
     check(board && d.admin, "当前身份仅可办理分配给自己的任务");
     check(!req.get("authorization"));
+    const scope = await organizationScope(sql,d,issuer);
+    check(scope.company===board.company,"组织工作区已变更，请重新登录",401);
+    const companyPath=/^\/api\/companies\/([0-9a-f-]{36})(?:\/|$)/i.exec(req.path);
+    if(companyPath)check(companyPath[1]===board.company);
+    const execution=/^\/api\/companies\/([0-9a-f-]{36})\/collaboration\/agents\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/.exec(req.path);
+    if(req.method==="GET" && execution) {
+      return res.json(await executionOverview(sql,board.company,execution[2]));
+    }
     if (
       req.method === "GET" &&
       req.path === "/api/companies/" + board.company + "/collaboration/flows"
@@ -323,6 +332,9 @@ app.use(async (req, res, next) => {
     );
     if (req.method !== "GET" && req.method !== "HEAD") {
       check(req.get("Origin") === origin.origin);
+      if (/^\/api\/(?:companies\/[0-9a-f-]+\/)?(?:agents|agent-hires)(?:\/|$)/.test(req.path)) {
+        checkExecution(req.body);
+      }
       const orgCall =
         /^\/api\/plugins\/zhimai\.plugin-org\/(data|actions)\/([a-z-]+)$/.exec(
           req.path,
@@ -361,7 +373,7 @@ app.use(async (req, res, next) => {
         }
       } else
         check(
-          /^\/api\/(?:companies\/[0-9a-f-]+\/)?(?:agents|issues|projects|goals|routines|inbox|user-preferences|workspace-preferences\/me|preferences)(\/|$)/.test(
+          /^\/api\/(?:companies\/[0-9a-f-]+\/)?(?:agents|agent-hires|issues|projects|goals|routines|inbox|user-preferences|workspace-preferences\/me|preferences)(\/|$)/.test(
             req.path,
           ),
           "此操作不在组织版授权范围内",
@@ -390,7 +402,7 @@ app.use((e, req, res, _next) => {
     );
   else console.warn("managed operation failed", req.path, e.code || e.name);
   const safe =
-    /^(请|神经节|同一组织|本机销量|当前本机|不同岗位|尚未配置|成员必须|岗位输出|推理服务)/.test(
+    /^(请|神经节|同一组织|本机销量|当前本机|不同岗位|尚未配置|当前岗位|成员必须|岗位输出|推理服务|模型达到输出上限|模型未正常结束)/.test(
       e.message,
     );
   res.status(safe ? 422 : 503).json({

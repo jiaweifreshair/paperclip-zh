@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -206,7 +207,7 @@ function AuditEntityNode({ record }: { record: AuditActionRecord }) {
     );
   }
   // Non-linkable entities (company, agent, goal, …) — show a plain descriptor.
-  return <span className="text-muted-foreground">{formatActivityEntityLabel(record.entityType, record.details)}</span>;
+  return <span className="text-muted-foreground">{uiText(formatActivityEntityLabel(record.entityType, record.details))}</span>;
 }
 
 function auditOutcome(record: AuditActionRecord): string | null {
@@ -251,7 +252,7 @@ function AuditRow({
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-foreground">
             <AuditActor record={record} agentMap={agentMap} userProfileMap={userProfileMap} />
-            <span className="text-muted-foreground">{verb}</span>
+            <span className="text-muted-foreground">{uiText(verb)}</span>
             <AuditEntityNode record={record} />
           </div>
           {outcome ? <p className="text-muted-foreground">{outcome}</p> : null}
@@ -283,7 +284,7 @@ function AuditRow({
                 View run
               </Link>
             ) : null}
-            <span className="font-mono text-(length:--text-micro) opacity-70">{record.action}</span>
+            <span className="font-mono text-(length:--text-micro) opacity-70" title={record.action}>{uiText(record.action)}</span>
           </div>
         </div>
         <time

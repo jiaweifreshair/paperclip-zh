@@ -1018,7 +1018,7 @@ function StreamlinedInbox({
         throw err;
       }
     },
-    enabled: !!selectedCompanyId,
+    enabled: !!selectedCompanyId && import.meta.env.MODE !== "organization",
     });
 
   // Saved values stand in while a read is pending or after a transient failure;
