@@ -1,3 +1,4 @@
+import { collaborationExecutionSchema } from "../collaboration-execution.js";
 import { agentAppearanceSchema } from "../agent-appearance.js";
 import { aiRuntimeConnectionBindingSchema as aiConnectionBindingSchema } from "../ai-connection-router.js";
 import { z } from "zod";
@@ -73,6 +74,7 @@ export const createAgentInstructionsBundleSchema = z.object({
 });
 
 export const agentRuntimeConfigSchema = z.object({
+  collaboration: collaborationExecutionSchema.optional(),
   aiConnection: aiConnectionBindingSchema.optional(),
   cloudTrialInference: z.boolean().optional(),
   debug: z.object({
