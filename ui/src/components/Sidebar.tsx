@@ -1,3 +1,4 @@
+import { managed, ManagedBoardSidebar } from "../features/collaboration/ManagedBoard";
 import { ZhimaiColleague } from "./icons/zhimai-colleague";
 import { CoordinatorSidebar } from "./CoordinatorSidebar";
 import { isWaitingToStart } from "../lib/agent-queue-wait";
@@ -56,6 +57,7 @@ import { primarySidebarStyles } from "./primary-sidebar-styles";
 
 export function Sidebar({ children }: { children?: ReactNode }) {
   const { enabled } = useCoordinatorWorkspaceEnabled();
+  if (managed) return <ManagedBoardSidebar />;
   return enabled ? <CoordinatorSidebar>{children}</CoordinatorSidebar> : <ClassicSidebar>{children}</ClassicSidebar>;
 }
 

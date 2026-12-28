@@ -1,4 +1,5 @@
 import "./i18n/browser";
+import { OrganizationAccess } from "./features/collaboration/OrganizationAccess";
 import { VoiceCallProvider } from "./components/voice/VoiceCallProvider";
 import { useAccountIdentity } from "./api/companies-query";
 import * as React from "react";
@@ -135,10 +136,11 @@ getOrCreatePaperclipReactRoot(window, rootElement).render(
   <StrictMode>
     <AppErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <SentryGate />
-        <ProductAnalyticsGate />
         <ThemeProvider>
           <BrowserRouter>
+            <OrganizationAccess>
+            <SentryGate />
+            <ProductAnalyticsGate />
             <CompanyProvider>
               <ReplayWorkContentVisibility />
               <EditorAutocompleteProvider>
@@ -168,6 +170,7 @@ getOrCreatePaperclipReactRoot(window, rootElement).render(
                 </ToastProvider>
               </EditorAutocompleteProvider>
             </CompanyProvider>
+            </OrganizationAccess>
           </BrowserRouter>
         </ThemeProvider>
       </QueryClientProvider>

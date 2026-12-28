@@ -66,6 +66,11 @@ export interface BundledPluginCatalogEntry {
  */
 export const BUNDLED_PLUGIN_CATALOG: readonly BundledPluginCatalogEntry[] = [
   {
+    key: "zhimai-org",
+    pluginKey: "zhimai.plugin-org",
+    relativePath: "plugin-zhimai-org",
+  },
+  {
     key: "boxd",
     pluginKey: "paperclip.boxd-sandbox-provider",
     relativePath: "sandbox-providers/boxd",

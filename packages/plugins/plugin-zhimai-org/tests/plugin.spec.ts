@@ -276,7 +276,19 @@ function attachInMemoryDb(
       });
       return { rowCount: 1 };
     }
-    if (q.startsWith("INSERT INTO") && q.includes(".feishu_sources")) {
+    if (q.startsWith("INSERT INTO") && q.includes(".feishu_sources") && !q.includes(".business_entities")) {
+      if (q.includes("'manual'")) {
+        if (!tables.org_admins.some(r => r.company_id === params[1] && r.user_id === params[9] && r.status === "active")) {
+          return { rowCount: 0 };
+        }
+        tables.feishu_sources.push({
+          id: params[0], company_id: params[1], source_key: params[2], source_type: "manual",
+          title: params[3], grants: params[4], body: params[5], content_hash: params[6], rev: 1,
+          lease_until_ms: params[7], last_verified_ms: params[8], next_sync_ms: params[7],
+          review_required: false, sync_to_wiki: false, config: {},
+        });
+        return { rowCount: 1 };
+      }
       tables.feishu_sources.push({
         id: params[0], company_id: params[1], source_key: params[2], source_type: params[3],
         title: params[4], body: "", content_hash: "", rev: 1, lease_until_ms: 0,
@@ -284,6 +296,16 @@ function attachInMemoryDb(
         review_required: false, sync_to_wiki: params[6], grants: params[5], config: params[7],
         created_at: nowIso, updated_at: nowIso,
       });
+      return { rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE") && q.includes(".feishu_sources") && q.includes("source_type = 'manual'")) {
+      const row = tables.feishu_sources.find(r => r.company_id === params[5] && r.id === params[6]
+        && r.rev === params[7] && r.source_type === "manual" && !r.review_required && Number(r.lease_until_ms) > Number(params[4]));
+      if (!row || !tables.org_admins.some(r => r.company_id === params[5] && r.user_id === params[8] && r.status === "active")) {
+        return { rowCount: 0 };
+      }
+      Object.assign(row, { body: params[0], title: params[1], content_hash: params[2], grants: params[3],
+        last_verified_ms: params[4], rev: Number(row.rev) + 1 });
       return { rowCount: 1 };
     }
     if (q.startsWith("UPDATE") && q.includes(".feishu_sources") && q.includes("SET source_type = $1")) {
@@ -345,6 +367,13 @@ function attachInMemoryDb(
         display_name: params[4], attributes: params[5], grants: params[6],
         source_id: params[7], source_rev: params[8], valid_until_ms: params[9], updated_at: nowIso,
       };
+      if (q.includes("business_entities.source_id = EXCLUDED.source_id")) {
+        const previous = tables.business_entities[idx];
+        if (previous && (previous.source_id !== row.source_id || Number(previous.source_rev) > Number(row.source_rev))) return { rowCount: 0 };
+        if (!tables.feishu_sources.some(r => r.company_id === row.company_id && r.id === row.source_id && r.rev === row.source_rev)) {
+          return { rowCount: 0 };
+        }
+      }
       if (idx >= 0) tables.business_entities[idx] = row;
       else tables.business_entities.push(row);
       return { rowCount: 1 };
@@ -560,7 +589,7 @@ function attachInMemoryDb(
         const revs = typeof row.source_revs === "string"
           ? (JSON.parse(row.source_revs) as Record<string, unknown>)
           : ((row.source_revs ?? {}) as Record<string, unknown>);
-        if (String(params[1]) in revs) {
+        if (String(params[1]) in revs && (params[2] === undefined || Number(revs[String(params[1])]) < Number(params[2]))) {
           row.status = "superseded";
           count += 1;
         }
@@ -2292,6 +2321,156 @@ describe("@zhimai/plugin-org", () => {
       { actor: adminActor },
     );
     expect((idRegistered as { roleKey: string }).roleKey).toBe("ops");
+  });
+});
+
+describe("managed business sources", () => {
+  async function fixture() {
+    const { harness, runTool, tables } = await setupHarness();
+    const board = (key: string, params: Record<string, unknown>, userId = "ops-admin") =>
+      harness.performAction<any>(key, { companyId: COMPANY_A, ...params }, { actor: { type: "user", userId, companyId: COMPANY_A } });
+    tables.org_admins.push({ company_id: COMPANY_A, user_id: "ops-admin", status: "active" });
+    tables.org_member_roles.push({ company_id: COMPANY_A, user_id: "alice-finance", role_key: "finance", status: "active" });
+    tables.agents.push({ id: "agent-finance", company_id: COMPANY_A });
+    await board("identity-register", { roleKey: "finance", displayName: "财务", agentId: "agent-finance" });
+    const agent = (name: string, params: Record<string, unknown> = {}, companyId = COMPANY_A) =>
+      runTool(name, params, companyId, { agentId: "agent-finance" });
+    return { board, agent, harness, tables };
+  }
+
+  const source = { title: "客户台账", body: "客户编号：C-101\n商品编号：P-101\n状态：已复核\n实付分：700", grants: ["finance"] };
+
+  it("creates an authorized reference, reads it from the board, agent and ontology, then revokes old access on edit", async () => {
+    const { board, agent, harness, tables } = await fixture();
+    const created = await board("source-save", source);
+    const sourceId = created.id;
+    expect(created).toMatchObject({ ...source, sourceType: "manual", rev: 1, syncToWiki: false });
+    expect(created.contentHash).toBe(createHash("sha256").update(source.body).digest("hex"));
+    expect(await board("source-read", { sourceId }, "alice-finance")).toEqual(created);
+    const governance = await harness.getData<{ feishuSources: unknown[] }>("governance", { companyId: COMPANY_A });
+    expect(governance.feishuSources[0]).toMatchObject({ id: sourceId, sourceType: "manual" });
+    expect(governance.feishuSources[0]).not.toHaveProperty("body");
+    expect((await agent("zhimai_source_list", { query: "台账" })).data).toEqual({
+      sources: [{ id: sourceId, title: source.title, sourceType: "manual", rev: 1 }],
+    });
+    expect((await agent("zhimai_source_list", { query: "其他" })).data).toEqual({ sources: [] });
+    expect((await agent("zhimai_source_read", { sourceId })).data).toEqual(created);
+    expect((await agent("zhimai_entity_lookup", { customer: "C-101" })).data).toMatchObject({
+      mergedAttributes: { 状态: "已复核" }, sourceIds: { [sourceId]: 1 },
+    });
+    await board("flow-install", { version: "v1", plans: [{
+      scene: "check-source", name: "客户复核", requireSource: true,
+      steps: [{ code: "D01", name: "确认状态", role: "finance", roleName: "财务", mode: "draft", draftAllowedFields: ["状态"] }],
+    }] });
+    const { case: started } = await board("flow-start", { scene: "check-source", referenceSourceId: sourceId }, "alice-finance");
+    const retryable = { scene: "check-source", referenceSourceId: sourceId, idempotencyKey: "manual-case" };
+    expect((await agent("zhimai_flow_start", retryable)).error).toBeUndefined();
+    expect((await agent("zhimai_flow_start", retryable)).data).toMatchObject({ idempotentReplay: true });
+    expect((await agent("zhimai_flow_read", { caseId: started.id })).data).toMatchObject({
+      draftContext: { allowedMaterials: { 状态: "已复核" } },
+    });
+    tables.decision_memories.push({ company_id: COMPANY_A, status: "active", source_revs: { [sourceId]: 1 } });
+    const updates = { ...source, sourceId, expectedRev: 1, grants: ["ops"], body: "客户编号：C-101\n状态：待复核" };
+    const updated = await board("source-save", updates);
+    expect(updated).toMatchObject({ id: sourceId, rev: 2, grants: ["ops"], body: updates.body });
+    expect(await board("source-read", { sourceId })).toEqual(updated);
+    await expect(board("source-save", updates)).rejects.toThrow(/版本/);
+    await expect(board("source-read", { sourceId, roleKey: "ops" }, "alice-finance")).rejects.toThrow(/Not authorized/);
+    expect((await agent("zhimai_source_list")).data).toEqual({ sources: [] });
+    for (const name of ["zhimai_source_read", "zhimai_feishu_read"]) {
+      expect((await agent(name, { sourceId, __mcpCallerIsAdmin: true, roleKey: "ops" })).error).toMatch(/Not authorized/);
+    }
+    expect((await agent("zhimai_entity_lookup", { customer: "C-101" })).error).toMatch(/Not authorized/);
+    expect((await agent("zhimai_entity_lookup", { product: "P-101" })).data).toMatchObject({ entities: [] });
+    expect(JSON.stringify(await agent("zhimai_flow_read", { caseId: started.id }))).not.toContain("已复核");
+    expect((await agent("zhimai_flow_start", retryable)).error).toMatch(/changed mid-flight/);
+    expect(tables.decision_memories[0]?.status).toBe("superseded");
+    expect(JSON.stringify(tables.company_events)).not.toContain("已复核");
+    expect(await board("feishu-sync-due", {})).toEqual({ syncedCount: 0 });
+  });
+
+  it("keeps no-op saves stable and rejects competing saves and reads from a stale or revoked index", async () => {
+    const { board, agent, tables, harness } = await fixture();
+    const { id: sourceId } = await board("source-save", source);
+    const edit = { ...source, sourceId, expectedRev: 1 };
+    expect(await board("source-save", edit)).toMatchObject({ rev: 1 });
+    const outcomes = await Promise.allSettled(["甲", "乙"].map(status =>
+      board("source-save", { ...edit, body: "客户编号：C-101\n状态：" + status })));
+    expect(outcomes.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter(result => result.status === "rejected")).toHaveLength(1);
+    const latest = await board("source-read", { sourceId });
+    expect(latest.rev).toBe(2);
+    expect((await agent("zhimai_entity_lookup", { customer: "C-101" })).data).toMatchObject({
+      mergedAttributes: { 状态: latest.body.slice(-1) }, sourceIds: { [sourceId]: 2 },
+    });
+    const execute = harness.ctx.db.execute;
+    harness.ctx.db.execute = async (sql, params) => {
+      if (sql.includes("SET body = $1")) tables.org_admins[0]!.status = "disabled";
+      return execute(sql, params);
+    };
+    await expect(board("source-save", { ...edit, expectedRev: 2 })).rejects.toThrow(/权限/);
+    expect(tables.feishu_sources[0]!.rev).toBe(2);
+    // Simulate a lagging index as soon as a restrictive edit commits.
+    tables.feishu_sources[0]!.grants = ["ops"];
+    expect((await agent("zhimai_entity_lookup", { customer: "C-101" })).error).toMatch(/Not authorized/);
+    tables.feishu_sources[0]!.grants = [];
+    tables.feishu_sources[0]!.rev = 3;
+    expect((await agent("zhimai_entity_lookup", { customer: "C-101" })).error).toMatch(/revision/);
+  });
+
+  it("does not return SQL or contents and distinguishes failed metadata reads from an empty list", async () => {
+    const { board, agent, harness } = await fixture();
+    const error = new Error("Failed query: SELECT * FROM private, params: " + source.body);
+    const unavailable = "资料服务暂时不可用，请刷新资料列表核对后重试。";
+    harness.ctx.db.execute = async () => { throw error; };
+    await expect(board("source-save", source)).rejects.toThrow(unavailable);
+    harness.ctx.db.query = async () => { throw error; };
+    await expect(board("source-save", source)).rejects.toThrow(unavailable);
+    await expect(board("source-read", { sourceId: COMPANY_B })).rejects.toThrow(unavailable);
+    expect((await agent("zhimai_source_read", { sourceId: COMPANY_B })).error).toBe(unavailable);
+    expect((await agent("zhimai_source_list")).error).toBe(unavailable);
+    expect(await harness.getData("governance", { companyId: COMPANY_A })).toMatchObject({
+      feishuSources: [], feishuSourcesFailed: true,
+    });
+  });
+
+  it("isolates companies, validates grants and revision, and keeps the two source types separate", async () => {
+    const { board, agent, tables } = await fixture();
+    await expect(board("source-save", source, "alice-finance")).rejects.toThrow(/administrator/);
+    await expect(board("source-save", { ...source, companyId: COMPANY_B })).rejects.toThrow(/Cross-company/);
+    for (const invalid of [
+      { grants: undefined }, { grants: [""] }, { grants: [null] }, { title: " " }, { title: "x".repeat(121) },
+      { body: " " }, { body: "x".repeat(50_001) }, { body: "postgresql://example.invalid" }, { syncToWiki: true },
+      { sourceId: "" }, { expectedRev: 3 }, { body: "密码：not-a-real-password" },
+    ]) {
+      await expect(board("source-save", { ...source, ...invalid })).rejects.toThrow();
+    }
+    expect(tables.feishu_sources).toHaveLength(0);
+    const { id: sourceId, sourceKey } = await board("source-save", source);
+    await expect(board("source-save", { ...source, sourceId })).rejects.toThrow(/expectedRev/);
+    await expect(board("source-read", { sourceId }, "unknown")).rejects.toThrow(/authorized role/);
+    await expect(board("source-read", { sourceId, companyId: COMPANY_B })).rejects.toThrow(/Cross-company/);
+    expect((await agent("zhimai_source_read", { sourceId }, COMPANY_B)).error).toMatch(/not found/);
+    expect((await agent("zhimai_source_list", {}, COMPANY_B)).data).toEqual({ sources: [] });
+    await expect(board("feishu-connect", { sourceKey, sourceType: "docx", token: "doc" })).rejects.toThrow();
+    await expect(board("feishu-connect", { sourceKey: "test", sourceType: "manual", token: "doc" })).rejects.toThrow();
+    expect((await agent("zhimai_feishu_sync", { sourceId })).error).toMatch(/manual/);
+    const saved = tables.feishu_sources[0]!;
+    Object.assign(saved, { source_type: "docx", config: { token: "hidden" } });
+    expect(await board("source-read", { sourceId })).not.toHaveProperty("config");
+    await expect(board("source-save", { ...source, sourceId, expectedRev: 1 })).rejects.toThrow(/飞书/);
+    const copy = await board("source-save", { ...source, title: "独立副本", body: "客户编号：C-101\n状态：副本", grants: [] });
+    expect(copy.id).not.toBe(sourceId);
+    expect((await agent("zhimai_entity_lookup", { customer: "C-101" })).data).toMatchObject({
+      mergedAttributes: { 状态: "已复核" }, sourceIds: { [sourceId]: 1 },
+    });
+    saved.review_required = true;
+    await expect(board("source-read", { sourceId })).rejects.toThrow(/review/);
+    expect((await agent("zhimai_source_list")).data).toMatchObject({ sources: [{ id: copy.id }] });
+    expect(JSON.stringify(await agent("zhimai_entity_lookup", { customer: "C-101" }))).not.toContain("已复核");
+    Object.assign(saved, { review_required: false, lease_until_ms: 0 });
+    await expect(board("source-read", { sourceId })).rejects.toThrow(/expired/);
+    expect(JSON.stringify(await agent("zhimai_entity_lookup", { customer: "C-101" }))).not.toContain("已复核");
   });
 });
 

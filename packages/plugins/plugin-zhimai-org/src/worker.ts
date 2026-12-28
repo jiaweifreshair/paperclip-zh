@@ -9,6 +9,7 @@ import {
 } from "./flows/engine.js";
 import { isGanglion } from "./flows/ganglion.js";
 import { parseStructuredText } from "./flows/calculators.js";
+import { protectSourceResult, SourceError } from "./feishu/manual.js";
 import { FeishuSyncService } from "./feishu/sync.js";
 import type { FeishuRegion, FeishuSourceType } from "./feishu/client.js";
 import { OrgGovernanceService } from "./org/governance.js";
@@ -329,18 +330,31 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
       );
 
       ctx.tools.register(
-        "zhimai_feishu_read",
-        toolMeta("zhimai_feishu_read"),
-        wrap(async (p, runCtx) => {
+        "zhimai_source_list",
+        toolMeta("zhimai_source_list"),
+        wrap((p, runCtx) => protectSourceResult(async () => {
           const caller = await resolveCallerContext(p, runCtx, governance);
-          return feishu.readSource(
-            runCtx.companyId,
-            String(p.sourceId ?? ""),
-            undefined,
-            { callerIsAdmin: caller.callerIsAdmin, callerRoles: caller.callerRoles },
-          );
-        }),
+          return feishu.listReadableSources(runCtx.companyId, {
+            callerIsAdmin: caller.callerIsAdmin,
+            callerRoles: caller.callerRoles,
+            query: typeof p.query === "string" ? p.query : undefined,
+            limit: typeof p.limit === "number" ? p.limit : undefined,
+          });
+        })),
       );
+
+      for (const name of ["zhimai_source_read", "zhimai_feishu_read"]) {
+        ctx.tools.register(
+          name,
+          toolMeta(name),
+          wrap((p, runCtx) => protectSourceResult(async () => {
+            const caller = await resolveCallerContext(p, runCtx, governance);
+            return feishu.readSource(runCtx.companyId, String(p.sourceId ?? "").trim(), undefined, {
+              callerIsAdmin: caller.callerIsAdmin, callerRoles: caller.callerRoles,
+            });
+          })),
+        );
+      }
 
       ctx.tools.register(
         "zhimai_org_identity_register",
@@ -568,9 +582,9 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           governance.listAdmins(companyId).catch(() => []),
           governance.listIdentities(companyId).catch(() => []),
           governance.listMemberRoles(companyId).catch(() => []),
-          feishu.listSourcesMetadata(companyId).catch(() => []),
+          feishu.listSourcesMetadata(companyId).catch(() => null),
         ]);
-        return { admins, identities, memberRoles, feishuSources };
+        return { admins, identities, memberRoles, feishuSources: feishuSources ?? [], ...(feishuSources === null ? { feishuSourcesFailed: true } : {}) };
       });
 
       ctx.data.register("memories", async (params) => {
@@ -1046,6 +1060,29 @@ export function createZhimaiOrgPlugin(deps: { fetchFn?: typeof fetch; now?: () =
           roleKey: String(params.roleKey ?? ""),
           displayName: String(params.displayName ?? ""),
           agentId: typeof params.agentId === "string" && params.agentId.trim() ? params.agentId.trim() : null,
+        });
+      });
+
+      // The data channel has no verified caller. Keep all source bodies on the action channel.
+      ctx.actions.register("source-read", async (params, actorCtx) => {
+        const { companyId, userId } = verifyBoardUserScope(params, actorCtx, "source-read");
+        return protectSourceResult(async () => {
+          const callerIsAdmin = await governance.isActiveAdmin(companyId, userId);
+          const callerRoles = callerIsAdmin ? [] : await governance.resolveUserRoles(companyId, userId);
+          if (!callerIsAdmin && !callerRoles.length) {
+            throw new SourceError("Only an active administrator or authorized role member can read business sources.");
+          }
+          return feishu.readSource(companyId, String(params.sourceId ?? "").trim(), undefined, { callerIsAdmin, callerRoles });
+        });
+      });
+
+      ctx.actions.register("source-save", async (params, actorCtx) => {
+        const { companyId, userId } = verifyBoardUserScope(params, actorCtx, "source-save");
+        return protectSourceResult(async () => {
+          if (!await governance.isActiveAdmin(companyId, userId)) {
+            throw new SourceError("Only an active administrator can save business sources.");
+          }
+          return feishu.saveManualSource(companyId, userId, params);
         });
       });
 

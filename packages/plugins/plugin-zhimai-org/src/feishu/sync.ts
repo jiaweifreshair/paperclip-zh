@@ -13,6 +13,7 @@ import type { BusinessEntityStore } from "../entities/store.js";
 import type { CompanyEventStream } from "../events/stream.js";
 import type { DecisionMemoryStore } from "../memory/decisions.js";
 import { detectSensitiveLeak } from "../flows/engine.js";
+import { MANUAL_VALID_UNTIL_MS, parseManualSource, SourceError } from "./manual.js";
 
 const SYNC_PERIOD_MS = 5 * 60_000;
 const LEASE_WINDOW_MS = 10 * 60_000;
@@ -23,7 +24,7 @@ export type FeishuSourceRow = {
   id: string;
   companyId: string;
   sourceKey: string;
-  sourceType: FeishuSourceType;
+  sourceType: FeishuSourceType | "manual";
   title: string;
   body: string;
   contentHash: string;
@@ -59,7 +60,7 @@ function mapSource(row: Record<string, unknown>): FeishuSourceRow {
     id: String(row.id),
     companyId: String(row.company_id),
     sourceKey: String(row.source_key),
-    sourceType: String(row.source_type) as FeishuSourceType,
+    sourceType: String(row.source_type) as FeishuSourceRow["sourceType"],
     title: String(row.title ?? ""),
     body: String(row.body ?? ""),
     contentHash: String(row.content_hash ?? ""),
@@ -177,6 +178,9 @@ export class FeishuSyncService {
     if (!/^[a-zA-Z0-9._:-]{1,120}$/.test(input.sourceKey)) {
       throw new Error("Invalid sourceKey format");
     }
+    if (!["docx", "wiki", "bitable", "minutes"].includes(input.sourceType) || input.sourceKey.startsWith("manual:")) {
+      throw new Error("Invalid Feishu source type or reserved manual source key");
+    }
     const region: FeishuRegion | undefined =
       input.region === "intl" ? "intl" : input.region === "cn" ? "cn" : undefined;
     const config: FeishuSourceConfig = {
@@ -194,6 +198,7 @@ export class FeishuSyncService {
       `SELECT * FROM ${table(this.ctx)} WHERE company_id = $1 AND source_key = $2`,
       [companyId, input.sourceKey],
     );
+    if (existing[0]?.source_type === "manual") throw new Error("Cannot reconnect a manual source to Feishu.");
     const id = existing[0] ? String(existing[0].id) : randomUUID();
     const grants = [...new Set((input.grants ?? []).map((g) => g.trim()).filter(Boolean))];
     const syncToWiki = Boolean(input.syncToWiki);
@@ -273,6 +278,7 @@ export class FeishuSyncService {
     );
     if (!rows[0]) throw new Error(`Feishu source ${sourceId} not found`);
     const current = mapSource(rows[0]);
+    if (current.sourceType === "manual") throw new Error("Cannot sync a manual source from Feishu.");
     const now = this.now();
 
     if (options.acknowledgeReview) {
@@ -495,17 +501,85 @@ export class FeishuSyncService {
     }
   }
 
+  async saveManualSource(companyId: string, userId: string, params: Record<string, unknown>) {
+    const { sourceId, expectedRev, title, body, grants } = parseManualSource(params);
+    const id = sourceId ?? randomUUID();
+    const contentHash = sha256(body);
+    const now = this.now();
+    const rev = (expectedRev ?? 0) + 1;
+    const conflict = "资料版本或权限已变更，请重新打开后再编辑。";
+    const adminTable = `${this.ctx.db.namespace}.org_admins`;
+    // Recheck admin status, type, lease and revision in the write itself. A stale
+    // edit must never restore access after an admin handover or grant change.
+    if (sourceId) {
+      const current = await this.readSource(companyId, id, undefined, { callerIsAdmin: true });
+      if (current.sourceType !== "manual") throw new SourceError("飞书原件只读，如需编辑请另存副本。");
+      if (current.rev !== expectedRev) throw new SourceError(conflict);
+      // Do not invalidate an active case just because the editor saved unchanged text.
+      if (current.title === title && current.body === body && current.grants.length === grants.length
+        && current.grants.every((role, index) => role === grants[index])) {
+        return current;
+      }
+      const result = await this.ctx.db.execute(
+        `UPDATE ${table(this.ctx)}
+         SET body = $1, title = $2, content_hash = $3, grants = $4::jsonb,
+             rev = rev + 1, last_verified_ms = $5, updated_at = now()
+         WHERE company_id = $6 AND id = $7 AND rev = $8 AND source_type = 'manual'
+           AND NOT review_required AND lease_until_ms > $5
+           AND EXISTS (SELECT 1 FROM ${adminTable} WHERE company_id = $6 AND user_id = $9 AND status = 'active')`,
+        [body, title, contentHash, JSON.stringify(grants), now, companyId, id, expectedRev, userId],
+      );
+      if (result.rowCount !== 1) throw new SourceError(conflict);
+      await this.memories?.revokeBySource(companyId, id, rev);
+    } else {
+      const result = await this.ctx.db.execute(
+        `INSERT INTO ${table(this.ctx)}
+         (id, company_id, source_key, source_type, title, grants, body, content_hash,
+          lease_until_ms, last_verified_ms, next_sync_ms)
+         SELECT $1, $2, $3, 'manual', $4, $5::jsonb, $6, $7, $8, $9, $8
+         WHERE EXISTS (SELECT 1 FROM ${adminTable} WHERE company_id = $2 AND user_id = $10 AND status = 'active')`,
+        [id, companyId, `manual:${id}`, title, JSON.stringify(grants), body, contentHash, MANUAL_VALID_UNTIL_MS, now, userId],
+      );
+      if (result.rowCount !== 1) throw new SourceError(conflict);
+    }
+    await this.entities?.indexFromFeishuBody(companyId, id, rev, MANUAL_VALID_UNTIL_MS, body, grants, { manual: true });
+    await this.events?.emit(companyId, sourceId ? "source.updated" : "source.created", "manual_source", id, { rev, userId });
+    const saved = await this.readSource(companyId, id, undefined, { callerIsAdmin: true });
+    if (saved.rev !== rev) throw new SourceError(conflict);
+    return saved;
+  }
+
+  async listReadableSources(
+    companyId: string,
+    options: { callerIsAdmin: boolean; callerRoles: string[]; query?: string; limit?: number },
+  ) {
+    const query = options.query?.trim().toLowerCase();
+    const limit = Math.min(100, Math.max(1, Math.trunc(options.limit ?? 20)));
+    const roles = new Set(options.callerRoles);
+    const now = this.now();
+    const sources = (await this.listSourcesMetadata(companyId))
+      .filter((s) => !s.reviewRequired && s.leaseUntilMs > now
+        && (options.callerIsAdmin || !s.grants.length || s.grants.some((role) => roles.has(role)))
+        && (!query || s.title.toLowerCase().includes(query)))
+      .slice(0, limit)
+      .map(({ id, sourceType, title, rev }) => ({ id, sourceType, title, rev }));
+    return { sources };
+  }
+
   async readSource(
     companyId: string,
     sourceId: string,
     roleKey?: string,
     options: { callerIsAdmin?: boolean; callerRoles?: string[] } = {},
   ) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sourceId)) {
+      throw new SourceError("Invalid sourceId");
+    }
     const rows = await this.ctx.db.query<Record<string, unknown>>(
       `SELECT * FROM ${table(this.ctx)} WHERE company_id = $1 AND id = $2`,
       [companyId, sourceId],
     );
-    if (!rows[0]) throw new Error(`Feishu source ${sourceId} not found`);
+    if (!rows[0]) throw new SourceError(`Source ${sourceId} not found`);
     const src = mapSource(rows[0]);
 
     // Fail CLOSED: restricted sources require either company admin or an authorized server-verified role.
@@ -516,17 +590,17 @@ export class FeishuSyncService {
           .filter(Boolean),
       );
       if (!src.grants.some((g) => effectiveRoles.has(g))) {
-        throw new Error(`Not authorized to read restricted Feishu source ${sourceId}`);
+        throw new SourceError(`Not authorized to read restricted source ${sourceId}`);
       }
     }
     if (src.reviewRequired) {
-      throw new Error(
-        `Feishu source ${sourceId} changed while lease was expired; admin must acknowledge review for hash ${src.contentHash} (grants preserved).`,
+      throw new SourceError(
+        `Feishu source ${sourceId} changed while lease was expired; admin must acknowledge review.`,
       );
     }
     if (src.leaseUntilMs <= this.now()) {
-      throw new Error(
-        `Feishu source ${sourceId} lease expired (${src.lastError ?? "sync required"}). Run zhimai_feishu_sync.`,
+      throw new SourceError(
+        `Feishu source ${sourceId} lease expired or access revoked. Run zhimai_feishu_sync.`,
       );
     }
 
@@ -556,7 +630,7 @@ export class FeishuSyncService {
     return rows.map((r) => ({
       id: String(r.id),
       sourceKey: String(r.source_key),
-      sourceType: String(r.source_type) as FeishuSourceType,
+      sourceType: String(r.source_type) as FeishuSourceRow["sourceType"],
       title: String(r.title ?? ""),
       contentHash: String(r.content_hash ?? ""),
       rev: Number(r.rev ?? 1),
@@ -573,13 +647,13 @@ export class FeishuSyncService {
     const rows = companyId
       ? await this.ctx.db.query<{ id: string; company_id: string }>(
           `SELECT id, company_id FROM ${table(this.ctx)}
-           WHERE company_id = $1 AND next_sync_ms <= $2
+           WHERE company_id = $1 AND next_sync_ms <= $2 AND source_type <> 'manual'
            ORDER BY next_sync_ms ASC LIMIT 25`,
           [companyId, now],
         )
       : await this.ctx.db.query<{ id: string; company_id: string }>(
           `SELECT id, company_id FROM ${table(this.ctx)}
-           WHERE next_sync_ms <= $1
+           WHERE next_sync_ms <= $1 AND source_type <> 'manual'
            ORDER BY next_sync_ms ASC LIMIT 25`,
           [now],
         );

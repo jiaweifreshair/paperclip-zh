@@ -2,6 +2,13 @@ import { ApiError, api } from "../api/client";
 
 export const ZHIMAI_PLUGIN_ORG_ID = "zhimai.plugin-org";
 
+export function makeIdempotencyKey(prefix: string): string {
+  const rand = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `web-${prefix}-${rand}`;
+}
+
 export interface PluginGanglion {
   mission: string;
   leadRole: string;
@@ -10,6 +17,7 @@ export interface PluginGanglion {
 }
 
 export interface PluginFlowDefinition {
+  hasCollaboration?: boolean;
   id: string;
   scene: string;
   version: string;
@@ -42,7 +50,10 @@ export interface PluginFlowDelivery {
   memoryId?: string;
 }
 
+export type CollaborationPhase = "queued" | "review" | "decision" | "closed" | "accepted";
+
 export interface PluginFlowCase {
+  collaborationPhase?: CollaborationPhase;
   id: string;
   companyId: string;
   definitionId: string;
@@ -158,6 +169,7 @@ export interface PluginOrgGovernance {
   identities: PluginOrgIdentity[];
   memberRoles: PluginOrgMemberRole[];
   feishuSources: PluginFeishuSourceMeta[];
+  feishuSourcesFailed?: boolean;
 }
 
 export interface PluginOrgMemory {
@@ -192,8 +204,23 @@ export function formatPluginOrgError(error: unknown, fallback = "操作未完成
       : typeof body?.error === "string"
         ? body.error
         : error.message;
+    if (/failed query|\bselect .+ from |\binsert into |\bupdate .+ set /i.test(raw)) {
+      return "暂时无法访问数据，请稍后重试。";
+    }
     if (/not an active administrator/i.test(raw)) {
       return "当前账号不是公司有效管理员，也尚未获得对应神经元的任职。";
+    }
+    if (/requires an authorized referenceSourceId/i.test(raw)) {
+      return "未匹配到有效资料。请选择可用的资料，或核对客户、订单、商品和直播场次。";
+    }
+    if (/changed mid-flight/i.test(raw)) {
+      return "流程引用的资料版本已变更。请核对新版内容后重新发起，原流程不会自动切换版本。";
+    }
+    if (/not authorized to read restricted source/i.test(raw)) {
+      return "当前岗位无权查看这份资料，请刷新后重新选择。";
+    }
+    if (/not authorized to use restricted reference source/i.test(raw)) {
+      return "当前岗位无权引用这份资料，请刷新后重新选择。";
     }
     if (/not authorized to/i.test(raw)) {
       return "当前节点归属其他神经元，你的账号暂无审批或操作权限。";
@@ -239,11 +266,20 @@ async function callPluginAction<T>(
   return envelope.data;
 }
 
-export function fetchPluginFlows(
+export async function fetchPluginFlows(
   companyId: string,
   filter: { scene?: string; state?: string; limit?: number } = {},
 ) {
-  return callPluginData<PluginFlowsData>(companyId, "flows", filter);
+  const flows = await callPluginData<PluginFlowsData>(companyId, "flows", filter);
+  if (import.meta.env.MODE !== "organization") return flows;
+  const ids = flows.cases.map(row => row.id).join(",");
+  const { scenes, phases } = await api.get<{ scenes: string[]; phases: Record<string, CollaborationPhase> }>(
+    `/companies/${companyId}/collaboration/flows?ids=${encodeURIComponent(ids)}`,
+  );
+  return {
+    definitions: flows.definitions.map(def => ({...def, hasCollaboration:scenes.includes(def.scene)})),
+    cases: flows.cases.map(row => ({...row, collaborationPhase:phases[row.id]})),
+  };
 }
 
 export function fetchPluginFlowDetail(companyId: string, caseId: string) {
@@ -371,6 +407,39 @@ export function managePluginIdentity(
   return callPluginAction<unknown>(companyId, "identity-manage", params);
 }
 
+export type PluginSourceDocument = Pick<PluginFeishuSourceMeta,
+  "id" | "sourceKey" | "sourceType" | "title" | "rev" | "grants" | "syncToWiki" | "leaseUntilMs"
+> & { body: string; contentHash: string };
+
+export function readPluginSource(companyId: string, sourceId: string) {
+  return callPluginAction<PluginSourceDocument>(companyId, "source-read", { sourceId });
+}
+
+export function savePluginSource(companyId: string, params: {
+  title: string; body: string; grants: string[];
+} & ({ sourceId: string; expectedRev: number } | { sourceId?: never; expectedRev?: never })) {
+  return callPluginAction<PluginSourceDocument>(companyId, "source-save", params);
+}
+
 export function syncPluginFeishuDue(companyId: string) {
   return callPluginAction<{ syncedCount: number }>(companyId, "feishu-sync-due", {});
+}
+
+export interface FeishuLocation {
+  sourceType: "docx" | "wiki" | "bitable" | "minutes";
+  region: "cn" | "intl";
+  token: string;
+  tableId?: string;
+  viewId?: string;
+  recordId?: string;
+}
+
+export function connectPluginFeishu(
+  companyId: string,
+  params: FeishuLocation & { sourceKey: string; grants: string[] },
+) {
+  return callPluginAction<{
+    sourceId: string;
+    status: "synced" | "review_required" | "revoked" | "config_error" | "grace_preserved" | "lease_expired" | "conflict";
+  }>(companyId, "feishu-connect", { ...params, syncToWiki: false });
 }

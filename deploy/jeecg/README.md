@@ -1,0 +1,52 @@
+# 在 Paperclip 业务流程中配置人机协同
+
+JeecgBoot 负责用户登录、组织、部门和角色。员工和管理员在 JeecgBoot 顶栏点“智能协同”，进入当前公司的 `/业务前缀/business-flows?tab=collaboration`。“人机协同”和“资料管理”使用同一个 Paperclip 页面。管理员按人分配权限，员工在同一业务流程页查看“我的任务”“待我处理”“神经节”“神经元”和“验收记录”。
+
+## 入口和数据
+
+- `ui/src/pages/BusinessFlows.tsx` 保留案卷、神经节、蓝图、资料、治理和团队经验库。案卷可打开对应的协同任务。组织版的神经节创建和编辑共用 `ui/src/features/collaboration/GanglionEditor.tsx`。
+- “人员与 Agent”在当前组织内按姓名或部门查找。选择单个神经元或整个神经节，设置负责人、复核人、决策人和协作人。可给一人关联多项资源，也可为同一职责选择多人。派单时另填本次目标。已派任务保留参与人及原始版本，当前权限收回后旧参与人不能继续操作。原待办可移交给仍在岗的同职责人员。
+- `server/src/jeecg/server.mjs` 提供组织版入口。`/organization/session` 只接受来自指定组织前端的会话交换。管理员与员工都要经过 JeecgBoot 认证。浏览器只持有当前入口的 HttpOnly 会话标识，服务重启需要重新登录。每个业务请求重新校验成员状态。只有协同管理员通过 bindBoard 建立工作区成员记录，普通成员使用租户对应的工作区范围，组织版没有第二套注册、密码或组织编辑入口。
+- `server/src/services/collaboration` 复用插件的流程引擎、交付、事件和决策记忆，`004_jeecg_collaboration.sql` 只引入组织映射、分工和任务流转三张表。自动交付不生成个人签字。普通版沿用原有工作区目录和岗位任职，不使用组织版的测试名单。
+
+## 构建与运行
+
+以下命令从 paperclip-zh 根目录运行。JeecgBoot 集成脚本写入指定的构建副本，会启用系统租户控制、修改默认登录视图并接入原生顶栏。使用适配 JeecgBoot 3.9 的后端和 Vue3 前端副本，按原项目流程编译。新的部署只需 JeecgBoot 和 Paperclip。
+
+```sh
+python3 deploy/jeecg/integrate.py --backend "$JEECG_BACKEND_COPY" --frontend "$JEECG_VUE_COPY"
+pnpm --dir packages/plugins/plugin-zhimai-org build
+pnpm --dir ui build:organization
+pnpm --dir server start:jeecg
+```
+
+Jeecg 前端构建时设置 `VITE_ZHIMAI_BOARD_ORIGIN` 指向 Paperclip 站点。服务端从进程环境读取设置。联调采用同站点的两个端口。部署时要验证同站 Cookie、反向代理和跨域配置。组织版进程默认监听回环地址，由站点代理转发到 `ZM_PORT`。
+
+| 变量 | 用途 |
+| --- | --- |
+| `JEECG_URL` | 后端根地址，包含服务上下文，不带尾斜杠 |
+| `ZM_ORG_URL` | JeecgBoot 管理前端地址 |
+| `ZM_ORIGIN` | Paperclip 组织版站点的源地址 |
+| `ZM_TENANT` | 此入口服务的租户编号 |
+| `DATABASE_URL` | 已完成 Paperclip 原生迁移的 PostgreSQL 库，连接信息只通过部署环境注入 |
+| `ZM_RUNNER` | `statistics` 使用两期销量计算工具。`model` 使用经批准的兼容推理服务，另配 `ZM_MODEL_URL`、`ZM_MODEL` 及所需的 `ZM_MODEL_KEY` |
+
+首次启动由 Paperclip 加载内置的 `zhimai.plugin-org` 插件并执行插件迁移。已有组织需先备份，核对插件版本、迁移记录、目标公司的 UUID、JeecgBoot 签发地址及租户，再在插件的 `jeecg_directory` 建立唯一映射。保留原公司、Agent 和历史案卷。人员授权只使用本租户的有效用户 ID。JeecgBoot 租户角色码为 `zhimai_collab_admin_<租户号>`。原插件中涉及资料编辑和岗位治理的权限仍依照 `org_admins`，授权时使用 `jeecg:<公司UUID>:<用户ID>`，不自动扩大原治理权限。组织登录涉及真实用户时应先验证管理员入口和回退路径。
+
+旧构建命令 `node deploy/jeecg/build.mjs` 同样只构建 `ui/dist-organization`。组织版不再托管单独的工作台。浏览器从组织顶栏进入 `/business-flows`，服务器按已验证的租户跳转至该公司的协作页面。员工业务请求仅限当前组织和分工。服务器拒绝成员访问管理员 API 和实时事件，原有 `/client`、`/api/login`、`/api/captcha` 返回 404。会话在进程内保存，多实例共享会话未验证。
+
+### 本机皓湖演练
+
+[商家管理、任务流转与人效口径](haohu/README.md) 包含批量录入说明、原生工单交付校验、部署与回退步骤。
+
+本机 43129 为已有私有工作区的演练部署，仅在指定回环地址和显式开关下使用 `haohu-trial.mjs`。这条路径使用已有 Agent、原案卷和本机演练数据，模拟验收仅记录在本机。请将 43129 限定在原有受信任的本机连接内。多人部署使用上文的组织版服务器和正式租户映射，不可将演练入口当作面向员工开放的认证服务。
+
+## 隔离测试
+
+测试数据只用于本机新建的临时空库。测试所用账号、密码、会话和数据库地址不随源码分发。`tests/Seed.java` 生成虚构成员、随机口令文件和测试 SQL。`tests/menu.py` 只选原生菜单与字典。将测试材料放在私有目录中，设置 `ZM_FIXTURE` 指向该目录。正式环境不设置 `ZM_LOCAL_TEST`、`ZM_EMPTY_DEMO`，由 JeecgBoot 校验登录和验证码。
+
+- 空库初始化使用 `ZM_LOCAL_TEST=1`、`ZM_EMPTY_DEMO=1` 和已迁移的回环测试库 `zhimai_flows`。在插件准备完毕后只运行一次 `node deploy/jeecg/tests/prepare.mjs`。
+- `node deploy/jeecg/tests/accept.mjs` 验证分工、版本、防重、移交、各交付模式和冻结恢复，会改动虚构账号与联调任务。
+- `node deploy/jeecg/tests/show.mjs "$OUT"` 在两套网页中用独立浏览器会话验证管理员配置、员工派单、退回重做、复核决策和回看，写入录像、截图、事件与时间轴。需要 Chrome 和 Playwright 视频依赖。
+- `node deploy/jeecg/tests/receipt.mjs "$OUT"` 读取已录制任务，对照 PostgreSQL 验收和知识记录。
+- `node deploy/jeecg/tests/preview.mjs --visible` 用测试账号打开原管理页面，临时浏览器关闭后结束。

@@ -1,0 +1,322 @@
+import { Center, tabs, historyTab, pendingCount } from "./agency/Center";
+import { AgencyEdit } from "./agency/Edit";
+import { useState, useEffect, useRef } from "react";
+
+import { RefreshCw, X, CheckCircle2 } from "lucide-react";
+import { People } from "./People";
+import { adminNav, Resources } from "./Resources";
+import { Tasks, NewTask, pending } from "./Tasks";
+
+async function request(op, data = {}, view = "client", rehearsal = false) {
+  const path = rehearsal ? "http://127.0.0.1:46377/haohu/api/" : "/api/";
+  const res = await fetch(path + op, {
+    method: "POST",
+    credentials: rehearsal ? "include" : "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ view, ...data }),
+  });
+  const j = await res.json();
+  if (!res.ok)
+    throw Object.assign(new Error(j.error || "请重新加载"), {
+      status: res.status,
+    });
+  return j;
+}
+export function Workspace({
+  rehearsal = false,
+  inlineEmployee = false,
+  employeeNav,
+  Editor,
+  onChanged,
+  taskId,
+  companyId,
+  groupView,
+  edit,
+  start,
+}) {
+  const admin = !!Editor;
+  const call = (op, data) =>
+    request(op, { ...data, companyId }, admin ? "admin" : "client", rehearsal);
+  const navs = admin ? adminNav : employeeNav;
+  const [s, show] = useState(null),
+    [nav, go] = useState(
+      taskId
+        ? "tasks"
+        : groupView || start || edit
+          ? "groups"
+          : rehearsal
+            ? "center"
+            : navs[0][0],
+    ),
+    [modal, open] = useState(null),
+    [msg, toast] = useState(null);
+  const [busy, setBusy] = useState(false),
+    [selected, choose] = useState(taskId || null);
+  const menu = s?.agency
+    ? [
+        ...tabs,
+        ...navs.filter(([key]) => ["people", "groups", "units"].includes(key)),
+        historyTab,
+      ]
+    : navs;
+  const [error, setError] = useState("");
+  const generation = useRef(0),
+    timer = useRef();
+  const notify = (text, error = false) => {
+    clearTimeout(timer.current);
+    toast({ text, error });
+    timer.current = setTimeout(() => toast(null), 3600);
+  };
+  const reset = () => {
+    generation.current++;
+    show(null);
+    open(null);
+    if (!rehearsal) location.assign("/organization");
+  };
+  const fail = (e) => {
+    if (
+      e.status === 401 ||
+      (e.status === 403 && admin && e.message.includes("协同管理员"))
+    )
+      reset();
+    setError(e.message);
+    notify(e.message, true);
+  };
+  const refresh = async () => {
+    const version = ++generation.current;
+    const data = await call("state");
+    if (generation.current === version) {
+      setError("");
+      show(data);
+    }
+  };
+  useEffect(() => {
+    refresh().catch(fail);
+  }, []);
+  useEffect(() => {
+    if (!s || busy || modal) return;
+    const revalidate = () => {
+      if (document.visibilityState === "visible") refresh().catch(fail);
+    };
+    const id = setInterval(revalidate, 10000);
+    document.addEventListener("visibilitychange", revalidate);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, [!!s, busy, !!modal]);
+  const initial = useRef(false);
+  useEffect(() => {
+    if (!s || !admin || initial.current) return;
+    initial.current = true;
+    if (taskId && !s.tasks.some((t) => t.id === taskId))
+      notify("未找到该任务，请检查组织与权限", true);
+    if (!start && !edit) return;
+    if (edit === "new") {
+      open({});
+      return;
+    }
+    const r = s.resources.find((n) => n.scene === (edit || start));
+    if (!r?.version) {
+      notify("未找到该神经节", true);
+      return;
+    }
+    if (start && !r.canStart) {
+      notify("请由已授权的负责人派单", true);
+      return;
+    }
+    open({ r, start: !!start });
+  }, [s, admin, edit, start, taskId]);
+  const perform = async (action) => {
+    if (busy) return false;
+    setBusy(true);
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const act = (op, data) =>
+    perform(async () => {
+      const result = await call(op, data);
+      open(null);
+      if (op === "dispatch") {
+        choose(result.id);
+        go("center");
+      } else if (op === "agency-action") {
+        if (nav === "inbox") choose(null);
+      } else if (result.id && op !== "merchant") {
+        choose(result.id);
+        go("tasks");
+      }
+      await refresh();
+      if (!["dispatch", "agency-action", "merchant"].includes(op))
+        onChanged?.();
+      notify(
+        {
+          merchant: "店铺已保存",
+          dispatch: "已创建 " + result.ids?.length + " 张独立任务",
+          "agency-action": "操作已记录",
+          configure: "协同配置已保存",
+          recheck: "已提交复验，原工单保持不变",
+          create: "任务已创建",
+          return: "已退回负责人",
+          review: "已提交决策人",
+          run: "已重新提交",
+          accept: s?.rehearsal
+            ? "演练已验收，正式签收仍由所有者办理"
+            : "已验收，成果已归档",
+          comment: "说明已添加",
+          handover: "待办已移交",
+        }[op],
+      );
+    });
+
+  return (
+    <>
+      {msg && (
+        <div role="status" className={"toast " + (msg.error ? "error" : "")}>
+          <CheckCircle2 />
+          {msg.text}
+        </div>
+      )}
+      {!s ? (
+        <div className="empty">
+          {error ? (
+            <>
+              <span role="alert">{error}</span>
+              {rehearsal && (
+                <a className="dark" href="http://127.0.0.1:46376/">
+                  前往组织登录
+                </a>
+              )}
+              <button onClick={() => refresh().catch(fail)}>重试</button>
+            </>
+          ) : (
+            "正在读取协同任务…"
+          )}
+        </div>
+      ) : (
+        <div className="board">
+          <main>
+            <header className="row spread">
+              <nav className="row wrap">
+                {menu.map(([key, title, Icon]) => (
+                  <button
+                    key={key}
+                    className={nav === key ? "active" : ""}
+                    onClick={() => {
+                      go(key);
+                      choose(null);
+                    }}
+                  >
+                    <Icon />
+                    {title}
+                    {key === "inbox" && pendingCount(s.agency.tasks) > 0 && (
+                      <i>{pendingCount(s.agency.tasks)}</i>
+                    )}
+                    {key === "todo" && s.tasks.some(pending) && (
+                      <i>{s.tasks.filter(pending).length}</i>
+                    )}
+                  </button>
+                ))}
+              </nav>
+              <button
+                onClick={() =>
+                  perform(async () => {
+                    await refresh();
+                    onChanged?.();
+                    notify("已更新");
+                  })
+                }
+              >
+                <RefreshCw />
+                刷新
+              </button>
+            </header>
+            {inlineEmployee && !s.rehearsal && (
+              <div className="callout">
+                <b>{s.organization}</b>　{s.me.name}　
+                <a href="/organization">组织账号 ↗</a>
+              </div>
+            )}
+            {s.rehearsal && (
+              <div className="callout">
+                <b>{s.organization}</b>　{s.me.name}
+                　·　模拟业务数据，演练验收与所有者签收分开记录。
+                <a href="http://127.0.0.1:46376/">
+                  {admin ? " 组织管理" : " 组织账号"} ↗
+                </a>
+              </div>
+            )}
+            {s.agency && tabs.some(([k]) => k === nav) ? (
+              <Center {...{ s, nav, open, act, selected, choose, busy, go }} />
+            ) : admin && nav === "people" ? (
+              <People s={s} onEdit={(r, personId) => open({ r, personId })} />
+            ) : ["groups", "units"].includes(nav) ? (
+              <Resources
+                s={s}
+                nav={nav}
+                onEdit={(r) => open({ r })}
+                onCreate={() => open({})}
+                onStart={(r) => open({ r, start: true })}
+              />
+            ) : (
+              <Tasks {...{ s, nav, selected, choose, busy, act }} />
+            )}
+          </main>
+          {modal && s.agency && (modal.start || modal.merchant) ? (
+            <AgencyEdit
+              s={s}
+              modal={modal}
+              cancel={() => open(null)}
+              submit={act}
+              busy={busy}
+            />
+          ) : (
+            modal && (
+              <div className="shade">
+                <div className="dialog" role="dialog" aria-modal="true">
+                  <div className="row spread">
+                    <h2>
+                      {modal.start
+                        ? "发起任务"
+                        : modal.r
+                          ? "配置协同 · " + modal.r.name
+                          : "新建神经节"}
+                    </h2>
+                    <button onClick={() => open(null)} aria-label="关闭">
+                      <X />
+                    </button>
+                  </div>
+                  {modal.start ? (
+                    <NewTask
+                      s={s}
+                      busy={busy}
+                      r={modal.r}
+                      save={(v) => act("create", v)}
+                    />
+                  ) : (
+                    Editor && (
+                      <Editor
+                        s={s}
+                        personId={modal.personId}
+                        busy={busy}
+                        r={modal.r}
+                        save={(v) => act("configure", v)}
+                      />
+                    )
+                  )}
+                </div>
+              </div>
+            )
+          )}
+        </div>
+      )}
+    </>
+  );
+}

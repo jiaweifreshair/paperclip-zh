@@ -315,6 +315,9 @@ function initializeRuntimeConfigConsumers(config: ReturnType<typeof loadConfig>)
 }
 
 export async function startServer(): Promise<StartedServer> {
+  if (process.env.ZM_TENANT || process.env.ZM_AUTH_MODE === "jeecg") {
+    throw new Error("JeecgBoot 组织版仅允许使用 start:jeecg 启动，旧账号入口已停用。");
+  }
   const startupDatabase: StartupDatabaseTeardown = { close: null };
   try {
     return await startServerWithDatabaseTeardown(startupDatabase);

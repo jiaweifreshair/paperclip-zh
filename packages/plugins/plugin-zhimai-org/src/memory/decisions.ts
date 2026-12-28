@@ -151,14 +151,15 @@ export class DecisionMemoryStore {
   }
 
   /** Supersede all decision memories derived from a revoked Feishu knowledge source. */
-  async revokeBySource(companyId: string, sourceId: string): Promise<number> {
+  async revokeBySource(companyId: string, sourceId: string, beforeRev?: number): Promise<number> {
     const cleanSource = sourceId.trim();
     if (!cleanSource) return 0;
     const res = await this.ctx.db.execute(
       `UPDATE ${tbl(this.ctx)}
        SET status = 'superseded'
-       WHERE company_id = $1 AND status = 'active' AND source_revs ? $2`,
-      [companyId, cleanSource],
+       WHERE company_id = $1 AND status = 'active' AND source_revs ? $2
+         ${beforeRev === undefined ? "" : "AND (source_revs ->> $2::text)::integer < $3"}`,
+      beforeRev === undefined ? [companyId, cleanSource] : [companyId, cleanSource, beforeRev],
     );
     return res.rowCount;
   }

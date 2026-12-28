@@ -45,6 +45,7 @@ export class GanglionRegistry {
     private readonly ctx: PluginContext,
     private readonly sensitive: (value: string) => string | null,
     private readonly events?: CompanyEventStream,
+    private readonly directoryLock?: (companyId: string, adminId: string) => PluginDatabaseWrite,
   ) {}
 
   private get definitions() { return this.ctx.db.namespace + ".flow_definitions"; }
@@ -164,7 +165,7 @@ export class GanglionRegistry {
     // Serialize concurrent name checks per organization using an existing admin row.
     // The host rolls the entire batch back if any statement does not affect exactly one row.
     const admins = this.ctx.db.namespace + ".org_admins";
-    const writes: PluginDatabaseWrite[] = [{
+    const writes: PluginDatabaseWrite[] = [this.directoryLock ? this.directoryLock(companyId, adminId) : {
       sql: `UPDATE ${admins} SET status = status
             WHERE company_id = $1 AND user_id = (SELECT user_id FROM ${admins} WHERE company_id = $1 ORDER BY user_id LIMIT 1)
               AND EXISTS (SELECT 1 FROM ${admins} WHERE company_id = $1 AND user_id = $2 AND status = 'active')`,

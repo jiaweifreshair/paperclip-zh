@@ -187,8 +187,12 @@ function stableHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-export function detectSensitiveLeak(text: string): string | null {
+export function detectCredentialLeak(text: string): string | null {
   const value = text.normalize("NFKC");
+  if (/(?:密码|密钥|口令|\b(?:password|api[_ -]?key|access[_ -]?token|app[_ -]?secret))\s*[:=]\s*\S+/i.test(value)) {
+    return "credential";
+  }
+  if (/-----BEGIN (?:\w+ )?PRIVATE KEY-----|\bsk-[A-Za-z0-9_-]{20,}/.test(value)) return "private_key";
   if (/\bAKIA[0-9A-Z]{16}\b/.test(value)) return "aws_access_key";
   if (/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/.test(value))
     return "github_token";
@@ -196,6 +200,13 @@ export function detectSensitiveLeak(text: string): string | null {
   if (/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/.test(value)) return "jwt";
   if (/\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis):\/\/\S+/i.test(value)) return "db_uri";
   if (/\bcli_[a-f0-9]{16,}\b/i.test(value)) return "feishu_app_id";
+  return null;
+}
+
+export function detectSensitiveLeak(text: string): string | null {
+  const credentials = detectCredentialLeak(text);
+  if (credentials) return credentials;
+  const value = text.normalize("NFKC");
   if (
     /(?:银行卡号|身份证号|手机号|联系电话|收款账户|请求账户|到账账户|账户|充值流水|入账凭证|回单号|支付单号|退款号|请求单号|回执原单号|回执支付单号|回执退款号)\s*[:=：＝]\s*\S+/.test(
       value,
@@ -463,6 +474,11 @@ function findRewindIndex(spec: FlowDefinitionSpec, currentIndex: number): number
 }
 
 export type FlowEngineDeps = {
+  /** Injected by the authenticated directory host, never accepted from a tool / request. */
+  directory?: {
+    lock: (company: string, actor: string) => PluginDatabaseWrite;
+    mayDeliver: (row: FlowCaseRecord, actor: string, decision: "accept" | "return") => boolean;
+  };
   calculators?: CalculatorRegistry;
   entities?: BusinessEntityStore;
   memories?: DecisionMemoryStore;
@@ -492,8 +508,10 @@ export class FlowEngine {
   private readonly events?: CompanyEventStream;
   private readonly now: () => number;
 
+  private readonly directory?: FlowEngineDeps["directory"];
   constructor(private readonly ctx: PluginContext, deps: FlowEngineDeps = {}) {
-    this.ganglions = new GanglionRegistry(ctx, detectSensitiveLeak, deps.events);
+    this.directory = deps.directory;
+    this.ganglions = new GanglionRegistry(ctx, detectSensitiveLeak, deps.events, deps.directory?.lock);
     this.calculators = deps.calculators ?? new CalculatorRegistry();
     this.entities = deps.entities;
     this.memories = deps.memories;
@@ -607,7 +625,7 @@ export class FlowEngine {
 
     // Request the next card or wake the next agent only after the local commit.
     const step = spec.steps[row.nextIndex];
-    if (orchestrate && advance && step) {
+    if (orchestrate && advance && step && !row.materials.__directoryRoute) {
       if (row.state === "review") {
         const prompt = [step.output, step.check].filter(Boolean).join(" · ") || step.name;
         await this.orchestrateGateConfirmation(companyId, id, step, prompt);
@@ -618,7 +636,14 @@ export class FlowEngine {
     return this.readCase(companyId, id);
   }
 
-  private async replayCase(companyId: string, snapshot: Awaited<ReturnType<FlowEngine["readCase"]>>) {
+  private async replayCase(
+    companyId: string,
+    snapshot: Awaited<ReturnType<FlowEngine["readCase"]>>,
+    caller?: FlowCallerContext,
+  ) {
+    // Idempotency snapshots can contain allowed draft fields. Check the original
+    // binding against current access before returning any cached content.
+    await this.assertBoundSourcesStillValid(companyId, snapshot.case, caller);
     // The host can attach the card after the transaction. Never replace an older
     // response with a later revision that was not part of the original request.
     const row = await this.loadCaseRow(companyId, snapshot.case.id);
@@ -851,7 +876,7 @@ export class FlowEngine {
       },
     );
     if (!reservation.reserved && reservation.replay) {
-      return this.replayCase(companyId, reservation.replay);
+      return this.replayCase(companyId, reservation.replay, input.auth);
     }
     const reservedKey = reservation.reserved ? reservation.key : undefined;
     const lockTimestamp = reservation.reserved ? reservation.lockTimestamp : undefined;
@@ -862,6 +887,7 @@ export class FlowEngine {
       // idempotency, resume that exact case instead of creating a duplicate!
       if (reservation.reserved && reservation.existingCaseId) {
         const existingRow = await this.loadCaseRow(companyId, reservation.existingCaseId);
+        await this.assertBoundSourcesStillValid(companyId, existingRow, input.auth);
         const existingSpec = await this.loadDefinitionSpec(companyId, existingRow.definitionId);
         committedCase = true;
         return await this.commitChange(beginChange(existingRow), existingSpec, reservation, {
@@ -919,6 +945,7 @@ export class FlowEngine {
       if (input.entityRefs && this.entities) {
         const resolved = await this.entities.lookup(companyId, input.entityRefs, input.auth);
         for (const [k, v] of Object.entries(resolved.mergedAttributes)) {
+          if (k.startsWith("__")) continue;
           materials[k] = { value: v, origin: "entity", updatedAt: nowIso };
         }
         for (const [k, rev] of Object.entries(resolved.sourceRevs)) {
@@ -969,6 +996,7 @@ export class FlowEngine {
         referenceRev = src.rev;
         boundSources[input.referenceSourceId] = src.rev;
         for (const [k, v] of Object.entries(parseStructuredText(src.body))) {
+          if (k.startsWith("__")) continue;
           materials[k] = { value: v, origin: "feishu", sourceRev: src.rev, updatedAt: nowIso };
         }
       }
@@ -1006,6 +1034,10 @@ export class FlowEngine {
         if (!goal || goal.length > 500 || detectSensitiveLeak(goal)) throw new Error("请填写 1 至 500 字的脱敏目标。");
         await this.ganglions.dispatch(companyId, spec, defRow.id);
         materials.__ganglionOwner = { value: input.boardUserId, origin: "user", updatedAt: nowIso };
+      }
+      if (this.directory) {
+        if (!input.boardUserId) throw new Error("缺少组织发起人。");
+        materials.__directoryRoute = { value: input.boardUserId, origin: "user", updatedAt: nowIso };
       }
       const caseId = randomUUID();
       let linkedIssueId: string | null = null;
@@ -1078,7 +1110,7 @@ export class FlowEngine {
       } catch {
         // Fail CLOSED: never return previously copied Feishu materials when source was revoked/expired/unauthorized.
         stripDraftMaterials = true;
-        sourceBlockedMessage = "关联飞书资料已失效、变更或无读取权限，已阻断起草材料暴露，请重新同步核验。";
+        sourceBlockedMessage = "关联资料已失效、变更或无读取权限。请在资料管理中核对版本和访问权限。";
       }
     }
     const safeRow = sourceBlockedMessage ? { ...row, message: sourceBlockedMessage } : row;
@@ -1182,7 +1214,7 @@ export class FlowEngine {
       },
     );
     if (!reservation.reserved && reservation.replay) {
-      return this.replayCase(companyId, reservation.replay);
+      return this.replayCase(companyId, reservation.replay, input.caller);
     }
     const reservedKey = reservation.reserved ? reservation.key : undefined;
     const lockTimestamp = reservation.reserved ? reservation.lockTimestamp : undefined;
@@ -1519,7 +1551,7 @@ export class FlowEngine {
       },
     );
     if (!reservation.reserved && reservation.replay) {
-      return this.replayCase(companyId, reservation.replay);
+      return this.replayCase(companyId, reservation.replay, input.caller);
     }
     const reservedKey = reservation.reserved ? reservation.key : undefined;
     const lockTimestamp = reservation.reserved ? reservation.lockTimestamp : undefined;
@@ -1540,11 +1572,17 @@ export class FlowEngine {
       const lastStep = steps.at(-1);
       const owner = row.materials.__ganglionOwner?.value;
       const isGroup = isGanglion(row.scene);
-      if (isGroup && (!owner || !input.caller?.verifiedBoard || input.caller.agentId || input.caller.userId !== owner)) {
+      const managed = !!row.materials.__directoryRoute;
+      if (managed) {
+        if (!input.caller?.verifiedBoard || input.caller.agentId || !input.caller.userId ||
+            !this.directory?.mayDeliver(row, input.caller.userId, input.decision)) {
+          throw new Error("请由当前任务指定的复核人或决策人在智脉工作台处理。");
+        }
+      } else if (isGroup && (!owner || !input.caller?.verifiedBoard || input.caller.agentId || input.caller.userId !== owner)) {
         throw new Error("仅已验证的任务发起人可验收或退回神经节成果。");
       }
       if (
-        !isGroup && input.caller &&
+        !managed && !isGroup && input.caller &&
         !input.caller.isAdmin &&
         lastStep?.roleKey &&
         !callerHasRole(input.caller, lastStep.roleKey)
@@ -2271,13 +2309,13 @@ export class FlowEngine {
       }
       if (expectedRev != null && Number(src.rev) !== expectedRev) {
         throw new Error(
-          `Reference Feishu source ${sourceId} changed mid-flight (case bound to rev ${expectedRev}, live rev ${src.rev}); refresh case materials before advancing.`,
+          `Reference source ${sourceId} changed mid-flight (case bound to rev ${expectedRev}, live rev ${src.rev}); refresh case materials before advancing.`,
         );
       }
       const srcGrants = asRecord<string[]>(src.grants, []);
       if (caller && !callerMatchesGrants(caller, srcGrants)) {
         throw new Error(
-          `Caller is no longer authorized for restricted Feishu source ${sourceId} bound to this case.`,
+          `Caller is no longer authorized for restricted source ${sourceId} bound to this case.`,
         );
       }
     }

@@ -38,13 +38,14 @@ interface ManagerProps {
   isAdmin: boolean;
   disabled: boolean;
   onToggle: (def: GanglionDefinition) => void;
+  onConfigure?: (def?: GanglionDefinition) => void;
   onStart: (def: GanglionDefinition) => void;
   onGovernance: () => void;
   onSaved: (message: string) => void;
 }
 
 export function GanglionManager({
-  companyId, definitions, governance, isAdmin, disabled, onToggle, onStart, onGovernance, onSaved,
+  companyId, definitions, governance, isAdmin, disabled, onToggle, onConfigure, onStart, onGovernance, onSaved,
 }: ManagerProps) {
   // Freeze the revision opened by this editor. A background read must not advance its write fence.
   const [editing, setEditing] = useState<GanglionDefinition | "new" | null>(null);
@@ -70,7 +71,7 @@ export function GanglionManager({
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="ghost" onClick={onGovernance}>管理岗位<ArrowRight /></Button>
-          {isAdmin && <Button size="sm" disabled={disabled || ready < 2} onClick={() => setEditing("new")}>
+          {isAdmin && <Button size="sm" disabled={disabled || ready < 2} onClick={() => onConfigure ? onConfigure() : setEditing("new")}>
             <Plus />创建神经节
           </Button>}
         </div>
@@ -95,7 +96,7 @@ export function GanglionManager({
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
                   {isAdmin && <>
-                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setEditing(def)}><Pencil />编辑</Button>
+                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onConfigure ? onConfigure(def) : setEditing(def)}><Pencil />{onConfigure ? "配置协同" : "编辑"}</Button>
                     <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onToggle(def)}>
                       {def.enabled ? <><Pause />暂停</> : <><Play />恢复</>}
                     </Button>

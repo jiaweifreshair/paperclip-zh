@@ -97,8 +97,9 @@ export class BusinessEntityStore {
       sourceId?: string | null;
       sourceRev?: number;
       validUntilMs?: number;
+      manual?: boolean;
     },
-  ): Promise<BusinessEntityRow> {
+  ): Promise<BusinessEntityRow | null> {
     if (!VALID_TYPES.has(input.entityType)) {
       throw new Error(`Invalid entityType: ${String(input.entityType)}`);
     }
@@ -111,10 +112,14 @@ export class BusinessEntityStore {
     const validUntilMs = Number(input.validUntilMs ?? 0);
     const grants = [...new Set((input.grants ?? []).map((g) => g.trim()).filter(Boolean))];
 
-    await this.ctx.db.execute(
+    // Saving a copy must not transfer ownership of an existing business code
+    // or allow an older concurrent save to overwrite a newer revision.
+    const written = await this.ctx.db.execute(
       `INSERT INTO ${tbl(this.ctx)}
        (id, company_id, entity_type, entity_code, display_name, attributes, grants, source_id, source_rev, valid_until_ms)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10)
+       SELECT $1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10
+       ${input.manual ? `WHERE EXISTS (SELECT 1 FROM ${this.ctx.db.namespace}.feishu_sources
+         WHERE company_id = $2 AND id = $8 AND rev = $9 AND source_type = 'manual')` : ""}
        ON CONFLICT (company_id, entity_type, entity_code) DO UPDATE SET
          display_name = EXCLUDED.display_name,
          attributes = EXCLUDED.attributes,
@@ -122,7 +127,8 @@ export class BusinessEntityStore {
          source_id = EXCLUDED.source_id,
          source_rev = EXCLUDED.source_rev,
          valid_until_ms = EXCLUDED.valid_until_ms,
-         updated_at = now()`,
+         updated_at = now()
+       ${input.manual ? "WHERE business_entities.source_id = EXCLUDED.source_id AND business_entities.source_rev <= EXCLUDED.source_rev" : ""}`,
       [
         id,
         companyId,
@@ -137,11 +143,12 @@ export class BusinessEntityStore {
       ],
     );
 
+    if (written.rowCount === 0) return null;
     const rows = await this.ctx.db.query<Record<string, unknown>>(
       `SELECT * FROM ${tbl(this.ctx)} WHERE company_id = $1 AND entity_type = $2 AND entity_code = $3`,
       [companyId, input.entityType, entityCode],
     );
-    return mapRow(rows[0]!);
+    return rows[0] ? mapRow(rows[0]) : null;
   }
 
   /** Remove all indexed business entities originating from a revoked Feishu source. */
@@ -181,6 +188,7 @@ export class BusinessEntityStore {
     validUntilMs: number,
     body: string,
     grants: string[] = [],
+    options: { manual?: boolean } = {},
   ): Promise<BusinessEntityRow[]> {
     const indexed: BusinessEntityRow[] = [];
     const blocks = body
@@ -196,18 +204,18 @@ export class BusinessEntityStore {
         if (!hitKey) continue;
         const candidateCode = attrs[hitKey]!.trim();
         if (!candidateCode || candidateCode.length > 120) continue;
-        indexed.push(
-          await this.upsert(companyId, {
-            entityType: type,
-            entityCode: candidateCode,
-            displayName: (attrs["名称"] ?? candidateCode).slice(0, 120),
-            attributes: attrs,
-            grants,
-            sourceId,
-            sourceRev,
-            validUntilMs,
-          }),
-        );
+        const row = await this.upsert(companyId, {
+          entityType: type,
+          entityCode: candidateCode,
+          displayName: (attrs["名称"] ?? candidateCode).slice(0, 120),
+          attributes: attrs,
+          grants,
+          sourceId,
+          sourceRev,
+          validUntilMs,
+          manual: options.manual,
+        });
+        if (row) indexed.push(row);
       }
     }
     // Prune entities previously extracted from this Feishu source that were removed in `sourceRev`.
@@ -260,6 +268,23 @@ export class BusinessEntityStore {
         throw new Error(
           `Business entity ${type}:${code} data lease expired (rev ${entity.sourceRev}); refresh Feishu source first.`,
         );
+      }
+      // The source revision is authoritative even if indexing was interrupted
+      // or this lookup raced a narrower grant, revocation or review request.
+      if (entity.sourceId) {
+        const [source] = await this.ctx.db.query<Record<string, unknown>>(
+          `SELECT rev, review_required, lease_until_ms, grants FROM ${this.ctx.db.namespace}.feishu_sources
+           WHERE company_id = $1 AND id = $2`,
+          [companyId, entity.sourceId],
+        );
+        if (!source || source.review_required || Number(source.rev) !== entity.sourceRev
+          || !(Number(source.lease_until_ms) > now)) {
+          throw new Error(`Business entity ${type}:${code} references an unavailable source revision.`);
+        }
+        const grants = asJson<string[]>(source.grants, []);
+        if (!auth?.isAdmin && grants.length && !grants.some((g) => callerRoles.has(g))) {
+          throw new Error(`Not authorized to access restricted business entity ${type}:${code}`);
+        }
       }
       if (!entity.sourceId && entity.validUntilMs > 0 && entity.validUntilMs <= now) {
         throw new Error(

@@ -1,3 +1,4 @@
+import { managed, ManagedBoardSidebar } from "../features/collaboration/ManagedBoard";
 import { isWaitingToStart } from "../lib/agent-queue-wait";
 import {
   Inbox,
@@ -45,6 +46,9 @@ import { SidebarCompanyMenu } from "./SidebarCompanyMenu.production";
 import { SidebarBrand } from "./ZhimaiBrand";
 
 export function Sidebar() {
+  return managed ? <ManagedBoardSidebar/> : <OriginalSidebar/>;
+}
+function OriginalSidebar() {
   const { openNewIssue } = useDialogActions();
   // Every labeled section is collapsible (session-scoped, default open) —
   // one policy across static nav groups and the data-driven sections.

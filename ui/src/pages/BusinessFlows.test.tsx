@@ -46,14 +46,15 @@ const governance = {
   })),
 };
 
-async function render(message = "", otherCases: Record<string, unknown>[] = [], route = "/", admin = true) {
+async function render(message = "", otherCases: Record<string, unknown>[] = [], route = "/", admin = true,
+  fixture?: { definitions: Record<string, unknown>[]; governance: Record<string, unknown> }) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
   api.get.mockResolvedValue({ companyId: "org", plans: [] });
   api.post.mockImplementation(async (path: string) => {
     const key = path.split("/").at(-1)!;
     if (errors.has(key)) throw errors.get(key);
-    if (key === "flows") return { data: { cases: [{ ...item, message }, ...otherCases], definitions: route === "/" ? [] : [ganglion] } };
-    if (key === "governance" && route !== "/") return { data: { ...governance, admins: admin ? governance.admins : [] } };
+    if (key === "flows") return { data: { cases: [{ ...item, message }, ...otherCases], definitions: fixture?.definitions ?? (route === "/" ? [] : [ganglion]) } };
+    if (key === "governance" && route !== "/") return { data: { ...governance, admins: admin ? governance.admins : [], ...fixture?.governance } };
     if (key === "flow-start") return { data: { case: item } };
     if (key === "flow-detail") return { data: { case: { ...item, message }, steps: [] } };
     return { data: { identities: [], admins: [], memberRoles: [], feishuSources: [] } };
@@ -66,6 +67,18 @@ async function render(message = "", otherCases: Record<string, unknown>[] = [], 
   await flush();
   await flush();
 }
+
+it("never opens a different case when a receipt refers to an unavailable case", async () => {
+  await render("", [], "/?tab=cases&case=unavailable");
+  expect(host.textContent).toContain("当前列表中没有这份案卷");
+  expect(api.post.mock.calls.some(([path]) => path.endsWith("/flow-detail"))).toBe(false);
+});
+
+it("selects the case linked from a receipt even when it is not the first case", async () => {
+  await render("", [{...item, id: "linked"}], "/?tab=cases&case=linked");
+  const details = api.post.mock.calls.filter(([path]) => path.endsWith("/flow-detail"));
+  expect(details.map(([, body]) => body.params.caseId)).toEqual(["linked"]);
+});
 
 async function refresh(key: string, error?: Error) {
   if (error) errors.set(key, error);
@@ -309,4 +322,272 @@ it("starts a ganglion with just a free-form objective and keeps it out of fixed 
     companyId: "org", params: { scene: ganglion.scene, version: "g3", materials: { 目标: "对照本周数据，分析退货原因。" }, idempotencyKey: expect.any(String) },
   });
   expect(button("流程蓝图 0")).toBeDefined();
+});
+
+const blueprint = {
+  id: "trade-id", scene: "trade", name: "经营全程", version: "v1", enabled: true, requireSource: true, rev: 4, stepCount: 26,
+};
+const source = {
+  id: "src", title: "经营周报", sourceKey: "week", sourceType: "docx", rev: 3,
+  leaseUntilMs: Date.now() + 600_000, grants: ["custom"], reviewRequired: false, syncToWiki: false,
+};
+async function showSources(tab: string, data: Record<string, unknown> = {}) {
+  await render("", [], "/business-flows?tab=" + tab, true, {
+    definitions: [blueprint, { ...blueprint, id: "live-id", name: "直播验证", scene: "live", requireSource: false }],
+    governance: data,
+  });
+}
+
+it("opens the selected blueprint's source manager without changing the rule until asked", async () => {
+  await showSources("definitions");
+  expect(button("资料管理").getAttribute("aria-pressed")).toBe("false");
+  expect(host.textContent).toContain("引用资料必选");
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="管理经营全程的资料"]')!.click());
+  await flush();
+  await vi.waitFor(() => expect(findButton("改为可选")).toBeDefined());
+  expect(host.textContent).toContain("经营全程");
+  expect(host.textContent).toContain("还没有资料");
+  expect(api.post.mock.calls.some(([url]) => url.includes("/actions/"))).toBe(false);
+  await press("改为可选");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/flow-toggle", {
+    companyId: "org", params: { definitionId: "trade-id", requireSource: false },
+  });
+});
+
+it("lets admins add a restricted source and reports unsuccessful sync instead of claiming success", async () => {
+  await showSources("sources");
+  expect(button("资料管理").getAttribute("aria-pressed")).toBe("true");
+  await press("添加飞书资料");
+  await fill("sourceUrl", "https://test.feishu.cn.invalid/docx/wrong");
+  await press("接入并同步");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await fill("sourceUrl", "https://demo.feishu.cn/base/FakeApp?table=tblExample&view=vewDemo&extra=ignored");
+  await press("接入并同步");
+  expect(host.textContent).toContain("至少选择一个岗位");
+  expect(api.post.mock.calls.some(([url]) => url.includes("/actions/"))).toBe(false);
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="checkbox"][aria-label="岗位0"]')!.click());
+  api.post.mockResolvedValueOnce({ data: { sourceId: "pending", status: "config_error" } });
+  await press("接入并同步");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/feishu-connect", {
+    companyId: "org", params: { sourceKey: expect.any(String), sourceType: "bitable", token: "FakeApp",
+      tableId: "tblExample", viewId: "vewDemo", region: "cn", grants: ["custom"], syncToWiki: false },
+  });
+  expect(host.textContent).toContain("未能同步");
+  expect(host.querySelector('[role="status"]')?.textContent).not.toContain("同步成功");
+});
+
+it("filters unavailable sources by role, lease and review, and keeps management actions admin-only", async () => {
+  await showSources("sources", {
+    admins: [], memberRoles: [{ userId: "me", roleKey: "custom", status: "active" }],
+    feishuSources: [source, { ...source, id: "bad", title: "受限周报", grants: ["other"] },
+      { ...source, id: "revoked", title: "撤回", leaseUntilMs: 0 },
+      { ...source, id: "old", title: "到期", leaseUntilMs: 1 },
+      { ...source, id: "review", title: "复核", reviewRequired: true }],
+  });
+  expect(host.textContent).toContain("经营周报");
+  expect(host.textContent).not.toContain("受限周报");
+  expect(host.textContent).toContain("待复核");
+  expect(host.textContent).toContain("已过期");
+  expect(host.textContent).toContain("未同步或已撤权");
+  expect(findButton("添加飞书资料")).toBeUndefined();
+  expect(findButton("同步到期资料")).toBeUndefined();
+  await press("发起新流程");
+  await vi.waitFor(() => expect(findButton("确认发起")).toBeDefined());
+  const picker = host.querySelector<HTMLSelectElement>('[name="referenceSourceId"]')!;
+  expect(Array.from(picker.options, option => option.value)).toEqual(["", "src"]);
+  expect(button("确认发起").disabled).toBe(true);
+  await fill("referenceSourceId", "src");
+  expect(button("确认发起").disabled).toBe(false);
+  await refresh("governance", denied);
+  expect(host.textContent).not.toContain("经营周报");
+  expect(button("确认发起").disabled).toBe(true);
+});
+
+it("returns from source management with the draft intact, preserves entity lookup and separates optional flows", async () => {
+  await showSources("definitions", { feishuSources: [source] });
+  expect(host.textContent).toContain("引用资料必选");
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="管理经营全程的资料"]')!.click());
+  await flush();
+  await vi.waitFor(() => expect(findButton("选用资料")).toBeDefined());
+  await press("选用资料");
+  await vi.waitFor(() => expect(findButton("确认发起")).toBeDefined());
+  expect(host.querySelector<HTMLSelectElement>('[name="referenceSourceId"]')?.value).toBe("src");
+  await fill("order", "A21");
+  await press("管理资料");
+  await vi.waitFor(() => expect(findButton("返回发起页")).toBeDefined());
+  await press("返回发起页");
+  await vi.waitFor(() => expect(findButton("确认发起")).toBeDefined());
+  expect(host.querySelector<HTMLInputElement>('[name="order"]')?.value).toBe("A21");
+  await fill("referenceSourceId", "");
+  expect(button("确认发起").disabled).toBe(false);
+  await fill("order", "   ");
+  expect(button("确认发起").disabled).toBe(true);
+  await fill("referenceSourceId", "src");
+  await press("直播验证 · 26 步");
+  expect(host.querySelector<HTMLSelectElement>('[name="referenceSourceId"]')?.value).toBe("");
+  expect(button("确认发起").disabled).toBe(false);
+  await press("经营全程 · 26 步");
+  await fill("referenceSourceId", "src");
+  await press("确认发起");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/flow-start", {
+    companyId: "org", params: expect.objectContaining({ scene: "trade", referenceSourceId: "src" }),
+  });
+});
+
+it("does not hide management when there is no source, and lets the operator retry a failed read", async () => {
+  await showSources("definitions");
+  await press("发起流程");
+  await vi.waitFor(() => expect(findButton("管理资料")).toBeDefined());
+  expect(host.textContent).toContain("暂无可用资料");
+  expect(button("确认发起").disabled).toBe(true);
+  await fill("order", "A-123");
+  errors.set("flow-start", new ApiError("Flow requires an authorized referenceSourceId or resolvable entityRefs", 400, {}));
+  await press("确认发起");
+  expect(host.textContent).toContain("未匹配到有效资料");
+  await press("管理资料");
+  await vi.waitFor(() => expect(findButton("添加飞书资料")).toBeDefined());
+  await refresh("governance", unavailable);
+  expect(host.textContent).toContain("资料读取失败");
+  expect(host.textContent).not.toContain("还没有资料");
+  expect(findButton("添加飞书资料")?.disabled ?? true).toBe(true);
+  await refresh("governance");
+  expect(button("添加飞书资料").disabled).toBe(false);
+});
+
+it("limits synchronization to the selected company and distinguishes no due sources from an update", async () => {
+  await showSources("sources", { feishuSources: [source, { ...source, id: "doc2", title: "月报", grants: [] }] });
+  const search = host.querySelector<HTMLInputElement>('[aria-label="搜索资料"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "月报");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.textContent).not.toContain("经营周报");
+  expect(host.textContent).toContain("全部岗位");
+  api.post.mockResolvedValueOnce({ data: { syncedCount: 0 } });
+  await press("同步到期资料");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/feishu-sync-due", {
+    companyId: "org", params: {},
+  });
+  expect(host.textContent).toContain("当前没有到期的资料");
+});
+
+const manual = { ...source, sourceType: "manual", body: "复核后再确认。" };
+
+it("creates a scoped document and saves an edit against the exact version read", async () => {
+  const data = { feishuSources: [] as (typeof manual)[] };
+  await showSources("sources", data);
+  await press("新建资料");
+  await fill("sourceTitle", manual.title);
+  await fill("sourceBody", manual.body);
+  await press("保存资料");
+  expect(host.textContent).toContain("至少选择一个岗位");
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="checkbox"][aria-label="岗位0"]')!.click());
+  data.feishuSources.push(manual);
+  api.post.mockResolvedValueOnce({ data: manual });
+  await press("保存资料");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/source-save", {
+    companyId: "org", params: { title: manual.title, body: manual.body, grants: ["custom"] },
+  });
+  api.post.mockResolvedValueOnce({ data: manual });
+  await press("查看");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/source-read", {
+    companyId: "org", params: { sourceId: "src" },
+  });
+  expect(host.textContent).toContain(manual.body);
+  await press("编辑资料");
+  await fill("sourceBody", "先检查签收记录。");
+  errors.set("source-save", new ApiError("Revision conflict", 409, {}));
+  await press("保存资料");
+  expect(host.textContent).toContain("版本");
+  expect(host.querySelector<HTMLTextAreaElement>('[name="sourceBody"]')!.value).toBe("先检查签收记录。");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/source-save", {
+    companyId: "org", params: { sourceId: "src", expectedRev: 3, grants: ["custom"], title: manual.title, body: "先检查签收记录。" },
+  });
+  api.post.mockResolvedValueOnce({ data: { ...manual, rev: 4 } });
+  await press("保存资料");
+  expect(host.textContent).toContain("已保存第 4 版");
+});
+
+it("never writes back to Feishu, and starts the copy with its original scope", async () => {
+  await showSources("sources", { feishuSources: [source] });
+  api.post.mockResolvedValueOnce({ data: { ...source, body: "<script>仅文本</script>" } });
+  await press("查看");
+  expect(host.querySelector("script")).toBeNull();
+  expect(host.textContent).toContain("<script>仅文本</script>");
+  expect(findButton("编辑资料")).toBeUndefined();
+  await press("另存为副本");
+  api.post.mockResolvedValueOnce({ data: manual });
+  await press("保存资料");
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/source-save", {
+    companyId: "org", params: { title: expect.stringContaining(source.title), body: "<script>仅文本</script>", grants: ["custom"] },
+  });
+});
+
+it("clears the document when permission is lost and hides all editing actions for readers", async () => {
+  await showSources("sources", { admins: [], memberRoles: [{ userId: "me", roleKey: "custom", status: "active" }], feishuSources: [manual] });
+  expect(findButton("新建资料")).toBeUndefined();
+  api.post.mockResolvedValueOnce({ data: manual });
+  await press("查看");
+  expect(host.textContent).toContain(manual.body);
+  expect(findButton("编辑资料")).toBeUndefined();
+  await act(async () => {
+    client.setQueryData(["zhimai-plugin-org", "governance", "org"], { ...governance, admins: [], feishuSources: [manual] });
+  });
+  await flush();
+  expect(host.textContent).not.toContain(manual.body);
+});
+
+it("distinguishes a source-list storage failure from an empty company", async () => {
+  await showSources("sources", { feishuSourcesFailed: true, feishuSources: [] });
+  expect(host.textContent).toContain("资料读取失败");
+  expect(host.textContent).not.toContain("还没有资料");
+  expect(findButton("新建资料")?.disabled ?? true).toBe(true);
+});
+
+it("opens collaboration next to sources and assigns the selected company member, never the signed-in admin by default", async () => {
+  await render("", [], "/CMP/business-flows?tab=sources");
+  api.get.mockResolvedValue({ users: [
+    { principalId: "coordinator", status: "active", user: { name: "部门主管" } },
+    { principalId: "colleague", status: "active", user: { name: "运营同事" } },
+  ] });
+  expect(button("资料管理").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => button("人机协同").click());
+  await flush();
+  expect(button("人机协同").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => button("运营同事").click());
+  expect(host.textContent).toContain("运营同事 的协同分工");
+  expect(host.textContent).toContain("参与神经节 · 售后复盘");
+  await act(async () => button("分配岗位").click());
+  await flush();
+  expect(api.post).toHaveBeenCalledWith("/plugins/zhimai.plugin-org/actions/member-role-set", {
+    companyId: "org", params: { userId: "colleague", roleKey: "custom", action: "grant" },
+  });
+  await act(async () => button("资料管理").click());
+  expect(button("资料管理").getAttribute("aria-pressed")).toBe("true");
+});
+
+it("keeps the collaboration deep link scoped to the selected company and hides editing for non-admins", async () => {
+  await render("", [], "/CMP/business-flows?tab=collaboration", false);
+  expect(button("人机协同").getAttribute("aria-pressed")).toBe("true");
+  expect(findButton("分配岗位")).toBeUndefined();
+  expect(host.textContent).toContain("请联系当前组织的协同管理员");
+  expect(api.get).not.toHaveBeenCalledWith("/companies/org/user-directory", undefined);
+});
+
+it("shows the original team without offering local identities while the formal directory is pending", async () => {
+  vi.stubEnv("VITE_ZHIMAI_DIRECTORY", "jeecg");
+  try {
+    await render("", [], "/CMP/business-flows?tab=collaboration");
+    expect(host.textContent).toContain("等待接入组织目录");
+    expect(host.textContent).toContain("售后复盘");
+    expect(host.textContent).toContain("主协调");
+    expect(findButton("分配岗位")).toBeUndefined();
+    expect(findButton("发起任务")).toBeUndefined();
+    await press("全部 Agent");
+    expect(host.textContent).toContain("岗位2");
+    expect(api.get.mock.calls.some(([url]) => url.includes("user-directory"))).toBe(false);
+    expect(api.post.mock.calls.some(([url]) => url.includes("actions/"))).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
