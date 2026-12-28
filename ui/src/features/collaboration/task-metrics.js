@@ -1,3 +1,5 @@
+import { collaborationBrief } from "@paperclipai/shared/collaboration-brief";
+
 // Metrics count distinct cases and run ids. A return adds a round, never another task.
 export const isDelivered = (t) => t.phase === "accepted" || t.phase === "closed";
 export const executions = (t) => t.trace.filter((r) => r.runId);
@@ -49,6 +51,15 @@ export function deliveryChecks(task) {
     results.push("岗位回执不完整");
   }
   if (runs.filter((r) => r.label === "汇总交付" && r.note?.trim()).length !== 1) results.push("缺少唯一汇总");
+  const final = runs.find((r) => r.label === "汇总交付");
+  if (final?.note && task.title) {
+    const { channel, subject } = collaborationBrief(task.title);
+    if (subject && !final.note.includes(subject)) results.push("请核对拍摄商品");
+    if (final.receipt?.tool === "summary" && (
+      (channel === "商品卡" && /直播|进房/.test(final.note)) ||
+      (channel === "直播间" && final.note.includes("商品卡"))
+    )) results.push("请核对销售渠道");
+  }
   const sales = runs.filter((r) => ["comparison", "audit", "summary"].includes(r.receipt?.tool));
   if (sales.some((r) => !salesMatch(task.title, r.receipt, r.note || ""))) results.push("销量复算不一致");
   if (task.phase === "accepted") {

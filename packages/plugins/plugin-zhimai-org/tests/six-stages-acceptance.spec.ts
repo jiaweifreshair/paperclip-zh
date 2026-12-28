@@ -376,6 +376,48 @@ function createServices(store: FullStore, deps: { fetchFn?: typeof fetch; now?: 
 }
 
 describe("Six-Stage Architecture Acceptance Criteria", () => {
+  it("keeps returned drafts in a managed single-role case but recalls only the accepted revision", async () => {
+    const store = createFullStore();
+    const { harness, memories } = createServices(store);
+    const flows = new FlowEngine(harness.ctx, {
+      memories,
+      directory: {
+        lock: () => { throw new Error("The unit flow does not configure a ganglion"); },
+        mayDeliver: (row, actor, decision) =>
+          row.companyId === COMPANY_A && actor === (decision === "return" ? "reviewer" : "decider"),
+      },
+    });
+    const scene = "unit_creative";
+    await flows.installDefinitions(COMPANY_A, "v1", [{
+      scene, name: "内容策划",
+      steps: [{ code: "D01", name: "独立执行", mode: "draft", role: "creative", roleName: "内容策划" }],
+    }]);
+    let view = await flows.startCase(COMPANY_A, {
+      scene, boardUserId: "operator", materials: { 目标: "为收纳篮设计拍摄动作" },
+    });
+    const caseId = view.case.id;
+    const draft = (draftText: string) => flows.submitStep(COMPANY_A, {
+      caseId, expectedRev: view.case.rev, action: "draft", draftText,
+      caller: { roleKey: "creative", agentId: "agent-creative" },
+    });
+    const decide = (decision: "accept" | "return", userId: string) => flows.decideDelivery(COMPANY_A, {
+      caseId, expectedRev: view.case.rev, decision, caller: { userId, verifiedBoard: true },
+      proof: decision === "return" ? "请核对本次拍摄的商品" : "已核对商品与镜头动作",
+    });
+    const rejected = "特写玻璃杯里的冷泡茶。";
+    const accepted = "俯拍桌面物品放入收纳篮。";
+    view = await draft(rejected);
+    view = await decide("return", "reviewer");
+    view = await draft(accepted);
+    await expect(decide("accept", "operator")).rejects.toThrow(/复核人或决策人/);
+    expect(store.decision_memories).toHaveLength(0);
+    await decide("accept", "decider");
+    expect(store.flow_steps.filter(s => s.kind === "draft").map(s => s.summary)).toEqual([rejected, accepted]);
+    expect(await memories.recall(COMPANY_A, { scene })).toMatchObject([
+      { caseId, rationale: `D01: ${accepted}` },
+    ]);
+  });
+
   it("Stage 2: Company-owned AI identities survive admin handover and disabling original admin", async () => {
     const store = createFullStore();
     const { governance, flows } = createServices(store);

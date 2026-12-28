@@ -1694,9 +1694,11 @@ export class FlowEngine {
         message: "已确认验收交付并沉淀决策记忆。",
       });
       if (this.memories && memoryId) {
+        // A managed single draft replaces the returned version; earlier drafts stay in the case history.
+        const singleDelivery = isGroup || (managed && spec.steps.length === 1 && spec.steps[0]?.mode === "draft");
         const stepHighlights = steps
           .filter((s) => s.kind === "checked" || s.kind === "confirmed" || s.kind === "draft")
-          .slice(isGroup ? -1 : -6)
+          .slice(singleDelivery ? -1 : -6)
           .map((s) => {
             const handoff = s.structuredOutput.handoff as HandoffEnvelope | undefined;
             const rawSummary = handoff?.sanitizedSummary ?? s.summary.slice(0, 120);

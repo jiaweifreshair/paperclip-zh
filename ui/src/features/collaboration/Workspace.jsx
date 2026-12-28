@@ -38,7 +38,8 @@ export function Workspace({
   start,
 }) {
   const admin = !!Editor;
-  const employee = inlineEmployee && !admin && !rehearsal;
+  const employee = inlineEmployee && !admin;
+  const organizationUrl = rehearsal ? "http://127.0.0.1:46376/" : "/organization";
   const selections = useRef({});
   const content = useRef(null);
   const call = (op, data) =>
@@ -228,8 +229,8 @@ export function Workspace({
           {error ? (
             <>
               <span role="alert">{error}</span>
-              {rehearsal && (
-                <a className="dark" href="http://127.0.0.1:46376/">
+              {rehearsal && !embedded && (
+                <a className="dark" href={organizationUrl}>
                   前往组织登录
                 </a>
               )}
@@ -260,8 +261,8 @@ export function Workspace({
             <header className="row spread">
               {employee ? (
                 <div className="employee-heading">
-                  <h1>{uiText(menu.find(([key]) => key === nav)[1])}</h1>
-                  {!embedded && <a href="/organization">组织账号 ↗</a>}
+                  <h1>{uiText(menu.find(([key]) => key === nav)?.[1] ?? "我的任务")}</h1>
+                  {!embedded && <a href={organizationUrl}>组织账号 ↗</a>}
                   <small className="employee-compact-member">{s.organization} · {s.me.name}</small>
                 </div>
               ) : navigation}
@@ -278,12 +279,12 @@ export function Workspace({
                 刷新
               </button>
             </header>
-            {employee && s.practice && (
+            {employee && (s.practice || s.rehearsal) && (
               <p className="employee-practice">
                 {uiText("模拟业务数据，演练验收与所有者签收分开记录。")}
               </p>
             )}
-            {s.rehearsal && (
+            {!employee && s.rehearsal && (
               <div className="callout">
                 <b>{s.organization}</b>　{s.me.name}
                 　·　模拟业务数据，演练验收与所有者签收分开记录。
@@ -293,7 +294,7 @@ export function Workspace({
               </div>
             )}
             {s.agency && tabs.some(([k]) => k === nav) ? (
-              <Center {...{ s, nav, open, act, selected, choose, busy, go }} />
+              <Center {...{ s, nav, open, act, selected, choose, busy, go, employee }} />
             ) : admin && s.merchants && operationsNav.some(([key]) => key === nav) ? (
               <Operations key={nav} {...{s, nav, act, busy}} initialMerchant={merchantFilter}
                 go={(key, merchant) => {setMerchantFilter(merchant); go(key);}}

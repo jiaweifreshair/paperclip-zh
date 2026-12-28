@@ -31,7 +31,7 @@ export function People({ s, onEdit }) {
     : [];
   const selected = choices.find((r) => r.scene === target);
   return (
-    <section className="split people" aria-label="人员与 Agent 的协同关系">
+    <section className="split people" aria-label="人员与神经元的协同关系">
       <div className="panel list">
         <div className="search">
           <Search />

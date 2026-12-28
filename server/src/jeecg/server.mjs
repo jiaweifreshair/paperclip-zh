@@ -1,5 +1,6 @@
 // Jeecg-managed deployment entry point. Never mounts Better Auth, board bypass or local registration.
 import { accounting, checkExecution, executionOverview } from "./execution.mjs";
+import { isAgentBudgetWrite } from "./agent-budget-access.mjs";
 import { nativeBoard, bindBoard, organizationScope } from "./paperclip.mjs";
 import { registerDeviceLogin } from "./device-login.mjs";
 import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.ts";
@@ -380,7 +381,7 @@ app.use(async (req, res, next) => {
         check(
           /^\/api\/(?:companies\/[0-9a-f-]+\/)?(?:agents|agent-hires|issues|projects|goals|routines|inbox|user-preferences|workspace-preferences\/me|preferences)(\/|$)/.test(
             req.path,
-          ),
+          ) || (await isAgentBudgetWrite(sql, board.company, req)),
           "此操作不在组织版授权范围内",
         );
     }

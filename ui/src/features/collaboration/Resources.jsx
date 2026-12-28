@@ -27,30 +27,14 @@ export const modes = {
   manual: "人工调度",
   auto: "自动交付",
 };
+// The native board only serves the built assets, not the directory server's /assets/ip route.
+const portraits = import.meta.glob("../../components/zhimai-crew/ip/*.svg", {
+  eager: true, import: "default", query: "?no-inline",
+});
 export function IP({ id }) {
-  return (
-    <img
-      className="ip"
-      src={
-        "/assets/ip/" +
-        ([
-          "ops",
-          "product",
-          "finance",
-          "creative",
-          "care",
-          "risk",
-          "live",
-          "logistics",
-          "media",
-        ].includes(id)
-          ? id
-          : "ops") +
-        ".svg"
-      }
-      alt=""
-    />
-  );
+  const art = portraits[`../../components/zhimai-crew/ip/${id}.svg`]
+    ?? portraits["../../components/zhimai-crew/ip/ops.svg"];
+  return <img className="ip" src={art} alt="" />;
 }
 export function Resources({ s, nav, onCreate, onEdit, onStart }) {
   const group = nav === "groups";

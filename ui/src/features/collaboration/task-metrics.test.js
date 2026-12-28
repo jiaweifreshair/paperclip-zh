@@ -66,3 +66,21 @@ it("does not grade creative text as a sales comparison", () => {
   delete t.trace[1].receipt.version;
   expect(deliveryChecks(t)).toEqual(["岗位回执不完整"]);
 });
+
+it("flags a missing product or swapped channel on this round only", () => {
+  const task = sample();
+  const final = task.trace[1];
+  final.receipt.tool = "none";
+  task.title = "请为旅行水壶写一句短视频开场白和一条具体拍摄动作。";
+  final.note = "开场：看看茶叶。镜头：拍一杯茶。";
+  expect(deliveryChecks(task)).toContain("请核对拍摄商品");
+  final.note = "开场：看看旅行水壶。镜头：转动壶身。";
+  expect(deliveryChecks(task)).toEqual([]);
+  task.title = "请分析商品卡销量";
+  final.receipt.tool = "summary";
+  task.title += "，上期 20 件，本期 25 件";
+  final.note = "增长25.00%。建议检查直播间停留率。";
+  expect(deliveryChecks(task)).toContain("请核对销售渠道");
+  task.title += "，并与直播间对比";
+  expect(deliveryChecks(task)).toEqual([]);
+});

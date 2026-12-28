@@ -19,7 +19,9 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const trial = rehearsalBoard(trialId);
   const enabled = managed || trial;
-  const taskLocale = managed && !trial ? taskPanelLanguage() : null;
+  // Nuphos restricts the embedded view to the exact URL it opened, including
+  // the locale. Keep it through the 733 directory check as well.
+  const taskLocale = enabled ? taskPanelLanguage() : null;
   const org = trial ? "http://127.0.0.1:46376/" : "/organization";
   useEffect(() => {
     if (!enabled) return;

@@ -453,7 +453,7 @@ function Detail({ t, s, act, busy }) {
     </div>
   );
 }
-export function Center({ s, nav, open, act, selected, choose, busy, go }) {
+export function Center({ s, nav, open, act, selected, choose, busy, go, employee }) {
   const { tasks, stores, canManage } = s.agency;
   const [q, setQ] = useState(""),
     [shop, setShop] = useState(""),
@@ -571,7 +571,7 @@ export function Center({ s, nav, open, act, selected, choose, busy, go }) {
     <div className="shopCenter">
       <div className="row spread wrap">
         <h2>
-          {tabs.find((x) => x[0] === nav)?.[1]}　
+          {!employee && tabs.find((x) => x[0] === nav)?.[1]}
           <small>
             {storeView
               ? new Set(rows.map((r) => r[2])).size +
@@ -759,7 +759,7 @@ export function Center({ s, nav, open, act, selected, choose, busy, go }) {
             : !stores.length
               ? "请先在商家管理中添加店铺并分配负责人。"
               : !tasks.length && !canStart
-                ? "请在人员与 Agent 中配置负责岗位，并由店铺负责人派单。"
+                ? "请联系管理员在「人员与神经元」中配置负责岗位，再由店铺负责人派单。"
                 : "当前范围没有任务"}
         </div>
       )}

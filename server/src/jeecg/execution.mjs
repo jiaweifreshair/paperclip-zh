@@ -1,5 +1,5 @@
 import { costService } from "../services/costs.ts";
-import { budgetService } from "../services/budgets.ts";
+import { budgetService, flushBudgetEvaluationWork } from "../services/budgets.ts";
 import { check, ns } from "../services/collaboration/routing.mjs";
 import { catalog, resolveExecution } from "../services/collaboration/execution-config.mjs";
 
@@ -25,6 +25,9 @@ export function accounting(db, company) {
         },
         { actorType: "agent", actorId: agentId, agentId },
       );
+      // The directory host mounts createApp without the standalone budget worker.
+      // Evaluate committed costs even when delivery validation rolls back the task.
+      await flushBudgetEvaluationWork(db, { companyId: company });
     },
   };
 }

@@ -9,6 +9,16 @@ const cells = (line) =>
     .split(/[,\t，]/)
     .map((c) => c.trim());
 const lines = (v) => v.trim().split(/\r?\n/).filter(Boolean).map(cells);
+// Short, comma-free names for the paste format. Existing sheets still use
+// the original field codes, which are also the server's canonical values.
+const metricNames = {
+  live: "直播转化",
+  media: "广告投产",
+  finance: "净贡献",
+  sales: "销量变化",
+  refund: "退款占比",
+};
+const metricCodes = new Map(Object.entries(metricNames).map(([code, name]) => [name, code]));
 function parse(v, code) {
   if (typeof v !== "string" || !v.trim() || !/^\d+(\.\d{1,2})?$/.test(v))
     throw Error(code + " 的数字有误，金额最多两位小数");
@@ -85,7 +95,8 @@ export function AgencyEdit({ s, modal, cancel, submit, busy }) {
                   ...fields[kind].map((_, i) => get("v" + i)),
                 ],
               ]
-          ).map(([code, type, name, ...v], i) => {
+          ).map(([code, metric, name, ...v], i) => {
+            const type = metricCodes.get(metric) ?? metric;
             const store = stores.find((x) => x.code === code && x.canStart);
             const r = allowed.find((x) => x.name === name);
             if (
@@ -243,12 +254,12 @@ export function AgencyEdit({ s, modal, cancel, submit, busy }) {
                 <>
                   <small>
                     每行一张单，最多 30
-                    张。依次填写店铺编号、指标代码、执行岗位或神经节名称、对应的指标数字。列间用逗号或制表符。神经节批量派单会调度该组全部岗位。
+                    张。依次填写店铺编号、指标名称、执行岗位或神经节名称、对应的指标数字。列间用逗号或制表符。神经节批量派单会调度该组全部岗位。
                   </small>
                   <div className="shopExample">
                     {Object.entries(fields).map(([k, v]) => (
                       <small key={k}>
-                        {k}　{v.join("，")}
+                        {metricNames[k] ?? labels[k]}　{v.join("，")}
                       </small>
                     ))}
                     <small>
@@ -341,7 +352,7 @@ export function AgencyEdit({ s, modal, cancel, submit, busy }) {
                   placeholder={
                     m
                       ? "云岚服饰,云岚旗舰店,DP01,女装"
-                      : "DP01,live,直播运营,3000,600,30"
+                      : "DP01,直播转化,直播运营,3000,600,30"
                   }
                 />
               </label>

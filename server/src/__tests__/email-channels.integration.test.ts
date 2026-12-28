@@ -11,7 +11,8 @@ import express from "express";
 import type WebSocket from "ws";
 import request from "supertest";
 import { issueRoutes } from "../routes/issues.js";
-import { emailRoutes } from "../routes/email.js";
+import { emailRoutes, emailWebhookRoutes } from "../routes/email.js";
+import { chatWebhookBodyParser } from "../middleware/chat-webhook-body.js";
 import { errorHandler } from "../middleware/index.js";
 import { issueRecoveryActionService } from "../services/issue-recovery-actions.js";
 import { randomUUID } from "node:crypto";
@@ -542,6 +543,92 @@ describe("AgentMail durable email pipeline", () => {
     expect(
       await db.select().from(issues).where(eq(issues.companyId, f.companyId)),
     ).toHaveLength(1);
+  });
+  it("receives a signed HTTP delivery once, retries its reply with one key, and stops on disconnect", async () => {
+    const f = await fixture();
+    const endpoint = await f.service.getEndpoint(f.endpointId);
+    const inbound = f.message("loopback-mail", "shop-report", { subject: "虚拟门店复盘", text: "请核对数量" });
+    f.messages.set(inbound.message_id, inbound);
+
+    // Carry the existing provider fixture over a real HTTP socket. Only the
+    // test transport changes the origin, never the configured runtime.
+    const provider = express();
+    const handle = vi.mocked(f.fetcher).getMockImplementation()!;
+    provider.use(express.text({ type: "application/json" }));
+    provider.use(async (req, res) => {
+      const response = await handle("https://api.agentmail.to" + req.originalUrl, {
+        method: req.method,
+        headers: { "Idempotency-Key": req.get("idempotency-key") ?? "" },
+        body: req.body,
+      });
+      res.status(response.status).type("application/json").end(await response.text());
+    });
+    const app = express();
+    app.use("/api/chat-webhooks", chatWebhookBodyParser);
+    app.use(express.json());
+    app.use(emailWebhookRoutes(f.service));
+    app.use((req, _res, next) => {
+      req.actor = { type: "board", source: "session", userId: "email-board", companyIds: [f.companyId] };
+      next();
+    });
+    app.use("/api", emailRoutes(db, f.service));
+    app.use(errorHandler);
+    const server = provider.listen(0, "127.0.0.1");
+    const board = app.listen(0, "127.0.0.1");
+    try {
+      await Promise.all([server, board].map(listener => new Promise<void>((resolve, reject) => {
+        listener.once("listening", resolve);
+        listener.once("error", reject);
+      })));
+      const address = server.address();
+      if (!address || typeof address === "string") throw Error("Missing HTTP listener");
+      vi.mocked(f.fetcher).mockImplementation(async (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin !== "https://api.agentmail.to") throw Error("Unexpected provider");
+        return fetch(`http://127.0.0.1:${address.port}${url.pathname}${url.search}`, { ...init, redirect: "error" });
+      });
+      const deliver = (mail: AgentmailMessage) => {
+        const payload = JSON.stringify({ event_type: "message.received", message: mail }, null, 2);
+        const id = randomUUID();
+        const time = new Date();
+        const signing = new Webhook(`whsec_${Buffer.from("test-webhook-secret").toString("base64")}`);
+        return request(board).post(`/api/chat-webhooks/agentmail/${endpoint.publicId}`)
+          .set("Content-Type", "application/json")
+          .set("svix-id", id)
+          .set("svix-timestamp", String(Math.floor(time.getTime() / 1000)))
+          .set("svix-signature", signing.sign(id, time, payload))
+          .send(payload);
+      };
+      await deliver(inbound).expect(204);
+      await deliver(inbound).expect(204);
+      await f.service.tick();
+      expect(f.wakeup).toHaveBeenCalledTimes(1);
+      const tasks = await db.select().from(issues).where(eq(issues.companyId, f.companyId));
+      expect(tasks).toMatchObject([{ assigneeAgentId: f.agentId }]);
+      const [thread] = await db.select().from(chatConversations).where(eq(chatConversations.issueId, tasks[0].id));
+      const reply = { endpointId: f.endpointId, conversationId: thread.id, replyToMessageId: inbound.message_id,
+        text: "已核对虚拟门店数量", idempotencyKey: randomUUID() };
+      const route = `/api/companies/${f.companyId}/email/send`;
+      await request(board).post(route).send(reply).expect(202);
+      f.setSendError(503);
+      await f.service.tick();
+      expect((await f.service.publication(reply.idempotencyKey, f.companyId)).outcome).toBe("uncertain");
+      f.setSendError(0);
+      await db.update(chatPublications).set({ nextAttemptAt: null }).where(eq(chatPublications.id, reply.idempotencyKey));
+      await f.service.tick();
+      expect((await f.service.publication(reply.idempotencyKey, f.companyId)).outcome).toBe("sent");
+      expect(f.sends).toHaveLength(2);
+      expect(f.sends[0].key).toBeTruthy();
+      expect(f.sends[1].key).toBe(f.sends[0].key);
+      expect(f.sends[1].path).toContain("/messages/loopback-mail/reply");
+      expect(f.sends[1].body.text).toEqual(reply.text);
+      await f.service.control(f.endpointId, "remove", { userId: "email-board" });
+      await request(board).post(route).send({ ...reply, idempotencyKey: randomUUID() }).expect(409);
+      await f.service.tick();
+      expect(f.sends).toHaveLength(2);
+    } finally {
+      await Promise.all([server, board].map(listener => new Promise<void>((resolve) => listener.close(() => resolve()))));
+    }
   });
   it("snapshots email workspace defaults only when a conversation creates a task", async () => {
     const f = await fixture();

@@ -176,3 +176,49 @@ test("incomplete generations are accounted for and never reach a reviewer", asyn
     assert.equal(usage[0].outputTokens, leader.maxTokens);
   }
 });
+
+test("first delivery includes an auditable formula and isolates a single sales channel", async () => {
+  const task = team();
+  task.goal = "商品卡销量，上期 80 件，本期 76 件，请复算变化率并提一条建议。";
+  let messages;
+  const results = await executeTeam(task, { env, request: async (_, init) => {
+    messages = JSON.parse(init.body).messages;
+    return response();
+  }});
+  assert.match(results.at(-1).text, /\(76 − 80\) ÷ 80 × 100% = -5\.0%/);
+  assert.match(results.at(-1).text, /商品卡核验项.*点击率、支付转化率、退款件数/);
+  assert.doesNotMatch(results.at(-1).text, /直播间/);
+  assert.doesNotMatch(messages[0].content, /76 件/);
+  assert.equal(JSON.parse(messages[1].content.split("\n")[0]).goal, task.goal);
+});
+
+test("solo briefs ground the product in user data without treating examples as task instructions", async () => {
+  const task = team();
+  task.members = [task.members[0]];
+  task.members[0].execution = { ...leader, tool: "none" };
+  task.goal = "请为旅行水壶写一句短视频开场白和一条具体拍摄动作。";
+  await executeTeam(task, { env, request: async (_, init) => {
+    const [system, input] = JSON.parse(init.body).messages;
+    assert.doesNotMatch(system.content, /旅行水壶|汇总成员/);
+    assert.equal(JSON.parse(input.content.split("\n")[0]).subject, "旅行水壶");
+    return response();
+  }});
+});
+
+test("a sales brief does not recast comparison tasks or infer an unrelated channel", async () => {
+  for (const [goal, checklist] of [
+    ["复算直播间销量并提一条建议", "直播间核验项"],
+    ["对比商品卡与直播间并提一条建议", null],
+    ["只列出商品卡销量变化", null],
+    ["复算销量并提一条建议", null],
+  ]) {
+    const task = team();
+    task.goal = goal + "，上期 80 件，本期 80 件";
+    task.members[0].execution = { runner: "statistics", tool: "summary" };
+    const result = (await executeTeam(task, { env })).at(-1).text;
+    assert.match(result, /持平/);
+    assert.match(result, /\(80 − 80\) ÷ 80 × 100% = 0\.0%/);
+    if (checklist) assert(result.includes(checklist));
+    else assert.doesNotMatch(result, /核验项/);
+  }
+});

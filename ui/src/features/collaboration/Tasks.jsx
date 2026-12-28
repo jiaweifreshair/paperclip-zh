@@ -205,6 +205,40 @@ function Actions({ task, s, act, busy }) {
     </div>
   );
 }
+function Acceptance({ task, practice }) {
+  const trace = task.trace ?? [];
+  const redone = task.phase === "accepted" && task.round > 1 &&
+    trace.some((event) => event.label === "退回修改" && event.round < task.round);
+  const rounds = redone ? trace.filter((event) => event.label === "汇总交付") : [];
+  const current = rounds.filter((event) => event.round === task.round);
+  const result = current.length === 1 ? current[0].note?.trim() : null;
+  const acceptance = practice && trace.findLast((event) =>
+    event.label === "验收通过" && (!redone || event.round === task.round));
+
+  // The single-step workflow stores up to six D01 draft excerpts together.
+  // Suppress only a matching generated recap, never a separate rationale.
+  let evidence = task.evidence;
+  if (result && evidence) {
+    const excerpts = rounds.slice(-6).map((event) => "D01: " + event.note?.trim().slice(0, 400));
+    if (evidence === excerpts.join(" | ").trim() || evidence === excerpts.at(-1).trim()) {
+      evidence = null;
+    }
+  }
+  return (
+    <div className="callout">
+      {result && (
+        <>
+          <b>{currentLanguage() === "en" ? "Accepted result for this round" : "本轮已验收成果"}</b>
+          <p>{result}</p>
+        </>
+      )}
+      <b>验收依据</b>
+      <p>{acceptance?.note || task.memory}</p>
+      {evidence && <small>{evidence}</small>}
+    </div>
+  );
+}
+
 export function Tasks({ s, nav, selected, choose, act, busy }) {
   const todo = s.tasks.filter(pending);
   const list =
@@ -221,7 +255,6 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
     .join("、");
   const trace = t?.trace || [];
   const last = trace.findLast((r) => r.label === "汇总交付");
-  const acceptance = s.practice ? trace.findLast((r) => r.label === "验收通过") : null;
   const phaseLabel = (key) => uiText(s.practice && key === "accepted" ? phase.rehearsed : phase[key]);
   return (
     <>
@@ -291,11 +324,7 @@ export function Tasks({ s, nav, selected, choose, act, busy }) {
               </a>
             )}
             {nav === "knowledge" && t.memory ? (
-              <div className="callout">
-                <b>验收依据</b>
-                <p>{acceptance?.note || t.memory}</p>
-                <small>{t.evidence}</small>
-              </div>
+              <Acceptance task={t} practice={s.practice} />
             ) : (
               last && (
                 <div className="callout">

@@ -181,9 +181,13 @@ export async function collaborate(sql, auth, issuer, op, input = {}, accounting 
     const neurons = await q(
       `SELECT i.role_key AS role,i.display_name AS name,a.id AS agent,
       a.runtime_config->'collaboration' AS execution,a.adapter_config->>'model' AS "nativeModel",
-      a.title,a.capabilities,a.budget_monthly_cents AS budget,
+      a.title,a.capabilities,
+      CASE WHEN p.id IS NULL THEN a.budget_monthly_cents
+           WHEN p.is_active AND p.hard_stop_enabled THEN p.amount ELSE 0 END AS budget,
       CASE WHEN a.spend_month_utc=to_char(now() at time zone 'UTC','YYYY-MM') THEN a.spent_monthly_cents ELSE 0 END AS spent
     FROM ${ns}.org_identities i JOIN public.agents a ON a.company_id=i.company_id AND a.id=i.agent_id
+    LEFT JOIN public.budget_policies p ON p.company_id=a.company_id AND p.scope_type='agent'
+      AND p.scope_id=a.id AND p.metric='billed_cents' AND p.window_kind='calendar_month_utc'
     WHERE i.company_id=$1 AND i.status='active' AND i.owned_by_company AND a.status IN ('active','running','idle')
     ORDER BY i.role_key`,
       [c],

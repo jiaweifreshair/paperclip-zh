@@ -1,7 +1,7 @@
 export const titles = {
   queued: "待启动",
   ready: "排队中",
-  running: "Agent 执行中",
+  running: "神经元执行中",
   review: "待复核",
   decision: "待验收",
   closing: "正在归档",
