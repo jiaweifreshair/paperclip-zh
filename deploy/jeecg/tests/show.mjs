@@ -147,13 +147,29 @@ async function openMember(user) {
     .first()
     .fill(readFileSync(dir + "/" + user + ".pw", "utf8"));
   await p.locator("button.aui-link-login").first().click();
+  // Simulate only the client transport in this browser fixture. Real devices
+  // store their own session in Electron, separate from the JeecgBoot browser.
+  const endpoint = base + "/organization/device/";
+  const pair = await ctx.request.post(endpoint + "start", { data: {} });
+  assert(pair.ok());
+  const { code, key } = await pair.json();
   await p
-    .getByText("智能协同", { exact: true })
+    .getByText("连接客户端", { exact: true })
     .first()
     .click({ timeout: 24000 });
-  await p.waitForURL(base + "/CMP/business-flows?tab=collaboration", {
-    timeout: 30000,
-  });
+  assert.equal(await p.getByText("智能协同", { exact: true }).count(), 0);
+  await p.getByLabel("客户端连接码").fill(code);
+  const [approval] = await Promise.all([
+    p.waitForResponse(
+      (r) =>
+        r.url() === endpoint + "approve" && r.request().method() === "POST",
+    ),
+    p.locator(".ant-modal:visible button.ant-btn-primary").click(),
+  ]);
+  assert.equal(approval.status(), 200);
+  const claim = await ctx.request.post(endpoint + "claim", { data: { key } });
+  assert.equal(claim.status(), 200);
+  await p.goto(base + "/CMP/business-flows?tab=collaboration");
   await nav(p, "我的任务").waitFor({ timeout: 26000 });
   assert.equal(await nav(p, "人员与 Agent").count(), 0);
   assert.equal(await p.locator("aside").count(), 0);

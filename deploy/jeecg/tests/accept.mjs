@@ -35,15 +35,34 @@ async function as(username, view = "client", expected = 200) {
     });
     const login = await a.json();
     assert(login.success);
-    const r = await fetch(origin + "/organization/session", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        origin: process.env.ZM_ORG_URL,
-        "X-Access-Token": login.result.token,
-      },
-      body: JSON.stringify({ tenant: Number(process.env.ZM_TENANT) }),
-    });
+    const employee = view === "client" && expected === 200;
+    const device = async (op, body = {}) =>
+      fetch(origin + "/organization/device/" + op, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const pair = employee ? await (await device("start")).json() : null;
+    const authorize = (path) =>
+      fetch(origin + "/organization/" + path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: process.env.ZM_ORG_URL,
+          "X-Access-Token": login.result.token,
+        },
+        body: JSON.stringify({
+          tenant: Number(process.env.ZM_TENANT),
+          code: pair?.code,
+        }),
+      });
+    if (employee) {
+      assert.equal((await authorize("session")).status, 403);
+      assert.equal((await authorize("device/approve")).status, 200);
+    }
+    const r = employee
+      ? await device("claim", { key: pair.key })
+      : await authorize("session");
     assert.equal(r.status, expected);
     cookie = r.headers.get("set-cookie")?.split(";")[0] ?? "";
   }

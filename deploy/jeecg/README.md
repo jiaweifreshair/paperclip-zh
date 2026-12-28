@@ -1,6 +1,15 @@
 # 在 Paperclip 业务流程中配置人机协同
 
-JeecgBoot 负责用户登录、组织、部门和角色。员工和管理员在 JeecgBoot 顶栏点“智能协同”，进入当前公司的 `/业务前缀/business-flows?tab=collaboration`。“人机协同”和“资料管理”使用同一个 Paperclip 页面。管理员按人分配权限，员工在同一业务流程页查看“我的任务”“待我处理”“神经节”“神经元”和“验收记录”。
+JeecgBoot 和 Paperclip 管理端都作为网页服务运行。JeecgBoot 统一负责登录、组织、部门和角色。管理员在浏览器中点击 JeecgBoot 顶栏的「智能协同」，进入当前公司的 Paperclip「业务流程」，配置人员、岗位和神经节。
+
+员工只用 Nuphos 客户端办理任务。打开 Nuphos，点击「在浏览器中登录」，在 JeecgBoot 网页登录员工账号，点击「连接客户端」，输入自己电脑显示的 10 位连接码并确认。Nuphos 自动进入「我的任务」。按分工派单、退回、复核或验收，完成后从「验收记录」回看。更换身份时先在网页切换组织账号，再用客户端的「任务 → 切换账号」重新连接。
+
+### 登录和客户端授权
+
+- 网页管理会话只发给本组织协同管理员。员工网页登录只用于确认连接。员工端使用当前公司的任务视图，复用服务端的角色校验、审核和验收记录。
+- `server/src/jeecg/device-login.mjs` 在 `/organization/device/` 下处理连接。客户端用 `start` 申请连接，网页用 `approve` 确认短码，客户端用 `claim` 领取独立会话。每个连接码有效 3 分钟、仅可用一次。客户端可在授权前用 `cancel` 取消。接入代理应保留请求来源，并禁止记录请求正文和凭据。
+- 网页确认与客户端领取时都会核对组织和成员。管理员身份无法授权员工客户端。客户端仅接收自己的 HttpOnly 会话，退出后清除本地登录状态。JeecgBoot 的密码和登录令牌留在原有登录链路内。连接请求和会话均在单个服务进程内保存，重启后需重新连接。
+- 部署时同时更新 JeecgBoot 的 `PaperclipEntry.vue`、对应的 Paperclip 服务及 Nuphos。客户端的 `ZM_ORG_URL` 和 `ZM_ORIGIN` 应分别指向该组织的网页登录站点和 Paperclip 站点。
 
 ## 入口和数据
 
@@ -47,6 +56,7 @@ Jeecg 前端构建时设置 `VITE_ZHIMAI_BOARD_ORIGIN` 指向 Paperclip 站点�
 
 - 空库初始化使用 `ZM_LOCAL_TEST=1`、`ZM_EMPTY_DEMO=1` 和已迁移的回环测试库 `zhimai_flows`。在插件准备完毕后只运行一次 `node deploy/jeecg/tests/prepare.mjs`。
 - `node deploy/jeecg/tests/accept.mjs` 验证分工、版本、防重、移交、各交付模式和冻结恢复，会改动虚构账号与联调任务。
-- `node deploy/jeecg/tests/show.mjs "$OUT"` 在两套网页中用独立浏览器会话验证管理员配置、员工派单、退回重做、复核决策和回看，写入录像、截图、事件与时间轴。需要 Chrome 和 Playwright 视频依赖。
+- `node deploy/jeecg/tests/show.mjs "$OUT"` 使用独立浏览器会话模拟客户端通信，验证管理配置、网页授权、员工派单、退回重做、复核决策和回看。需要 Chrome 和 Playwright 视频依赖。桌面启动、调用默认浏览器及账号切换需在 Nuphos 实测。
+- 在 `server` 目录运行 `node --import tsx --test src/jeecg/device-login.test.mjs`，验证单次授权、超时、取消、身份与组织变化。
 - `node deploy/jeecg/tests/receipt.mjs "$OUT"` 读取已录制任务，对照 PostgreSQL 验收和知识记录。
 - `node deploy/jeecg/tests/preview.mjs --visible` 用测试账号打开原管理页面，临时浏览器关闭后结束。

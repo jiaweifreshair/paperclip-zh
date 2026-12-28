@@ -2,6 +2,7 @@
 // credentials, no granting cloud memberships to simulated directory users.
 import express from "express";
 import { createCenter } from "./agency/center.mjs";
+import { registerDeviceLogin } from "./device-login.mjs";
 import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
@@ -480,6 +481,38 @@ app.get("/ready", (_req, res) =>
   res.json({ tenant, workspace, ui: "business-flows", agency: 1 }),
 );
 app.use(express.json({ limit: "20kb" }));
+const cookie = "hh733_org";
+function sessionId(req) {
+  return req.headers.cookie
+    ?.split(/;\s*/)
+    .find((x) => x.startsWith(cookie + "="))
+    ?.slice(cookie.length + 1);
+}
+function openSession(req, res, token, d) {
+  if (d.admin) assertAdmin(d);
+  const key = randomBytes(32).toString("hex");
+  sessions.delete(sessionId(req));
+  sessions.set(key, {
+    token,
+    id: d.me.id,
+    admin: d.admin,
+    until: Date.now() + 8 * 3600000,
+  });
+  res.cookie(cookie, key, {
+    path: "/haohu/",
+    httpOnly: true,
+    sameSite: "strict",
+    maxAge: 8 * 3600000,
+  });
+  return res.json({ ok: true, prefix: "CMP" });
+}
+registerDeviceLogin(app, {
+  tenant,
+  directoryOrigin: directory,
+  directory: identity,
+  company: () => ({ company: workspace, prefix: "CMP" }),
+  finish: openSession,
+});
 app.use(async (req, res, next) => {
   try {
     const exchange = req.path === "/organization/session";
@@ -500,35 +533,15 @@ app.use(async (req, res, next) => {
     check(req.method === "POST" && req.is("application/json"));
     const b = req.body,
       op = req.path.split("/").pop();
-    const cookie = "hh733_org",
-      path = "/haohu/";
-    const sid = req.headers.cookie
-      ?.split(/;\s*/)
-      .find((x) => x.startsWith(cookie + "="))
-      ?.slice(cookie.length + 1);
     if (exchange) {
       check(b.tenant === tenant && req.get("X-Access-Token"));
       const token = req.get("X-Access-Token");
       const d = await identity(token);
-      if (d.admin) assertAdmin(d);
-      const key = randomBytes(32).toString("hex");
-      sessions.delete(sid);
-      sessions.set(key, {
-        token,
-        id: d.me.id,
-        admin: d.admin,
-        until: Date.now() + 8 * 3600000,
-      });
-      res.cookie(cookie, key, {
-        path,
-        httpOnly: true,
-        sameSite: "strict",
-        maxAge: 8 * 3600000,
-      });
-      return res.json({ ok: true });
+      assertAdmin(d);
+      return openSession(req, res, token, d);
     }
     check(b.companyId === workspace && req.path === "/haohu/api/" + op);
-    const s = sessions.get(sid);
+    const s = sessions.get(sessionId(req));
     check(
       s && s.until > Date.now(),
       "请从组织管理登录，点击「智能协同」进入皓湖。",

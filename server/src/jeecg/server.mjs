@@ -1,5 +1,6 @@
 // Jeecg-managed deployment entry point. Never mounts Better Auth, board bypass or local registration.
 import { nativeBoard, bindBoard, organizationScope } from "./paperclip.mjs";
+import { registerDeviceLogin } from "./device-login.mjs";
 import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.ts";
 import { readFileSync } from "node:fs";
 import express from "express";
@@ -127,8 +128,15 @@ function openSession(req, res, token, d, scope) {
     until: Date.now() + 8 * 3600000,
   });
   res.cookie(cookieName, handle, { ...options, maxAge: 8 * 3600000 });
-  return res.json({ ok: true });
+  return res.json({ ok: true, prefix: scope.prefix });
 }
+registerDeviceLogin(app, {
+  tenant,
+  directoryOrigin: orgURL.origin,
+  directory,
+  company: (d) => organizationScope(sql, d, issuer),
+  finish: openSession,
+});
 app.all("/organization/session", async (req, res, next) => {
   try {
     check(req.get("Origin") === orgURL.origin);
@@ -149,9 +157,8 @@ app.all("/organization/session", async (req, res, next) => {
       "请先选择对应组织",
     );
     const d = await directory(token);
-    const scope = d.admin
-      ? await bindBoard(sql, d, issuer)
-      : await organizationScope(sql, d, issuer);
+    check(d.admin, "请在组织网页连接 Nuphos 客户端办理任务。");
+    const scope = await bindBoard(sql, d, issuer);
     return openSession(req, res, token, d, scope);
   } catch (e) {
     next(e);
@@ -280,7 +287,7 @@ app.use(async (req, res, next) => {
         )
       )
         return res.redirect(orgURL.href);
-      return res.sendFile(boardRoot + "/index.html");
+      return res.sendFile("index.html", { root: boardRoot });
     }
     check(board && d.admin, "当前身份仅可办理分配给自己的任务");
     check(!req.get("authorization"));
