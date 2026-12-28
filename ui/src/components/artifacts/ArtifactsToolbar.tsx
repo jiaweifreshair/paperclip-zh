@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import type { ReactNode } from "react";
 import { Check, Layers } from "lucide-react";
 import type { ArtifactGroupBy, ArtifactKindFilter } from "@/api/artifacts";
@@ -56,7 +57,7 @@ export function ArtifactsToolbar({ query: draftQuery, onQueryChange: setDraftQue
               type="button"
               variant="outline"
               size="icon"
-              aria-label={`Group artifacts (currently ${artifactGroupByLabel(groupBy)})`}
+              aria-label={`${uiText("Group artifacts")} (${uiText("currently")} ${artifactGroupByLabel(groupBy)})`}
               title="Group artifacts"
               data-testid="artifact-group-control"
               data-group-by={groupBy}

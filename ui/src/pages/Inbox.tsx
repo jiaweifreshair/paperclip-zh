@@ -1,3 +1,4 @@
+import { uiText, currentLanguage } from "@/i18n/workbench";
 import { errorCodes, isTransientError } from "@/api/errors";
 import { useQueryView } from "@/components/QueryView";
 import { useCoordinatorPresentation } from "@/components/coordinator/CoordinatorPresentation";
@@ -965,7 +966,7 @@ function StreamlinedInbox({
   const externalObjectsEnabled = experimentalSettings?.enableExternalObjects === true;
 
   useEffect(() => {
-    setBreadcrumbs([{ label: surfaceLabel }]);
+    setBreadcrumbs([{ label: uiText(surfaceLabel) }]);
   }, [setBreadcrumbs, surfaceLabel]);
 
   useEffect(() => {
@@ -2729,7 +2730,7 @@ function StreamlinedInbox({
   );
 
   if (!selectedCompanyId) {
-    return <EmptyState placement={surfaceLabel === "Inbox" ? "upper" : "center"} icon={InboxIcon} message={`Select an organization to view ${surfaceLabel.toLowerCase()}.`} />;
+    return <EmptyState placement={surfaceLabel === "Inbox" ? "upper" : "center"} icon={InboxIcon} message={currentLanguage() === "en" ? `Select an organization to view ${surfaceLabel.toLowerCase()}.` : `选择组织后即可查看${uiText(surfaceLabel)}。`} />;
   }
 
   const markAllReadIssues = (tab === "mine" ? visibleMineIssues : unreadTouchedIssues)
@@ -2764,7 +2765,7 @@ function StreamlinedInbox({
       />
       <InboxCollectionToolbar
         streamlined={streamlinedUiEnabled}
-        ariaLabel={`${surfaceLabel} controls`}
+        ariaLabel={currentLanguage() === "en" ? `${surfaceLabel} controls` : `${uiText(surfaceLabel)}操作`}
         context={toolbarContext ?? (
           <Tabs value={tab} onValueChange={(value) => navigate(`/inbox/${value}`)}>
             <PageTabBar
@@ -2785,7 +2786,7 @@ function StreamlinedInbox({
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               type="search"
-              placeholder={`Search ${surfaceLabel.toLowerCase()}…`}
+              placeholder={currentLanguage() === "en" ? `Search ${surfaceLabel.toLowerCase()}…` : `搜索${uiText(surfaceLabel)}…`}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => {

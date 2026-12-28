@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ArrowLeft, Layers, Package } from "lucide-react";
@@ -289,7 +290,7 @@ export function Artifacts() {
           retrying={artifactsView.isFetching}
         />
       ) : items.length === 0 ? (
-        <EmptyState icon={showGroupCards ? Layers : Package} message={emptyMessage}
+        <EmptyState icon={showGroupCards ? Layers : Package} message={uiText(emptyMessage)}
           graphic={<ArtifactEmptyGraphic stack={showGroupCards} kind={kind === "all" ? "file" : kind === "text" ? "code" : kind} />} />
       ) : v1 ? (
         <>

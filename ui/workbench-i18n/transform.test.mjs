@@ -29,6 +29,7 @@ test("the same English words in content and API inputs are left alone", () => {
     const custom = { label: "Save" };
     const payload = { title: "Save", description: "Tasks" };
     const view = <div>
+      <Inbox surfaceLabel="Tasks" />
       <input value="Tasks" data-id="Save" name="Approve" />
       <button onClick={() => setStatus("Approve")}>{task.title}</button>
       <span>{message === "Tasks" ? user.name : message}</span>

@@ -3,7 +3,7 @@
 const attributes = new Set([
   "description", "message", "assignLabel", "label", "aria-label", "placeholder", "title", "subtitle", "tooltip", "badgeLabel",
   "emptyMessage", "emptyTitle", "emptyDescription", "confirmLabel", "cancelLabel",
-  "primaryLabel", "secondaryLabel", "ariaLabel", "surfaceLabel", "actionLabel", "submitLabel", "searchPlaceholder", "loadingLabel", "buttonLabel",
+  "primaryLabel", "secondaryLabel", "ariaLabel", "actionLabel", "submitLabel", "searchPlaceholder", "loadingLabel", "buttonLabel",
 ]);
 const excludedTags = new Set(["pre", "code", "kbd", "script", "style", "textarea"]);
 const helper = "__paperclipUiText";

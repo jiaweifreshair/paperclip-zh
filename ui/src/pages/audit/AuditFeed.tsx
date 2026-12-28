@@ -284,7 +284,7 @@ function AuditRow({
                 View run
               </Link>
             ) : null}
-            <span className="font-mono text-(length:--text-micro) opacity-70" title={record.action}>{uiText(record.action)}</span>
+            <span className="font-mono text-(length:--text-micro) opacity-70" title={uiText(record.action)}>{uiText(record.action)}</span>
           </div>
         </div>
         <time

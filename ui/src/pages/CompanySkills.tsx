@@ -274,6 +274,7 @@ function buildTree(entries: CompanySkillFileInventoryEntry[]) {
 }
 
 function sourceMeta(sourceBadge: CompanySkillSourceBadge, sourceLabel: string | null) {
+  if (sourceLabel === "Paperclip bundled") return { icon: Paperclip, label: uiText(sourceLabel), managedLabel: uiText(sourceLabel) };
   const normalizedLabel = sourceLabel?.toLowerCase() ?? "";
   const isSkillsShManaged =
     normalizedLabel.includes("skills.sh") || normalizedLabel.includes("vercel-labs/skills");

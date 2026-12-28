@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import { describeError } from "@/api/errors";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -169,8 +170,9 @@ function AgentYamlEditor({ value, onChange, readOnly }: { value: string; onChang
       parent: container.current,
       state: EditorState.create({ doc: current.current, extensions: [
         basicSetup, yaml(),
+        EditorState.phrases.of({ "Fold line": uiText("Fold line"), "Unfold line": uiText("Unfold line") }),
         syntaxHighlighting(yamlHighlightStyle),
-        EditorView.contentAttributes.of({ "aria-label": "Agent YAML configuration", spellcheck: "false" }),
+        EditorView.contentAttributes.of({ "aria-label": uiText("Agent YAML configuration"), spellcheck: "false" }),
         editability.current.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
         EditorView.updateListener.of(update => { if (update.docChanged) change.current(update.state.doc.toString()); }),
       ] }),

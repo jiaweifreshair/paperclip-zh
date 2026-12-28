@@ -1,3 +1,4 @@
+import { currentLanguage, uiText } from "@/i18n/workbench";
 import { useId, type ReactNode } from "react";
 import { Filter, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -11,8 +12,8 @@ import { TruncatedText } from "./TruncatedText";
 export function ToolbarFilterPopover({
   activeCount,
   onClear,
-  label = "Filter",
-  contentLabel = "Filters",
+  label = uiText("Filter"),
+  contentLabel = uiText("Filters"),
   align = "end",
   contentClassName,
   triggerDataAttr,
@@ -37,7 +38,7 @@ export function ToolbarFilterPopover({
             variant="outline"
             size="icon"
             className="design-toolbar-button design-toolbar-icon relative"
-            title={active ? `Filters: ${activeCount}` : "Filter"}
+            title={active ? (currentLanguage() === "en" ? `Filters: ${activeCount}` : `筛选（${activeCount}）`) : uiText("Filter")}
             aria-label={active ? `${label} (${activeCount})` : label}
             data-active={active}
             {...(triggerDataAttr ? { [triggerDataAttr]: "" } : {})}

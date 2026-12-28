@@ -1,3 +1,4 @@
+import { uiText } from "@/i18n/workbench";
 import type { ReactNode } from "react";
 import {
   BarChart3,
@@ -101,8 +102,8 @@ export function PluginTile({
               installed && "opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100",
             )}
             disabled={action.disabled}
-            title={action.title ?? `${action.label} ${name}`}
-            aria-label={`${action.label} ${name}`}
+            title={action.title ? uiText(action.title) : `${uiText(action.label)} ${name}`}
+            aria-label={`${uiText(action.label)} ${name}`}
             onClick={action.onSelect}
           >
             <Plus aria-hidden />
@@ -110,7 +111,7 @@ export function PluginTile({
         ) : null}
         {installed ? <StatusMark state={state} label={statusLabel} /> : null}
       </div>
-      <p className="line-clamp-2 min-h-10 text-sm leading-5 text-muted-foreground">{description}</p>
+      <p className="line-clamp-2 min-h-10 text-sm leading-5 text-muted-foreground">{uiText(description)}</p>
     </div>
   );
 }
@@ -123,11 +124,11 @@ export function PluginShelf({ id, title, count, onSeeAll, children }: { id: stri
     <section id={id} aria-labelledby={`${id}-title`} className="flex scroll-mt-6 flex-col gap-3">
       <div className="flex min-h-8 items-center justify-between gap-4">
         <h2 id={`${id}-title`} className="text-base font-semibold text-foreground">
-          {title}
+          {uiText(title)}
           {count === undefined ? null : <span className="font-normal text-muted-foreground tabular-nums"> ({count.toLocaleString()})</span>}
         </h2>
         {onSeeAll ? (
-          <Button type="button" variant="ghost" size="sm" className="-mr-3 h-8 text-muted-foreground" aria-label={`See all ${title}`} onClick={onSeeAll}>
+          <Button type="button" variant="ghost" size="sm" className="-mr-3 h-8 text-muted-foreground" aria-label={`${uiText("See all")} ${uiText(title)}`} onClick={onSeeAll}>
             See all
           </Button>
         ) : null}
