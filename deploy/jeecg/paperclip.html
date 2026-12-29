@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>智脉统一登录</title>
+<script>
+const app = location.pathname.slice(1, -5)
+if (['paperclip', 'studio', 'nuphos'].includes(app)) {
+  try { sessionStorage.setItem('zhimai.entry', app + ':' + Date.now()) } catch {}
+  location.replace('/dashboard/analysis?entry=' + app)
+} else location.replace('/')
+</script>
+<noscript>请启用 JavaScript 后继续登录。</noscript>
+</html>

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>智脉协同 · Paperclip</title>
+<style>
+*{box-sizing:border-box}
+body{--ink:#192337;--accent:#234ebc;margin:0;padding:24px 0;min-height:100vh;min-height:100svh;display:grid;place-items:center;background:#f6f7fa;color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{width:min(440px,92vw);padding:clamp(26px,6vw,46px);background:white;border:1px solid #e1e6ec;border-radius:22px;box-shadow:0 16px 56px #19315a0b}
+header{display:flex;align-items:center;gap:11px;font-size:16px;font-weight:650}
+h1{font-size:30px;line-height:1.3;margin:26px 0 6px;letter-spacing:.02em}
+p{color:#576378;margin:0 0 24px}
+form,label{display:grid;gap:16px}
+label{gap:6px;font-weight:550;font-size:14px}
+input,button{font:inherit;color:inherit;border:1px solid #cdd5e1;border-radius:9px;background:white;height:46px;min-width:0;width:100%}
+input{padding:0 13px;font-size:16px;font-weight:400}
+input::placeholder{color:#818b9c;font-size:14px}
+input:focus,button:focus-visible{outline:3px solid #527af129;border-color:var(--accent)}
+button{cursor:pointer}
+button:disabled{cursor:wait}
+.captcha{display:grid;grid-template-columns:minmax(0,1fr) min(42%,122px);gap:12px;align-items:end}
+#refresh{padding:0;overflow:hidden;color:var(--accent);font-size:14px}
+img{width:100%;height:100%;object-fit:contain;vertical-align:top}
+#submit{background:var(--accent);color:white;font-weight:600;border:0;margin-top:6px;font-size:16px}
+#submit:enabled:hover{filter:brightness(.92)}
+#submit:disabled{opacity:.65}
+#notice{font-size:14px;color:#ae2c22}
+#notice:empty,[hidden],body[data-app=board] .tasks,body[data-app=tasks] .board{display:none}
+body[data-app=tasks]{--accent:#183c3c;background:#f3f7f6}
+</style>
+<body data-app="board">
+<main>
+<header>
+<svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="var(--accent)"/><g fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round"><path class="board" d="M24 16l-9 9a5 5 0 01-7-7L19 7a7 7 0 0110 10L17 29M12 21l10-10a2.5 2.5 0 013.5 3.5L16 24" stroke-width="2"/><path class="tasks" d="M10 26V10L26 26V10" stroke-width="3.5"/></g></svg>
+Paperclip</header>
+<h1>智脉协同</h1>
+<p>登录后进入工作总览</p>
+<form method="post">
+<label>账号<input name="username" placeholder="请输入账号" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required></label>
+<label>密码<input name="password" type="password" placeholder="请输入密码" autocomplete="current-password" maxlength="512" required></label>
+<div class="captcha">
+<label>验证码<input name="captcha" placeholder="输入图中字符" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4" pattern="[a-zA-Z0-9]{4}" required></label>
+<button type="button" id="refresh" aria-label="更换验证码" title="点击更换验证码"><img alt="图形验证码" hidden><span>加载中…</span></button>
+</div>
+<div id="notice" role="alert"></div>
+<button type="submit" id="submit" disabled>登录</button>
+</form>
+<noscript>请启用 JavaScript 后登录。</noscript>
+</main>
+<script src="/organization/sign-in.js"></script>
+</body>
+</html>

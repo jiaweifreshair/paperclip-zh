@@ -2,11 +2,11 @@
 import { accounting, checkExecution, executionOverview } from "./execution.mjs";
 import { isAgentBudgetWrite } from "./agent-budget-access.mjs";
 import { nativeBoard, bindBoard, organizationScope } from "./paperclip.mjs";
-import { registerDeviceLogin } from "./device-login.mjs";
+import { registerOrganizationLogin } from "./organization-login.mjs";
 import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.ts";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import express from "express";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import {
@@ -39,19 +39,6 @@ const sql = createRequire(
   new URL("../../../packages/db/package.json", import.meta.url),
 )("postgres")(env.DATABASE_URL, { max: 8 });
 const app = express();
-const sessions = new Map();
-const cookieName = local ? "zm_org_test" : "__Host-zm_org";
-const digest = (s) => createHash("sha256").update(s).digest("hex");
-const clear = () => {
-  for (const [id, s] of sessions) if (s.until < Date.now()) sessions.delete(id);
-};
-setInterval(clear, 60_000).unref();
-const options = {
-  sameSite: "strict",
-  secure: !local,
-  httpOnly: true,
-  path: "/",
-};
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   res.set({
@@ -69,36 +56,21 @@ app.use(
   express.json({ limit: "256kb" }),
 );
 app.use(express.json({ limit: "48kb" }));
-async function jeecg(path, token, data) {
-  const headers = {
-    "Content-Type": "application/json",
-    "X-Tenant-Id": String(tenant),
-  };
-  if (token) headers["X-Access-Token"] = token;
-  const response = await fetch(issuer + path, {
-    method: data ? "POST" : "GET",
-    headers,
-    body: data ? JSON.stringify(data) : undefined,
-    signal: AbortSignal.timeout(10000),
-    redirect: "error",
-  });
-  if (response.status >= 500) throw new UserError(503, "暂时无法连接组织服务");
-  const j = await response.json();
-  if (!j.success || !response.ok)
-    throw new UserError(401, "登录已过期或当前组织成员已停用。");
-  return j.result;
-}
-async function directory(token) {
-  const d = await jeecg("/zhimai/directory", token);
-  check(
-    d.tenant === tenant && d.me?.id && typeof d.admin === "boolean",
-    "未找到当前组织身份",
-    401,
-  );
-  return d;
-}
 const orgURL = new URL(env.ZM_ORG_URL);
-check(secure(orgURL), "需要有效的组织管理端地址");
+check(
+  secure(orgURL) && orgURL.protocol === origin.protocol &&
+    orgURL.origin !== origin.origin && !orgURL.username && !orgURL.password &&
+    !orgURL.search && !orgURL.hash && !origin.username && !origin.password &&
+    !origin.search && !origin.hash && !new URL(issuer).username &&
+    !new URL(issuer).password && !new URL(issuer).search && !new URL(issuer).hash,
+  "需要有效且独立的组织管理端地址",
+);
+const entry = readFileSync(new URL("./board-entry.html", import.meta.url), "utf8");
+const taskEntry = entry.replaceAll("Paperclip", "Nuphos").replaceAll("智脉协同", "我的任务")
+  .replace("登录后进入工作总览", "登录后查看并处理分配给你的任务")
+  .replace('data-app="board"', 'data-app="tasks"');
+app.get("/organization/sign-in.js", (_req, res) =>
+  res.sendFile(fileURLToPath(new URL("./sign-in.mjs", import.meta.url))));
 const port = Number(env.ZM_PORT || origin.port || 46375);
 const native = await nativeBoard(port, origin);
 const boardRoot =
@@ -110,63 +82,21 @@ const hashes = Array.from(
   ),
   (m) => "'sha256-" + createHash("sha256").update(m[1]).digest("base64") + "'",
 ).join(" ");
-function sessionId(req) {
-  return digest(
-    (req.headers.cookie || "")
-      .split(/;\s*/)
-      .find((v) => v.startsWith(cookieName + "="))
-      ?.split("=")[1] || "",
-  );
-}
-function openSession(req, res, token, d, scope) {
-  sessions.delete(sessionId(req));
-  const handle = randomBytes(32).toString("hex");
-  sessions.set(digest(handle), {
-    token,
-    id: d.me.id,
-    scope,
-    board: d.admin ? scope : null,
-    sessionId: randomUUID(),
-    until: Date.now() + 8 * 3600000,
-  });
-  res.cookie(cookieName, handle, { ...options, maxAge: 8 * 3600000 });
-  return res.json({ ok: true, prefix: scope.prefix });
-}
-registerDeviceLogin(app, {
+// The company deployment includes the Nuphos backend module. Without it
+// retain the original employee-only pairing policy.
+const nuphos = new URL("./nuphos-service.mjs", import.meta.url);
+const { currentSession, logout } = registerOrganizationLogin(app, {
+  deviceProjection: existsSync(nuphos) ? (await import(nuphos.href)).projectTaskMember : undefined,
+  issuer,
   tenant,
+  local,
   directoryOrigin: orgURL.origin,
-  directory,
+  appOrigin: origin.origin,
   company: (d) => organizationScope(sql, d, issuer),
-  finish: openSession,
+  bind: (d) => bindBoard(sql, d, issuer),
 });
-app.all("/organization/session", async (req, res, next) => {
-  try {
-    check(req.get("Origin") === orgURL.origin);
-    res.set({
-      "Access-Control-Allow-Origin": orgURL.origin,
-      Vary: "Origin",
-      "Access-Control-Allow-Credentials": "true",
-      "Access-Control-Allow-Methods": "POST",
-      "Access-Control-Allow-Headers": "Content-Type, X-Access-Token",
-    });
-    if (req.method === "OPTIONS") return res.status(204).end();
-    const token = req.get("X-Access-Token");
-    check(
-      req.method === "POST" &&
-        req.is("application/json") &&
-        req.body.tenant === tenant &&
-        token,
-      "请先选择对应组织",
-    );
-    const d = await directory(token);
-    check(d.admin, "请在组织网页连接 Nuphos 客户端办理任务。");
-    const scope = await bindBoard(sql, d, issuer);
-    return openSession(req, res, token, d, scope);
-  } catch (e) {
-    next(e);
-  }
-});
-app.post("/api/:op", async (req, res, next) => {
+app.post(["/api/:op", "/nuphos-api/:op"], async (req, res, next) => {
+  req.nuphosWeb = req.path.toLowerCase().startsWith("/nuphos-api/");
   try {
     check(
       req.get("Origin") === origin.origin && req.is("application/json"),
@@ -191,30 +121,11 @@ app.post("/api/:op", async (req, res, next) => {
         "handover",
       ].includes(op)
     )
-      return next();
-    const sid = sessionId(req);
-    const session = sessions.get(sid);
-    if (op === "logout") {
-      sessions.delete(sid);
-      res.clearCookie(cookieName, options);
-      if (session) await jeecg("/sys/logout", session.token, {});
-      return res.json({ ok: true });
-    }
-    check(session && session.until > Date.now(), "请使用组织账号登录", 401);
-    const d = await directory(session.token);
-    check(
-      session.id === d.me.id && Boolean(session.board) === d.admin,
-      "组织身份已变更，请重新登录",
-      401,
-    );
+      return req.nuphosWeb ? res.status(404).end() : next();
+    if (op === "logout") return await logout(req, res);
+    const { session, directory: d } = await currentSession(req);
     const { company, prefix } = session.scope;
     if (op === "organization-profile") {
-      const current = await organizationScope(sql, d, issuer);
-      check(
-        current.company === company && current.prefix === prefix,
-        "工作区已变更，请重新进入",
-        401,
-      );
       return res.json({
         admin: d.admin,
         person: d.me.id,
@@ -242,7 +153,7 @@ app.post("/api/:op", async (req, res, next) => {
     next(e);
   }
 });
-// Organization access uses the native JeecgBoot redirect exclusively.
+// Do not expose the legacy local login or registration endpoints.
 app.all(["/client", "/api/login", "/api/captcha"], (_req, res) =>
   res.status(404).json({ error: "请从组织管理进入业务流程" }),
 );
@@ -265,26 +176,29 @@ app.use((req, res, next) => {
 app.use(express.static(boardRoot, { index: false, dotfiles: "deny" }));
 app.use(async (req, res, next) => {
   try {
-    const api = req.path.startsWith("/api/");
+    req.nuphosWeb = req.path === "/nuphos.html";
+    const api = req.path.startsWith("/api/") || req.path.startsWith("/nuphos-api/");
     if (api && /^\/api\/auth\/(?!get-session$|profile$)/.test(req.path))
       return res.status(404).end();
-    const session = sessions.get(sessionId(req));
-    if (!session || session.until <= Date.now()) {
-      if (!api) return res.redirect(orgURL.href);
-      throw new UserError(401, "请从组织管理进入智能协同");
+    const auth = await currentSession(req, !api);
+    if (!auth && !api && ["GET", "HEAD"].includes(req.method)) {
+      res.set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
+      return res.type("html").send(req.nuphosWeb ? taskEntry : entry);
     }
-    const d = await directory(session.token);
-    check(
-      d.me.id === session.id && Boolean(session.board) === d.admin,
-      "当前组织权限已变更",
-      401,
-    );
+    if (!auth) return res.status(401).end();
+    const { session, directory: d } = auth;
     const board = session.board;
     if (!api) {
+      if (req.nuphosWeb) {
+        check(!board && !d.admin);
+        return res.sendFile("index.html", { root: boardRoot });
+      }
+      if (board && ["/", "/admin", "/dashboard"].includes(req.path))
+        return res.redirect("/" + encodeURIComponent(session.scope.prefix) + "/dashboard");
       const flows =
         "/" + encodeURIComponent(session.scope.prefix) + "/business-flows";
       if (
-        /^\/(admin|business-flows)?$/.test(req.path) ||
+        req.path === "/business-flows" ||
         (!board && (req.path !== flows || req.query.tab !== "collaboration"))
       )
         return res.redirect(flows + "?tab=collaboration");
@@ -298,8 +212,6 @@ app.use(async (req, res, next) => {
     }
     check(board && d.admin, "当前身份仅可办理分配给自己的任务");
     check(!req.get("authorization"));
-    const scope = await organizationScope(sql,d,issuer);
-    check(scope.company===board.company,"组织工作区已变更，请重新登录",401);
     const companyPath=/^\/api\/companies\/([0-9a-f-]{36})(?:\/|$)/i.exec(req.path);
     if(companyPath)check(companyPath[1]===board.company);
     const execution=/^\/api\/companies\/([0-9a-f-]{36})\/collaboration\/agents\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/.exec(req.path);
@@ -425,12 +337,9 @@ setupLiveEventsWebSocketServer(server, native.locals.paperclipDb, {
   deploymentMode: "authenticated",
   async resolveSessionFromHeaders(headers) {
     if (headers.get("origin") !== origin.origin) return null;
-    const s = sessions.get(
-      sessionId({ headers: { cookie: headers.get("cookie") } }),
-    );
-    if (!s?.board || s.until <= Date.now()) return null;
-    const d = await directory(s.token);
-    if (!d.admin || d.me.id !== s.id) return null;
+    const auth = await currentSession({ headers: { cookie: headers.get("cookie") } }, true);
+    if (!auth?.session.board) return null;
+    const { session: s, directory: d } = auth;
     return {
       session: { id: s.sessionId, userId: s.board.id },
       user: { id: s.board.id, name: d.me.name },

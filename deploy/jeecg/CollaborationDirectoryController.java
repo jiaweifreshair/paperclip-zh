@@ -18,7 +18,8 @@ public class CollaborationDirectoryController {
     public record Department(String id, String name, String parent) {}
     public record Person(String id, String name, List<String> departments) {}
     public record Directory(int tenant, String organization, Person me, boolean admin,
-                            List<Department> departments, Collection<Person> people) {}
+                            List<Department> departments, Collection<Person> people,
+                            Set<String> administrators) {}
 
     private static final String MEMBERS = """
         FROM sys_user u JOIN sys_user_tenant m ON m.user_id=u.id
@@ -33,15 +34,28 @@ public class CollaborationDirectoryController {
     @GetMapping
     @Transactional(readOnly = true)
     public Result<Directory> directory(@RequestHeader("X-Tenant-Id") int tenant) {
+        return read(tenant, "zhimai_collab_admin_");
+    }
+
+    @SaCheckLogin
+    @GetMapping("/studio")
+    @Transactional(readOnly = true)
+    public Result<Directory> studio(@RequestHeader("X-Tenant-Id") int tenant) {
+        return read(tenant, "zhimai_studio_admin_");
+    }
+
+    private Result<Directory> read(int tenant, String rolePrefix) {
+        if (tenant <= 0) return Result.error("无效的组织");
         String login = StpUtil.getLoginIdAsString();
-        var rows = jdbc.query("SELECT DISTINCT u.id, t.name " + MEMBERS + " AND u.username=?",
-            (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, tenant, login);
+        var rows = jdbc.query("SELECT DISTINCT u.id, t.name " + MEMBERS + " AND u.username=? AND u.login_tenant_id=?",
+            (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, tenant, login, tenant);
         if (rows.size() != 1) return Result.error("该组织没有有效的成员身份");
         String user = rows.get(0)[0];
-        boolean admin = !jdbc.queryForList("""
-            SELECT r.id FROM sys_user_role ur JOIN sys_role r ON r.id=ur.role_id
-            WHERE ur.user_id=? AND ur.tenant_id=? AND r.tenant_id=? AND r.role_code=?
-            """, String.class, user, tenant, tenant, "zhimai_collab_admin_" + tenant).isEmpty();
+        Set<String> administrators = new LinkedHashSet<>(jdbc.queryForList("""
+            SELECT DISTINCT ur.user_id FROM sys_user_role ur JOIN sys_role r ON r.id=ur.role_id
+            WHERE ur.tenant_id=? AND r.tenant_id=? AND r.role_code=? ORDER BY ur.user_id
+            """, String.class, tenant, tenant, rolePrefix + tenant));
+        boolean admin = administrators.contains(user);
         Map<String, Person> people = new LinkedHashMap<>();
         String self = admin ? "" : " AND u.id=?";
         Object[] args = admin ? new Object[]{tenant} : new Object[]{tenant,user};
@@ -61,7 +75,8 @@ public class CollaborationDirectoryController {
                 Person p = people.get(rs.getString(4));
                 if (p != null && !p.departments().contains(id)) p.departments().add(id);
             }, args);
+        administrators.retainAll(people.keySet());
         return Result.ok(new Directory(tenant,rows.get(0)[1],people.get(user),admin,
-            new ArrayList<>(departments.values()),people.values()));
+            new ArrayList<>(departments.values()),people.values(),administrators));
     }
 }

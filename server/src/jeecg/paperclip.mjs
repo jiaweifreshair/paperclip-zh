@@ -14,6 +14,8 @@ export async function organizationScope(sql, who, issuer) {
     [issuer, who.tenant],
   );
   check(org?.issue_prefix, "请先关联组织和工作区");
+  if (process.env.ZM_COMPANY_ID)
+    check(org.company_id === process.env.ZM_COMPANY_ID, "当前组织与部署工作区不匹配");
   return { company: org.company_id, prefix: org.issue_prefix };
 }
 // Native Paperclip still owns its board, agent registry, user references and company boundary.

@@ -1,6 +1,7 @@
 <template>
-  <a-button v-if="administrator" type="primary" :loading="pending" @click="openBoard">{{ tr('智能协同', 'Collaboration') }}</a-button>
-  <a-button v-else-if="employee" type="primary" @click="showDevice">{{ tr('连接客户端', 'Connect desktop') }}</a-button>
+  <a-button v-if="studioTarget && (administrator || employee)" :loading="openingStudio" @click="openStudio()">{{ tr('本体工作台', 'Ontology Studio') }}</a-button>
+  <a-button v-if="administrator" type="primary" :loading="pending" @click="openBoard()">{{ tr('智能协同', 'Collaboration') }}</a-button>
+  <a-button v-if="employee" type="primary" @click="showDevice">{{ tr('连接 Nuphos', 'Connect Nuphos') }}</a-button>
   <Modal v-model:open="connecting" :title="tr('连接 Nuphos 客户端', 'Connect Nuphos')" :ok-text="tr('确认连接', 'Connect')" :cancel-text="tr('取消', 'Cancel')"
     :confirm-loading="authorizing" :ok-button-props="{ disabled: !validCode }" @ok="approve">
     <div style="padding: 18px 24px 24px;">
@@ -31,8 +32,22 @@
   const failure = ref('')
   const validCode = computed(() => /^[a-f0-9]{10}$/i.test(code.value.replace(/[\s-]/g, '')))
   const target = import.meta.env.VITE_ZHIMAI_BOARD_ORIGIN
+  const studioTarget = import.meta.env.VITE_ZHIMAI_STUDIO_ORIGIN
+  const openingStudio = ref(false)
   const rehearsal = import.meta.env.VITE_ZHIMAI_TRIAL_TENANT
   const isTrial = () => rehearsal === '733' && Number(user.getTenant) === 733 && location.origin === 'http://127.0.0.1:46376'
+  function takeRequest() {
+    try {
+      const key = 'zhimai.entry'
+      const saved = sessionStorage.getItem(key)
+      sessionStorage.removeItem(key)
+      const [app, timestamp] = (saved || '').split(':')
+      const age = Date.now() - Number(timestamp)
+      const requested = new URLSearchParams(location.search).get('entry')
+      return app === requested && age >= 0 && age < 600000 ? app : ''
+    } catch { return '' }
+  }
+
   watch(() => [user.getTenant, user.getToken], async (_, __, onCleanup) => {
     let current = true
     onCleanup(() => { current = false })
@@ -44,9 +59,18 @@
     try {
       const directory = await defHttp.get({url: '/zhimai/directory'}, {errorMessageMode:'none'})
       if (!current || !directory?.me?.id || Number(user.getTenant) !== directory.tenant) return
-      if (directory.admin === true) administrator.value = true
-      else if (directory.admin === false) employee.value = directory.me.name
-    } catch { /* No entry without an authenticated organization membership. */ }
+      if (typeof directory.admin !== 'boolean') return
+      administrator.value = directory.admin
+      employee.value = directory.me.name
+      const app = takeRequest()
+      if (app === 'paperclip') {
+        if (administrator.value) await openBoard(true)
+        else message.error(tr('当前账号没有协同管理权限。', 'This account cannot access board administration.'))
+      } else if (app === 'studio' && studioTarget) await openStudio(true)
+      else if (app === 'nuphos') showDevice()
+    } catch {
+      if (current) message.error(tr('无法读取组织身份，请重新登录。', 'Unable to verify membership. Sign in again.'))
+    }
   }, { immediate: true })
 
   function service() {
@@ -84,19 +108,51 @@
     } finally { authorizing.value = false }
   }
 
-  async function openBoard() {
+  async function openStudio(automatic = false) {
+    if (openingStudio.value || !user.getToken) return
+    openingStudio.value = true
+    try {
+      const url = new URL(studioTarget)
+      if (url.protocol !== 'https:' || url.origin !== studioTarget || url.origin === location.origin) throw Error()
+      const token = user.getToken
+      const tenant = Number(user.getTenant)
+      const response = await fetch(url.origin + '/organization/session', {
+        method: 'POST', credentials: 'include', redirect: 'error', cache: 'no-store',
+        headers: { 'X-Access-Token': user.getToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tenant }), signal: AbortSignal.timeout(15000)
+      })
+      if (!response.ok || user.getToken !== token || Number(user.getTenant) !== tenant) throw Error()
+      const destination = url.origin + '/?org-entry=1'
+      if (automatic) window.location.replace(destination)
+      else window.location.assign(destination)
+    } catch {
+      message.error(tr('无法进入本体工作台，请确认当前组织和工作区授权。', 'Check your organization and workspace access.'))
+    } finally {
+      openingStudio.value = false
+    }
+  }
+
+  async function openBoard(automatic = false) {
+    if (pending.value || !administrator.value || !user.getToken) return
     pending.value = true
     try {
       const trial = isTrial()
       const origin = service()
+      const token = user.getToken
+      const tenant = Number(user.getTenant)
       // Exchange the signed-in session over the configured TLS channel, never via URL or storage.
       const response = await fetch(origin + '/organization/session', {
         method: 'POST', credentials: 'include', redirect:'error',
         headers: { 'X-Access-Token': user.getToken, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tenant: Number(user.getTenant) })
+        body: JSON.stringify({ tenant }), signal: AbortSignal.timeout(15000)
       })
-      if (!response.ok) throw Error()
-      window.location.assign(trial ? 'http://127.0.0.1:43129/CMP/business-flows?tab=collaboration' : origin+'/business-flows')
+      if (!response.ok || user.getToken !== token || Number(user.getTenant) !== tenant) throw Error()
+      const { ok, prefix } = await response.json()
+      if (!ok || typeof prefix !== 'string' || !/^[a-z0-9_-]{1,64}$/i.test(prefix) ||
+          user.getToken !== token || Number(user.getTenant) !== tenant) throw Error()
+      const destination = trial ? 'http://127.0.0.1:43129/CMP/business-flows?tab=collaboration' : origin + '/' + prefix + '/dashboard'
+      if (automatic) window.location.replace(destination)
+      else window.location.assign(destination)
     } catch {
       message.error(tr('当前组织暂时无法进入协同管理，请确认账号权限。', 'Unable to open the board. Check your organization and access.'))
     } finally { pending.value = false }

@@ -37,11 +37,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("names the AI organization separately from its ganglia and individual agents", () => {
+it("identifies the collaboration workspace and describes its task and review workflow", async () => {
+  const { initializeLanguage } = await import("@/i18n/workbench");
+  initializeLanguage();
   render(<SidebarBrand />);
-  const brand = container.querySelector('[role="img"][aria-label="智脉 · AI神经组织"]');
-  expect(brand?.textContent).toBe("智脉AI神经组织");
-  expect(brand?.getAttribute("title")).toMatch(/目标.*神经节负责人.*SOP.*自主调度 AI神经元.*通知.*验收/);
+  const brand = container.querySelector('[role="img"][aria-label="智脉 · 智能协同"]');
+  expect(brand?.textContent).toBe("智脉智能协同");
+  expect(brand?.getAttribute("title")).toBe("分配任务，协调多个神经元，复核并验收成果。");
   expect(brand?.getAttribute("aria-description")).toBe(brand?.getAttribute("title"));
   expect(brand?.querySelector("img")?.getAttribute("src")).toBe("/favicon.svg?v=starray");
 });

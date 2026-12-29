@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { check } from "../services/collaboration/routing.mjs";
+import { check } from "../services/collaboration/errors.mjs";
 
 // One short-lived grant per desktop. The human code alone cannot claim it.
 // Each installation is scoped to a single issuer and tenant. No durable credentials.
@@ -38,7 +38,7 @@ export function registerDeviceLogin(app, config, now = Date.now) {
       removeExpired();
       const row = [...pending.values()].find((p) => p.code === code);
       check(row && !row.grant, invalid, 410);
-      row.grant = { token, id: d.me.id, company: scope.company };
+      row.grant = { token, id: d.me.id, company: scope.company, sourceAdmin: d.sourceAdmin };
       res.json({ ok: true });
     } catch (error) {
       next(error);
@@ -51,6 +51,10 @@ export function registerDeviceLogin(app, config, now = Date.now) {
       check(req.is("application/json") && !req.get("Origin"));
       removeExpired();
       const op = req.params.operation;
+      // These operate only on the desktop's isolated session cookie. Disconnect
+      // leaves the employee's browser and other Jeecg applications signed in.
+      if (op === "verify") return await config.verify(req, res);
+      if (op === "disconnect") return config.disconnect(req, res);
       if (op === "start") {
         check(pending.size < 128, "连接请求较多，请稍后重试。", 429);
         const key = randomBytes(32).toString("hex");
@@ -76,7 +80,8 @@ export function registerDeviceLogin(app, config, now = Date.now) {
       pending.delete(key);
       const { token, id, company } = row.grant;
       const d = await config.directory(token);
-      check(d.me.id === id && !d.admin && d.tenant === config.tenant);
+      check(d.me.id === id && !d.admin && d.tenant === config.tenant &&
+        row.grant.sourceAdmin === d.sourceAdmin);
       const scope = await config.company(d);
       check(company === scope.company && row.until > now(), invalid, 410);
       return config.finish(req, res, token, d, scope);

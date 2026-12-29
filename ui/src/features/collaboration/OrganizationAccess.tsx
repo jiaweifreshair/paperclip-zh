@@ -19,10 +19,11 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const trial = rehearsalBoard(trialId);
   const enabled = managed || trial;
+  const nuphos = managed && location.pathname === "/nuphos.html";
   // Nuphos restricts the embedded view to the exact URL it opened, including
   // the locale. Keep it through the 733 directory check as well.
   const taskLocale = enabled ? taskPanelLanguage() : null;
-  const org = trial ? "http://127.0.0.1:46376/" : "/organization";
+  const org = trial ? "http://127.0.0.1:46376/" : nuphos ? "/nuphos.html" : "/";
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
@@ -32,7 +33,7 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
       checking = true;
       try {
         const response = await fetch(
-          trial ? trialUrl : "/api/organization-profile",
+          trial ? trialUrl : nuphos ? "/nuphos-api/organization-profile" : "/api/organization-profile",
           {
             method: "POST",
             credentials: "include",
@@ -46,7 +47,7 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
         const user = await response.json();
         if (!alive) return;
         if (
-          !response.ok ||
+          !response.ok || (nuphos && user.admin !== false) ||
           (trial
             ? user.companyId !== trialId || user.tenant !== 733
             : !user.companyId || !user.prefix) ||
@@ -54,7 +55,7 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
           !user.person
         ) {
           setIdentity(undefined);
-          setError("请登录组织账号，点击顶部的「智能协同」。");
+          setError(trial ? "请登录组织账号，点击顶部的「智能协同」。" : "登录已失效，请重新登录。");
           return;
         }
         const employeePath =
@@ -62,7 +63,7 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
           encodeURIComponent(trial ? "CMP" : user.prefix) +
           "/business-flows?tab=collaboration" +
           (taskLocale ? "&taskLocale=" + taskLocale : "");
-        if (!user.admin && location.pathname + location.search !== employeePath)
+        if (!nuphos && !user.admin && location.pathname + location.search !== employeePath)
           history.replaceState(null, "", employeePath);
         setError("");
         setIdentity((previous) =>
@@ -89,7 +90,7 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [enabled, trial, taskLocale]);
+  }, [enabled, trial, taskLocale, nuphos]);
   if (!enabled || identity?.admin) return <>{children}</>;
   if (!identity)
     return (
@@ -97,7 +98,7 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
         <section className="max-w-sm space-y-5">
           <ZhimaiBrand />
           <h1 className="text-xl font-medium">
-            {trial ? "皓湖 · 业务流程" : "业务流程"}
+            {trial ? "皓湖 · 业务流程" : nuphos ? "Nuphos" : "智脉协同"}
           </h1>
           <p role="status" className="text-sm leading-6 text-muted-foreground">
             {error || "正在核对组织身份…"}
@@ -108,7 +109,7 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
                 href={org}
                 className="rounded-lg bg-primary px-4 py-2 text-primary-foreground"
               >
-                前往组织登录
+                {trial ? "前往组织登录" : "重新登录"}
               </a>
               <button onClick={() => location.reload()}>重新检查</button>
             </div>

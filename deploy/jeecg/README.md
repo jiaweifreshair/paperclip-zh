@@ -1,35 +1,42 @@
 # 在 Paperclip 业务流程中配置人机协同
 
-JeecgBoot 和 Paperclip 管理端都作为网页服务运行。JeecgBoot 统一负责登录、组织、部门和角色。管理员在浏览器中点击 JeecgBoot 顶栏的「智能协同」，进入当前公司的 Paperclip「业务流程」，配置人员、岗位和神经节。
+Paperclip、Ontology Studio 和 Nuphos 各自提供登录表单。用户输入同一个组织账号、密码和四位图形验证码，由应用后台调用 JeecgBoot 校验。人员、部门和角色在 JeecgBoot 的「人员与组织」管理。正式部署和验收步骤见[三项目接入与验收](SHARED-LOGIN.md)。下文的演示账号和准备脚本只适用于隔离测试。
 
-员工只用 Nuphos 客户端办理任务。在 Nuphos 登录页选择「使用组织账号办理任务」，或在已有工作区侧栏选择「任务协同」。点击「在浏览器中登录」，在 JeecgBoot 网页登录员工账号，点击「连接客户端」，输入自己电脑显示的 10 位连接码并确认。Nuphos 自动进入「我的任务」。按分工派单、退回、复核或验收，完成后从「验收记录」回看。更换身份时先在网页切换组织账号，再用当前窗口右上角的「切换账号」重新连接。点击「断开并返回」回到原来的页面。客户端不再单独构建组织版，未设置两个站点时不展示组织任务入口。
+## 登录和任务办理
 
-### 登录和客户端授权
+- 协同管理员直接打开 Paperclip，登录后进入当前公司的「工作总览」，再从「业务流程」配置人员、岗位和神经节。侧栏的「组织管理」通往 JeecgBoot 门户。
+- 本体管理员和已获授权的成员从 Ontology Studio 首页登录，进入各自的工作区。协同管理员角色不会自动授予本体管理权。
+- 员工在协同站点的 `/nuphos.html` 或 Nuphos 公司版桌面端直接登录，进入「我的任务」。按分工办理本人任务，完成后从「验收记录」回看。管理员在任务端同样只能办理本人的任务。
+- 各应用直接登录后可以独立退出。即使在同一浏览器使用 Paperclip 和 Nuphos 网页，退出其中一个也不影响另一个。
 
-- 网页管理会话只发给本组织协同管理员。员工网页登录只用于确认连接。员工端使用当前公司的任务视图，复用服务端的角色校验、审核和验收记录。
-- `server/src/jeecg/device-login.mjs` 在 `/organization/device/` 下处理连接。客户端用 `start` 申请连接，网页用 `approve` 确认短码，客户端用 `claim` 领取独立会话。每个连接码有效 3 分钟、仅可用一次。客户端可在授权前用 `cancel` 取消。接入代理应保留请求来源，并禁止记录请求正文和凭据。
-- 网页确认与客户端领取时都会核对组织和成员。管理员身份无法授权员工客户端。客户端仅接收自己的 HttpOnly 会话，退出后清除本地登录状态。JeecgBoot 的密码和登录令牌留在原有登录链路内。连接请求和会话均在单个服务进程内保存，重启后需重新连接。
-- 部署时同时更新 JeecgBoot 的 `PaperclipEntry.vue`、对应的 Paperclip 服务及 Nuphos。客户端的 `ZM_ORG_URL` 和 `ZM_ORIGIN` 应分别指向该组织的网页登录站点和 Paperclip 站点。
+### 门户兼容和桌面版
+
+JeecgBoot 顶栏仍提供「智能协同」「本体工作台」和「连接 Nuphos」。从顶栏进入的应用可复用现有门户登录。注销门户令牌会影响使用该令牌的会话。门户旧书签由 `render.py` 生成的代理配置转到各应用登录页。
+
+公司版桌面端设置 `ZM_LOGIN_POLICY=jeecg`，由主进程调用 `/organization/device/captcha` 和 `/organization/device/login`，无需浏览器配对。普通版保留个人登录和原工作区。桌面端的 `ZM_ORG_URL` 和 `ZM_ORIGIN` 分别指向 JeecgBoot 门户和 Paperclip 站点。
+
+普通版可选的「任务协同」入口和旧客户端仍支持配对。`server/src/jeecg/device-login.mjs` 在 `/organization/device/` 下处理连接。客户端用 `start` 申请连接，在门户用「连接 Nuphos」确认本人电脑上的 10 位连接码，对应 `approve`。客户端用 `claim` 领取会话。每个连接码有效 3 分钟、仅可用一次，可在授权前用 `cancel` 取消。断开后门户保留原登录状态。
 
 ## 入口和数据
 
 - `ui/src/pages/BusinessFlows.tsx` 保留案卷、神经节、蓝图、资料、治理和团队经验库。案卷可打开对应的协同任务。组织版的神经节创建和编辑共用 `ui/src/features/collaboration/GanglionEditor.tsx`。
 - “人员与 Agent”在当前组织内按姓名或部门查找。选择单个神经元或整个神经节，设置负责人、复核人、决策人和协作人。可给一人关联多项资源，也可为同一职责选择多人。派单时另填本次目标。已派任务保留参与人及原始版本，当前权限收回后旧参与人不能继续操作。原待办可移交给仍在岗的同职责人员。
-- `server/src/jeecg/server.mjs` 提供组织版入口。`/organization/session` 只接受来自指定组织前端的会话交换。管理员与员工都要经过 JeecgBoot 认证。浏览器只持有当前入口的 HttpOnly 会话标识，服务重启需要重新登录。每个业务请求重新校验成员状态。只有协同管理员通过 bindBoard 建立工作区成员记录，普通成员使用租户对应的工作区范围，组织版没有第二套注册、密码或组织编辑入口。
+- `server/src/jeecg/server.mjs` 提供组织版入口。`/organization/session` 只接受来自指定组织前端的会话交换。管理员与员工都要经过 JeecgBoot 认证。直接登录时，浏览器只持有当前入口的 HttpOnly 会话标识，服务重启需要重新登录。每个业务请求重新校验成员状态。只有协同管理员通过 bindBoard 建立工作区成员记录，普通成员使用租户对应的工作区范围，组织版没有第二套注册、密码或组织编辑入口。
 - `server/src/services/collaboration` 复用插件的流程引擎、交付、事件和决策记忆，`004_jeecg_collaboration.sql` 只引入组织映射、分工和任务流转三张表。自动交付不生成个人签字。普通版沿用原有工作区目录和岗位任职，不使用组织版的测试名单。
 
 ## 构建与运行
 
-以下命令从 paperclip-zh 根目录运行。JeecgBoot 集成脚本写入指定的构建副本，会启用系统租户控制、修改默认登录视图并接入原生顶栏。使用适配 JeecgBoot 3.9 的后端和 Vue3 前端副本，按原项目流程编译。新的部署只需 JeecgBoot 和 Paperclip。
+先按[构建副本](SHARED-LOGIN.md#构建副本)导出 JeecgBoot 和 Paperclip 并安装接入文件。`--minimal` 保留 JeecgBoot 原生登录，启用系统租户控制，接入组织首页和顶栏。`--board` 和 `--nuphos-backend` 将 Nuphos 组织任务服务打包到 Paperclip 副本中。编译相应的 JeecgBoot 后端和 Vue3 前端，按[发布准备](SHARED-LOGIN.md#发布准备)配置环境后，从 Paperclip 构建副本根目录运行以下命令。
 
 ```sh
-python3 deploy/jeecg/integrate.py --backend "$JEECG_BACKEND_COPY" --frontend "$JEECG_VUE_COPY"
+pnpm install --frozen-lockfile
 pnpm --dir packages/plugins/plugin-zhimai-org build
 pnpm --dir ui build:organization
+pnpm --dir packages/db migrate
 pnpm --dir server start:jeecg
 ```
 
-Jeecg 前端构建时设置 `VITE_ZHIMAI_BOARD_ORIGIN` 指向 Paperclip 站点。服务端从进程环境读取设置。联调采用同站点的两个端口。部署时要验证同站 Cookie、反向代理和跨域配置。组织版进程默认监听回环地址，由站点代理转发到 `ZM_PORT`。
+Jeecg 前端构建时设置 `VITE_ZHIMAI_BOARD_ORIGIN` 和 `VITE_ZHIMAI_STUDIO_ORIGIN`，分别指向 Paperclip 和 Studio 站点。服务端从进程环境读取设置。部署时验证同站 Cookie、反向代理和跨域配置。禁止记录登录正文、密码、验证码和令牌。组织版进程默认监听回环地址，由站点代理转发到 `ZM_PORT`。
 
 | 变量 | 用途 |
 | --- | --- |
@@ -42,11 +49,11 @@ Jeecg 前端构建时设置 `VITE_ZHIMAI_BOARD_ORIGIN` 指向 Paperclip 站点�
 
 首次启动由 Paperclip 加载内置的 `zhimai.plugin-org` 插件并执行插件迁移。已有组织需先备份，核对插件版本、迁移记录、目标公司的 UUID、JeecgBoot 签发地址及租户，再在插件的 `jeecg_directory` 建立唯一映射。保留原公司、Agent 和历史案卷。人员授权只使用本租户的有效用户 ID。JeecgBoot 租户角色码为 `zhimai_collab_admin_<租户号>`。原插件中涉及资料编辑和岗位治理的权限仍依照 `org_admins`，授权时使用 `jeecg:<公司UUID>:<用户ID>`，不自动扩大原治理权限。组织登录涉及真实用户时应先验证管理员入口和回退路径。
 
-旧构建命令 `node deploy/jeecg/build.mjs` 同样只构建 `ui/dist-organization`。组织版不再托管单独的工作台。浏览器从组织顶栏进入 `/business-flows`，服务器按已验证的租户跳转至该公司的协作页面。员工业务请求仅限当前组织和分工。服务器拒绝成员访问管理员 API 和实时事件，原有 `/client`、`/api/login`、`/api/captcha` 返回 404。会话在进程内保存，多实例共享会话未验证。
+旧构建命令 `node deploy/jeecg/build.mjs` 同样只构建 `ui/dist-organization`。组织版不再托管单独的工作台。浏览器登录协同后进入 `/<prefix>/dashboard`。Nuphos 网页使用独立的 `/nuphos-api/` 任务接口。员工业务请求仅限当前组织和分工。服务器拒绝成员访问管理员 API 和实时事件，原有 `/client`、`/api/login`、`/api/captcha` 返回 404。会话在进程内保存，多实例共享会话未验证。
 
 ### 独立执行配置和回查
 
-登录组织网页，点击「智能协同」，在「智能神经元 → 选择岗位 → 任务执行配置」中设置协同工具或接入模型。协同任务读取当前岗位的 `runtimeConfig.collaboration`。页面下方的原生运行环境继续服务原生任务。协同模型不会执行原生进程命令或自动加载所有第三方技能。单岗可单独授权，多岗任务先执行成员，再由主协调者汇总。每次退回重做读取最新配置，既往交付保留运行编号和版本。
+登录 Paperclip，在「智能神经元 → 选择岗位 → 任务执行配置」中设置协同工具或接入模型。协同任务读取当前岗位的 `runtimeConfig.collaboration`。页面下方的原生运行环境继续服务原生任务。协同模型不会执行原生进程命令或自动加载所有第三方技能。单岗可单独授权，多岗任务先执行成员，再由主协调者汇总。每次退回重做读取最新配置，既往交付保留运行编号和版本。
 
 模型目录通过服务端环境变量 `ZM_MODEL_CATALOG` 配置为数组。下列条目仅为格式示例，请替换成已批准的实际服务。网页只读取标识、服务商和模型名。密钥由服务进程读取，禁止把密钥写入指令、参考知识或版本库。
 
@@ -62,7 +69,7 @@ Jeecg 前端构建时设置 `VITE_ZHIMAI_BOARD_ORIGIN` 指向 Paperclip 站点�
 
 目录别名须唯一。未设置独立配置的岗位按原生模型标识匹配目录，未指定时继承部署默认值。指定模型不可用、达到预算或输出被截断时不提交成果。已产生的模型用量按运行编号去重入账。可选单价字段 `inputCentsPerMillion`、`outputCentsPerMillion` 的单位均为每百万词元的美分数，未提供时标记为未定价。
 
-在「业务流程 → 人机协同」为负责人、复核人和决策人分配单岗或神经节。员工通过组织网页确认桌面配对后，在客户端办理任务。管理员在「运行记录」核对最近二十次协同执行，按任务编号和轮次与客户端逐条对照。界面语言从管理端左下角选择。业务数据、人员姓名、指令、模型标识和原始配置保留原文。
+在「业务流程 → 人机协同」为负责人、复核人和决策人分配单岗或神经节。员工在 Nuphos 网页或桌面端登录后办理任务。管理员在「运行记录」核对最近二十次协同执行，按任务编号和轮次与客户端逐条对照。界面语言从管理端左下角选择。业务数据、人员姓名、指令、模型标识和原始配置保留原文。
 
 组织管理员只能在绑定的公司中管理神经元。已停用或只读的成员关系不能经网页登录升级。部署前备份数据库与网页构建，核对绑定关系。回退需同时切换到兼容相同配置格式的服务端和前端版本，恢复备份前先另外备份新增的演练记录。
 
@@ -83,11 +90,11 @@ Jeecg 前端构建时设置 `VITE_ZHIMAI_BOARD_ORIGIN` 指向 Paperclip 站点�
 
 ## 隔离测试
 
-测试数据只用于本机新建的临时空库。设置 `ZM_LOCAL_TEST=1` 时，员工界面标出演练验收。流程和回执仍实际写入该测试库，严禁连接正式库。测试所用账号、密码、会话和数据库地址不随源码分发。`tests/Seed.java` 生成虚构成员、随机口令文件和测试 SQL。`tests/menu.py` 只选原生菜单与字典。将测试材料放在私有目录中，设置 `ZM_FIXTURE` 指向该目录。正式环境不设置 `ZM_LOCAL_TEST`、`ZM_EMPTY_DEMO`，由 JeecgBoot 校验登录和验证码。
+应用登录、验证码、租户和会话隔离测试见[自动复测](SHARED-LOGIN.md#自动复测)。下列旧版联调脚本使用的测试数据只用于本机新建的临时空库。设置 `ZM_LOCAL_TEST=1` 时，员工界面标出演练验收。流程和回执仍实际写入该测试库，严禁连接正式库。测试所用账号、密码、会话和数据库地址不随源码分发。`tests/Seed.java` 生成虚构成员、随机口令文件和测试 SQL。`tests/menu.py` 只选原生菜单与字典。将测试材料放在私有目录中，设置 `ZM_FIXTURE` 指向该目录。正式环境不设置 `ZM_LOCAL_TEST`、`ZM_EMPTY_DEMO`，由 JeecgBoot 校验登录和验证码。
 
 - 空库初始化使用 `ZM_LOCAL_TEST=1`、`ZM_EMPTY_DEMO=1` 和已迁移的回环测试库 `zhimai_flows`。在插件准备完毕后只运行一次 `node deploy/jeecg/tests/prepare.mjs`。
 - `node deploy/jeecg/tests/accept.mjs` 验证分工、版本、防重、移交、各交付模式和冻结恢复，会改动虚构账号与联调任务。
-- `node deploy/jeecg/tests/show.mjs "$OUT"` 使用独立浏览器会话模拟客户端通信，验证管理配置、网页授权、员工派单、退回重做、复核决策和回看。需要 Chrome 和 Playwright 视频依赖。桌面启动、调用默认浏览器及账号切换需在 Nuphos 实测。
+- `node deploy/jeecg/tests/show.mjs "$OUT"` 使用独立浏览器会话模拟客户端通信，验证管理配置、网页授权、员工派单、退回重做、复核决策和回看。需要 Chrome 和 Playwright 视频依赖。公司版直接登录、普通版浏览器配对和账号切换需分别在 Nuphos 实测。
 - 在 `server` 目录运行 `node --import tsx --test src/jeecg/device-login.test.mjs`，验证单次授权、超时、取消、身份与组织变化。
 - `node deploy/jeecg/tests/receipt.mjs "$OUT"` 读取已录制任务，对照 PostgreSQL 验收和知识记录。
 - `node deploy/jeecg/tests/preview.mjs --visible` 用测试账号打开原管理页面，临时浏览器关闭后结束。

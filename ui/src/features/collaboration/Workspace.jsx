@@ -9,8 +9,12 @@ import { People } from "./People";
 import { adminNav, Resources } from "./Resources";
 import { Tasks, NewTask, pending } from "./Tasks";
 
+function taskSite() {
+  return import.meta.env.MODE === "organization" && location.pathname === "/nuphos.html";
+}
+
 async function request(op, data = {}, view = "client", rehearsal = false) {
-  const path = rehearsal ? "http://127.0.0.1:46377/haohu/api/" : "/api/";
+  const path = rehearsal ? "http://127.0.0.1:46377/haohu/api/" : taskSite() ? "/nuphos-api/" : "/api/";
   const res = await fetch(path + op, {
     method: "POST",
     credentials: rehearsal ? "include" : "same-origin",
@@ -79,7 +83,7 @@ export function Workspace({
     generation.current++;
     show(null);
     open(null);
-    if (!rehearsal) location.assign("/organization");
+    if (!rehearsal) location.replace(taskSite() ? "/nuphos.html" : "/");
   };
   const fail = (e) => {
     if (
@@ -246,7 +250,7 @@ export function Workspace({
             <aside className="employee-sidebar">
               <div className="employee-brand">
                 <img width="30" height="30" src="/favicon.svg?v=starray" alt="" draggable="false" />
-                <strong>{uiText("智脉")}</strong>
+                <strong>{taskSite() ? "Nuphos" : uiText("智脉")}</strong>
                 <small>{uiText("智能协同")}</small>
               </div>
               <div className="employee-organization" title={s.organization}>{s.organization}</div>
@@ -262,7 +266,12 @@ export function Workspace({
               {employee ? (
                 <div className="employee-heading">
                   <h1>{uiText(menu.find(([key]) => key === nav)?.[1] ?? "我的任务")}</h1>
-                  {!embedded && <a href={organizationUrl}>组织账号 ↗</a>}
+                  {taskSite() ? (
+                    <button disabled={busy} onClick={() => perform(async () => {
+                      await call("logout");
+                      reset();
+                    })}>退出登录</button>
+                  ) : !embedded && <a href={organizationUrl}>组织账号 ↗</a>}
                   <small className="employee-compact-member">{s.organization} · {s.me.name}</small>
                 </div>
               ) : navigation}

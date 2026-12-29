@@ -7,17 +7,10 @@ import {
 import { CompanyEventStream } from "../../../../packages/plugins/plugin-zhimai-org/src/events/stream.ts";
 import { DecisionMemoryStore } from "../../../../packages/plugins/plugin-zhimai-org/src/memory/decisions.ts";
 import { executeTeam } from "./runner.mjs";
+import { UserError, check } from "./errors.mjs";
 
 export const ns = "plugin_zhimai_org_52870edbee";
-export class UserError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-export function check(ok, message = "无权执行此操作", code = 403) {
-  if (!ok) throw new UserError(code, message);
-}
+export { UserError, check };
 const roles = ["owners", "reviewers", "deciders", "partners"];
 const ids = (policy) => roles.flatMap((key) => policy[key]);
 const permits = (policy, id) => !!policy && ids(policy).includes(id);

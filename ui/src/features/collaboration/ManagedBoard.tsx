@@ -78,13 +78,25 @@ export function ManagedBoardSidebar() {
       <div className="px-3">
         <LanguagePicker />
       </div>
-      <a
-        className="flex items-center gap-2 border-t border-border px-6 py-4 text-sm"
-        href="/organization"
-      >
-        <Building2 className="size-4" />
-        组织管理
-      </a>
+      <div className="flex items-center justify-between border-t border-border px-6 py-4 text-sm">
+        <a className="flex items-center gap-2" href="/organization">
+          <Building2 className="size-4" />
+          组织管理
+        </a>
+        <button
+          className="text-muted-foreground hover:text-foreground"
+          onClick={async () => {
+            try {
+              const response = await fetch("/api/logout", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: "{}", redirect: "error",
+              });
+              if (response.ok) return location.replace("/");
+            } catch { /* keep the page open on a network failure */ }
+            window.alert("无法确认退出，请重试。");
+          }}
+        >退出登录</button>
+      </div>
     </aside>
   );
 }
