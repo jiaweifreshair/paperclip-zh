@@ -1,3 +1,4 @@
+import { instructionRole } from "./instruction-role.mjs";
 import { collaborationBrief } from "@paperclipai/shared/collaboration-brief";
 import { randomUUID } from "node:crypto";
 import { detectSensitiveLeak } from "../../../../packages/plugins/plugin-zhimai-org/src/flows/engine.ts";
@@ -71,7 +72,7 @@ async function infer(task, profile, lead, prior, facts, env, request) {
   const revision = subject && guidance && task.notes?.at(-1);
   const messages = [
     {
-      role: "system",
+      role: instructionRole(target),
       content: [
         "你是" + identity + "。",
         !guidance && (lead && prior.length ? "汇总成员的工作，提交最终成果。" : "从你的岗位出发，提交可核对的结果。"),

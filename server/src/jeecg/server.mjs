@@ -72,6 +72,7 @@ const taskEntry = entry.replaceAll("Paperclip", "Nuphos").replaceAll("智脉协�
 app.get("/organization/sign-in.js", (_req, res) =>
   res.sendFile(fileURLToPath(new URL("./sign-in.mjs", import.meta.url))));
 const port = Number(env.ZM_PORT || origin.port || 46375);
+if (env.ZM_CHAT_AGENT) await (await import("./model-chat.mjs")).enableModelChat(sql, env);
 const native = await nativeBoard(port, origin);
 const boardRoot =
   env.ZM_BOARD_ROOT ||

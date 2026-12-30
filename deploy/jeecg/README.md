@@ -98,3 +98,13 @@ Jeecg 前端构建时设置 `VITE_ZHIMAI_BOARD_ORIGIN` 和 `VITE_ZHIMAI_STUDIO_O
 - 在 `server` 目录运行 `node --import tsx --test src/jeecg/device-login.test.mjs`，验证单次授权、超时、取消、身份与组织变化。
 - `node deploy/jeecg/tests/receipt.mjs "$OUT"` 读取已录制任务，对照 PostgreSQL 验收和知识记录。
 - `node deploy/jeecg/tests/preview.mjs --visible` 用测试账号打开原管理页面，临时浏览器关闭后结束。
+
+### 为「通用」岗位接入服务端文本模型
+
+网页对话和协同任务可以共用服务端配置的模型。使用者通过组织账号登录，无需在个人设备上安装模型客户端。
+
+- 用 `ZM_COMPANY_ID` 和 `ZM_CHAT_AGENT` 指定组织与现有 General 草稿的 UUID，`ZM_CHAT_MODEL` 填模型目录中的 ID。其他岗位继续使用各自的运行方式。
+- `ZM_MODEL_CATALOG` 是 JSON 数组。每个条目给出 `id`、`provider`、`model`、HTTPS 聊天接口 `url` 和服务端凭据变量名 `keyEnv`。密钥通过服务配置注入，避免写入代码、岗位配置或日志。97API 的 www 线路使用 gpt-6.3-astra 时，岗位指令采用 developer 消息，用户内容保留 user 角色。
+- 在 server 目录用协同服务身份执行 `node --import tsx src/jeecg/activate-model-agent.mjs --check`。这会检查草稿和组织状态，使用虚构积分题发起一次计费调用。确认检查通过、入口已加载相同配置后，运行相同命令并将参数换为 `--apply`。它只提交首次启用申请和组织岗位登记。需要审批、已经绑定或手动暂停的岗位不会被此命令激活。
+- 确认生命周期进入 ready、岗位空闲或运行中、组织登记生效，再从网页向「通用」发送虚构问题并核对回复。不能用登录页返回 200 代替对话验收。
+- 站内对话会将当前文本及同一会话最近最多八条历史消息发给配置的服务商，单条历史文本最多取 2500 个字符。请先脱敏。此模式不读取附件、不执行命令。计费上限请在模型服务商设置，未配置价格时不应把费用未估算理解为免费。

@@ -239,3 +239,22 @@ test("the current creative revision follows the brief and supersedes earlier cor
   assert(user.content.includes(task.notes[0]));
   assert(user.content.endsWith(task.notes[1]));
 });
+
+test("97API keeps job instructions separate from user data", async () => {
+  const gateway = { id: "text", provider: "97api", model: "gpt-6.3-astra", url: "https://www.97api.com/v1/chat/completions" };
+  const execution = {runner:"model", model:gateway.id, tool:"none", instructions:"请只给算式"};
+  const [r] = await executeTeam({
+    goal:"120 个积分换 6 份礼物", notes:[], leadRole:"general",
+    members:[{role:"general",name:"通用",agent:"example",execution}],
+  }, {
+    env: { ZM_MODEL_CATALOG: JSON.stringify([gateway]) },
+    request: async (_, options) => {
+      const {messages} = JSON.parse(options.body);
+      assert.deepEqual(messages.map(m=>m.role), ["developer","user"]);
+      assert.match(messages[0].content, /请只给算式/);
+      assert.match(messages[1].content, /120/);
+      return Response.json({model:gateway.model,choices:[{finish_reason:"stop",message:{content:"120 ÷ 6 = 20"}}]});
+    },
+  });
+  assert.equal(r.text, "120 ÷ 6 = 20");
+});
