@@ -13,7 +13,9 @@ javac -encoding UTF-8 -proc:none -cp "$JEECG_TEST_CLASSPATH" -d "$scratch" \
   "$here"/../CollaborationDirectoryController.java "$here/DirectoryContract.java" "$here/NativeLoginContract.java" "$here/LiveSessionContract.java"
 java -cp "$scratch:$JEECG_TEST_CLASSPATH" DirectoryContract
 java -cp "$scratch:$JEECG_TEST_CLASSPATH" NativeLoginContract "$JEECG_TEST_FIXTURES"
-node --test "$board/server/src/jeecg/jeecg-password.test.mjs" "$board/server/src/jeecg/direct-login.test.mjs" "$board/server/src/jeecg/organization-login.test.mjs" "$here/entry.test.mjs" "$here/desktop-entry.test.mjs"
+node --test "$board/server/src/jeecg/jeecg-password.test.mjs" "$board/server/src/jeecg/direct-login.test.mjs" \
+  "$board/server/src/jeecg/sign-in.test.mjs" "$board/server/src/jeecg/organization-login.test.mjs" \
+  "$here/entry.test.mjs" "$here/desktop-entry.test.mjs"
 node --test "$root/Nuphos/apps/backend/src/jeecg/"*.test.mjs
 node --experimental-test-module-mocks --test "$root/Nuphos/apps/desktop/electron/managed/"*.test.mjs
 cd "$root/ontology-studio"

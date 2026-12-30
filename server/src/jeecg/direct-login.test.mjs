@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { registerOrganizationLogin } from "./organization-login.mjs";
@@ -159,37 +160,23 @@ test("no board access for a member and no unused token on authorization failure"
   assert.ok((await login(tasks, { ...credentials, username: "staff" })).cookie);
 });
 
-test("each branded login form gets a fresh captcha on retry and stays in the app", async () => {
+test("each branded login form gets a fresh captcha on retry and stays in the app", async (t) => {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
   for (const app of ["board", "tasks"]) {
     const { send } = setup();
-    const listeners = {},
-      paths = [],
-      redirects = [];
-    const elements = {
-      username: {},
-      password: { focus() {} },
-      captcha: { focus() {} },
-    };
-    const form = {
-      elements,
-      addEventListener: (name, fn) => {
-        listeners[name] = fn;
-      },
-      reset() {},
-    };
-    const button = {
-      addEventListener() {},
-      querySelector() {
-        return {};
-      },
-    };
-    const dom = { form, "#refresh": button, "#submit": {}, "#notice": {} };
+    const paths = [], redirects = [];
+    const html = readFileSync(new URL("./board-entry.html", import.meta.url), "utf8");
+    const { window } = new JSDOM(html, { pretendToBeVisual: true });
+    t.after(() => window.close());
+    const { document } = window;
+    document.body.dataset.app = app;
+    const elements = document.querySelector("form").elements;
     const script = readFileSync(
       new URL("./sign-in.mjs", import.meta.url),
       "utf8",
     );
     runInNewContext(script, {
-      document: { body: { dataset: { app } }, querySelector: (s) => dom[s] },
+      document,
       AbortSignal,
       location: { replace: (v) => redirects.push(v) },
       fetch: async (path, init) => {
@@ -207,7 +194,8 @@ test("each branded login form gets a fresh captcha on retry and stays in the app
     for (const password of ["wrong", credentials.password]) {
       for (const [k, v] of Object.entries({ ...credentials, password }))
         elements[k].value = v;
-      await listeners.submit({ preventDefault() {} });
+      document.querySelector("#submit").click();
+      await new Promise((resolve) => setImmediate(resolve));
     }
     const base = app === "tasks" ? tasks : board;
     assert.deepEqual(
