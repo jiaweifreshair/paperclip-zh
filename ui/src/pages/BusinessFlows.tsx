@@ -1309,7 +1309,7 @@ function PluginOrgConsole({ companyId, flowsQuery }: {
           <section key={`collaboration-${companyId}`} aria-label="人机协同">
             {managed || rehearsalBoard(companyId) ? (
               <ManagedCollaboration key={search.toString()} companyId={companyId} onChanged={invalidateAll}
-                taskId={search.get("task")} groupView={search.get("view")==="groups"} edit={search.get("edit")} start={search.get("start")} />
+                assistantRequested={search.get("assistant")==="1"} taskId={search.get("task")} groupView={search.get("view")==="groups"} edit={search.get("edit")} start={search.get("start")} />
             ) : govQuery.isError ? (
               <p role="alert" className="mt-5 text-sm">岗位信息加载失败，请确认组织权限。<Button variant="ghost" onClick={() => void govQuery.refetch()}>重试</Button></p>
             ) : (

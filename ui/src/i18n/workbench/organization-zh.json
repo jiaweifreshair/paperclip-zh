@@ -410,5 +410,12 @@
   "Multi-tenant versioned business flow engine (structured ledger, zero loopback) and native HTTPS Feishu OpenAPI knowledge connector.": "按租户管理业务流程版本和结构化台账，从飞书同步知识。",
   "Use the tools exposed by your Arcade MCP connection.": "调用已连接的 Arcade 工具。",
   "Use the tools exposed by your Executor MCP connection.": "调用已连接的执行器工具。",
-  "Discover and use connected apps through Composio Connect.": "通过 Composio 查找并使用已连接的应用。"
+  "Discover and use connected apps through Composio Connect.": "通过 Composio 查找并使用已连接的应用。",
+  "我的工作": "我的工作",
+  "业务协同": "业务协同",
+  "AI 能力": "AI 能力",
+  "组织与治理": "组织与治理",
+  "星鳐": "星鳐",
+  "连接模型": "连接模型",
+  "本体工作台": "本体工作台"
 }

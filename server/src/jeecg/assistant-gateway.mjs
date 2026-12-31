@@ -178,7 +178,7 @@ export function setupAssistant({ env, sql, issuer, tenant, origin, port }) {
           uuid(key) && Array.isArray(ids) && ids.length <= 8 && ids.every(uuid),
       ),
   );
-  const index = createMemoryIndex(env.ZM_ASSISTANT_PYTHON);
+  const index = createMemoryIndex(env.ZM_ASSISTANT_PYTHON, {embeddingDir: env.ZM_ASSISTANT_EMBEDDING_DIR || undefined});
   const invoke = createAssistant({
     allowed: policy.allowed,
     requireAccountKey: policy.mode !== "pilot",

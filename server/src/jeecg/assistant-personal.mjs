@@ -21,7 +21,7 @@ export function saveTask(state, id, plan, log, timestamp) {
     updatedAt: timestamp,
   };
   tasks.unshift(task);
-  log("saveTask");
+  log("saveTask", { taskId: task.id, revision: task.revision, status: task.status });
   return { task };
 }
 
@@ -35,14 +35,14 @@ export function editTask(state, input, log, timestamp) {
     tasks.splice(i, 1);
     // Invalidate old previews on every device, including a late retry of save.
     state.revision++;
-    log("removeTask");
+    log("removeTask", { taskId: task.id, revision: task.revision });
     return { removed: true };
   }
   if (input.status !== task.status) {
     task.status = input.status;
     task.revision++;
     task.updatedAt = timestamp;
-    log("setTask");
+    log("setTask", { taskId: task.id, revision: task.revision, status: task.status });
   }
   return { task };
 }

@@ -71,3 +71,36 @@ export ZM_ASSISTANT_DISPATCH=0
     node --experimental-transform-types --test deploy/zhimai-iteration/integration/assistant*.test.mjs
 
 未配置 ZM_TEST_MEM0_PYTHON 时，需要真实 Mem0 的集成用例会跳过。生产环境只配置 ZM_ASSISTANT_PYTHON。测试用的模拟账号不会写入真实组织。
+
+## 星鳐事件账本、MCP 与本地语义记忆（独立候选变更）
+
+本候选基于 c3bfceb8，不覆盖尚未合并的本机星鳐对话与 Skills 工作。上线之前须合并、复测，并先在目标库应用本目录 schema.sql 的新增表；旧版服务器仍可忽略新增表。新服务器必须能访问两张新增表，否则写操作事务回滚。既有个人数据不重置。
+
+- `zm_assistant_event` 是私有、完整的动作事件账本；快照仍只显示最近 100 条。事件记录种类、时间、私有主体、任务/记忆/执行编号与必要状态。事件不保存原始内容、完整 MCP 响应、外部密钥或凭据。记忆撤回留 ID 墓碑，即使最近事件滚出快照，旧事件也不能恢复事实。
+- `zm_assistant_execution` 保存一次执行的幂等占位、技能 ID/版本、工具及经实际读回核验的回执。started/uncertain 表明需对账，绝不等于成功或自动重试；不同请求不能复用编号。`createAssistantMcpExecutor` 当前候选仅支持 `personal.save → save_personal_task`。调用方必须绑定当前认证上下文、服务器信任的技能目录及权限检查、真实 MCP client、当前用户任务读回函数。其他工具须独立增加授权、参数及回执约束，不可任意扩展字符串。当前集成测试用真实 MCP SDK 的内存传输，调用真实 createAssistant 和 PGlite，不是网络生产 MCP，也不是模型驱动选择。
+- `createAutoMemory` 是后续星鳐聊天保存用户消息后的内部钩子，只对已验证用户原话中的两个明确长期偏好模板自动学习，复用现有 remember/forget 与持久事件 ID；不会学习模型、工具、引用或一次性任务内容。当前未接入正式聊天入口。后续使用公司本地提炼模型扩大覆盖，需独立隐私、成本、去重、纠正及异步恢复验收；不能把模型的陈述当业务事实。
+- 可选语义检索使用本地、固定校验值的 intfloat/multilingual-e5-small 量化 ONNX、CPU 单线程，复用 Mem0/Qdrant，不发送工作内容给外部模型。未配置模型时保留原有词汇检索；配置后如果路径、依赖、校验或模型执行失败，明确返回不可用，不降级冒充语义模式。现有进程的禁网络/禁写规则保留。原授权快照仍为唯一记忆事实源。0.87 门限仅是本候选合成用例的初始值，正式使用前应按企业中文场景标注样本进行精确率/召回率校准。
+
+### 可选语义模型安装（仅隔离环境示例）
+
+模型主页 https://huggingface.co/intfloat/multilingual-e5-small （MIT），固定 revision `614241f622f53c4eeff9890bdc4f31cfecc418b3`。部署管理员须从可信官方来源获取原始文件，保留模型许可，离线校验：
+
+| 本地文件名 | 官方文件 | SHA256 |
+|---|---|---|
+| model.onnx | onnx/model_qint8_avx512_vnni.onnx | dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88 |
+| tokenizer.json | onnx/tokenizer.json | 0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39 |
+
+约 130 MiB 模型与 tokenizer，运行内存/CPU 尚未在正式主机验证。单独的 Python 环境执行 `pip install -r requirements-semantic.txt`，模型目录只读。将 `ZM_ASSISTANT_EMBEDDING_DIR` 配置为绝对路径。需保持运行环境网络隔离、受限权限。模型不随补丁分发。
+
+### 合并与接续
+
+1. 合并原工作区之前先核对未推送的七个工具、动态 Skills 和星鳐独立对话界面，保持现有 HTTP API 与权限边界。
+2. 将 MCP executor 接至经过身份认证的模型工具调用处理流程。首个工具只接受已审阅个人计划摘要，使用稳定服务端 runId；实际创建后经同一账号回查，任务存在且匹配才写 verified。错误和未知结果不得重放。下一步再扩展团队派单（须真实审批）及原生交付事件，不能把人工标记 done 当作外部工作完成。
+3. 在保存真实用户消息之后，按已验证 user-turn UUID 调用 auto-memory 钩子；不接受客户端声明 role/owner；接回原聊天后增加持久消息来源追踪和失败事件恢复。此候选尚未完成通用语义事实提炼及自动事件队列。
+4. 在隔离测试账号上验证网页和 Mac 的同一任务、跨会话记忆、实际模型工具调度及团队派单到交付。接入测试需单独批准模型费用；正式环境发布及员工范围由管理员确认。
+
+本候选验证命令（隔离 Python 实际安装 Mem0 SDK 和量化语义模型）：
+
+    node --test server/src/jeecg/assistant*.test.mjs
+    /path/to/venv/bin/python -I -B deploy/zhimai-memory/test_worker.py -v
+    ZM_TEST_MEM0_PYTHON=/path/to/venv/bin/python ZM_TEST_EMBEDDING_DIR=/absolute/model-dir node --experimental-transform-types --test deploy/zhimai-iteration/integration/assistant*.test.mjs

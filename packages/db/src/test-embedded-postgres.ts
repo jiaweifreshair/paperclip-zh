@@ -206,18 +206,24 @@ const EMBEDDED_POSTGRES_START_MAX_ATTEMPTS = 5;
 export type EmbeddedPostgresTestDatabaseOptions = {
   maxConnections?: number;
   localOnly?: boolean;
+  // For loopback TCP-only test harnesses; never used by production clusters.
+  tcpOnly?: boolean;
 };
 
 function applyPostgresConfigOverrides(dataDir: string, options?: EmbeddedPostgresTestDatabaseOptions): void {
   const maxConnections = options?.maxConnections;
-  if (!maxConnections || !Number.isInteger(maxConnections) || maxConnections < 1) {
-    return;
+  const overrides: string[] = [];
+  if (maxConnections && Number.isInteger(maxConnections) && maxConnections >= 1) {
+    overrides.push(`max_connections = ${maxConnections}`);
   }
+  if (options?.tcpOnly) {
+    if (!options.localOnly) throw new Error("TCP-only test clusters require localOnly");
+    overrides.push("listen_addresses = '127.0.0.1'", "unix_socket_directories = ''");
+  }
+  if (!overrides.length) return;
   const configPath = path.join(dataDir, "postgresql.conf");
-  if (!fs.existsSync(configPath)) {
-    return;
-  }
-  fs.appendFileSync(configPath, `\nmax_connections = ${maxConnections}\n`, "utf8");
+  if (!fs.existsSync(configPath)) return;
+  fs.appendFileSync(configPath, `\n${overrides.join("\n")}\n`, "utf8");
 }
 
 // Start one embedded Postgres cluster with a bounded retry. Each attempt gets a
@@ -667,7 +673,7 @@ async function startEmbeddedPostgresClusterForSuite(
   tempDirPrefix: string,
   options?: EmbeddedPostgresTestDatabaseOptions,
 ): Promise<{ port: number; dataDir: string; instance: EmbeddedPostgresInstance; mode: EmbeddedPostgresStartMode }> {
-  const templateDir = await getEmbeddedPostgresTemplateDir();
+  const templateDir = options?.tcpOnly ? null : await getEmbeddedPostgresTemplateDir();
 
   if (templateDir !== null) {
     try {

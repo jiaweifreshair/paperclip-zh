@@ -485,5 +485,12 @@
   "请只填写简短的工作偏好，移除账号、联系方式和凭据。": "Use short work preferences. Leave out accounts, contact details and credentials.",
   "个人记忆已满，请先清理不再使用的内容。": "Your memories are full. Remove memories you no longer need.",
   "请在本人当前会话重新预览并确认。": "Preview and confirm the plan again in your current session.",
-  "请填写 5 至 160 字的可分享需求，移除个人信息或凭据，最多选择 8 份文档。": "Enter a request of 5–160 characters without personal information or credentials. Select up to 8 documents."
+  "请填写 5 至 160 字的可分享需求，移除个人信息或凭据，最多选择 8 份文档。": "Enter a request of 5–160 characters without personal information or credentials. Select up to 8 documents.",
+  "我的工作": "My work",
+  "业务协同": "Collaboration",
+  "AI 能力": "AI capabilities",
+  "组织与治理": "Organization & governance",
+  "星鳐": "Xingyao",
+  "连接模型": "Connect a model",
+  "本体工作台": "Ontology workspace"
 }

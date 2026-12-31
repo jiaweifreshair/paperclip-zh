@@ -21,7 +21,11 @@ import {
   ListChecks,
   Inbox,
   BadgeCheck,
+  Sparkles,
+  BrainCircuit,
 } from "lucide-react";
+import { menu, menuActive } from "./managed-menu.mjs";
+import { useLocation } from "@/lib/router";
 import { SidebarNavItem } from "../../components/SidebarNavItem";
 import { SidebarBrand } from "../../components/ZhimaiBrand";
 import { LanguagePicker } from "@/i18n/LanguagePicker";
@@ -46,6 +50,8 @@ export function rehearsalBoard(companyId: string) {
 export function ManagedBoardSidebar() {
   const { selectedCompany } = useCompany();
   const { openNewIssue } = useDialogActions();
+  const locationState = useLocation();
+  const icons = { dashboard: PanelsTopLeft, assistant: Sparkles, chat: MessagesSquare, tasks: ListChecks, inbox: Inbox, workflow: Workflow, projects: FolderOpen, goals: Target, routines: Repeat, artifacts: Package, agents: Bot, skills: Boxes, plugins: Unplug, model: BrainCircuit, organization: Building2, activity: History, costs: Wallet };
   return (
     <aside className="zhimai-sidebar w-full h-full min-h-0 border-r border-border bg-background flex flex-col">
       <SidebarBrand />
@@ -59,30 +65,24 @@ export function ManagedBoardSidebar() {
           {uiText("New task")}
         </button>
         <SidebarNavItem to="/search" label="Search" icon={Search} />
-        <SidebarNavItem to="/dashboard" label="工作总览" icon={PanelsTopLeft} />
-        <SidebarNavItem to="/chats" label="Chat" icon={MessagesSquare} />
-        <SidebarNavItem to="/issues" label="Tasks" icon={ListChecks} />
-        <SidebarNavItem to="/inbox" label="Inbox" icon={Inbox} />
-        <SidebarNavItem to="/business-flows" label="业务流程" icon={Workflow} />
-        <SidebarNavItem to="/projects" label="Projects" icon={FolderOpen} />
-        <SidebarNavItem to="/goals" label="Goals" icon={Target} />
-        <SidebarNavItem to="/routines" label="Routines" icon={Repeat} />
-        <SidebarNavItem to="/artifacts" label="Artifacts" icon={Package} />
-        <div className="mx-3 my-1 border-t border-border" />
-        <SidebarNavItem to="/agents" label="智能神经元" icon={Bot} />
-        <SidebarNavItem to="/skills" label="Skills" icon={Boxes} />
-        <SidebarNavItem to="/apps" label="Plugins" icon={Unplug} />
-        <SidebarNavItem to="/activity" label="活动记录" icon={History} end />
-        <SidebarNavItem to="/activity/costs" label="用量与成本" icon={Wallet} />
+        {menu.map(group => (
+          <section key={group.title} aria-label={uiText(group.title)} className="mt-3">
+            <h2 className="px-4 py-1 text-xs font-semibold text-muted-foreground">{uiText(group.title)}</h2>
+            {group.items.map(item => item.route === "/organization" ? (
+              <a key={item.route} href={item.route} className="zhimai-sidebar-row flex items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 text-sm"><Building2 className="size-4" />{uiText(item.label)}</a>
+            ) : (
+              <SidebarNavItem key={item.route} to={item.route} label={uiText(item.label)} icon={icons[item.icon as keyof typeof icons]} end={item.route === "/activity"} active={menuActive(item.route,locationState.pathname,locationState.search)} />
+            ))}
+            {group.title === "AI 能力" && (import.meta.env.VITE_ZHIMAI_STUDIO_ORIGIN === "https://ontology.humguard.com" || window.location.hostname === "org.humguard.com") && (
+              <a href="https://ontology.humguard.com" className="zhimai-sidebar-row flex items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 text-sm"><Boxes className="size-4" />{uiText("本体工作台")}</a>
+            )}
+          </section>
+        ))}
       </nav>
       <div className="px-3">
         <LanguagePicker />
       </div>
       <div className="flex items-center justify-between border-t border-border px-6 py-4 text-sm">
-        <a className="flex items-center gap-2" href="/organization">
-          <Building2 className="size-4" />
-          组织管理
-        </a>
         <button
           className="text-muted-foreground hover:text-foreground"
           onClick={async () => {
@@ -109,6 +109,7 @@ export function ManagedCollaboration(props: {
   onChanged: () => void;
   taskId?: string | null;
   groupView: boolean;
+  assistantRequested?: boolean;
   edit: string | null;
   start: string | null;
 }) {

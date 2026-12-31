@@ -69,6 +69,7 @@ const operations = [
 ];
 export const devSchemas = {
   status: object({ ...scope, caseId: uuid }, Object.keys(scope)),
+  sync_ontology: object({ ...scope, caseId: uuid }),
   test: object({ projectId: uuid }),
   preview: object({ ...scope, change: { oneOf: operations } }),
   apply: object({
@@ -116,6 +117,7 @@ export function devTools(tool) {
       false,
       true,
     ),
+    tool("dev_sync_ontology", "仅向宿主配置的本体服务重试发送已签收版本，不改变研发状态。", devSchemas.sync_ontology, true, true),
     tool(
       "dev_test",
       "在宿主已授权的受信工作树运行宿主指定的项目回归测试，返回本次候选摘要和用例计数。不提交结果。",

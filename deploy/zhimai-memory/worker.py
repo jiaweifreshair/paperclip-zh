@@ -1,4 +1,5 @@
 """One authorized PostgreSQL snapshot per line. Only identifiers leave the worker."""
+import hashlib
 import json
 import logging
 import os
@@ -79,6 +80,54 @@ class LocalEmbedding:
         return [1.0 if token in present else 0.0 for token in self.vocab]
 
 
+class SemanticEmbedding:
+    """Pinned local multilingual E5. No provider key, network, or raw-text export."""
+    dims = 384
+    expected = {
+        "model.onnx": "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88",
+        "tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+    }
+
+    def __init__(self, directory):
+        if not os.path.isabs(directory):
+            raise ValueError("expected an absolute local model directory")
+        for name, digest in self.expected.items():
+            with open(os.path.join(directory, name), "rb") as artifact:
+                if hashlib.file_digest(artifact, "sha256").hexdigest() != digest:
+                    raise ValueError("embedding artifact mismatch")
+        import numpy as np
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        ort.disable_telemetry_events()
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(os.path.join(directory, "model.onnx"),
+                                            sess_options=options, providers=["CPUExecutionProvider"])
+        self.tokenizer = Tokenizer.from_file(os.path.join(directory, "tokenizer.json"))
+        self.tokenizer.enable_truncation(max_length=256)
+        self.np = np
+        self.inputs = {item.name for item in self.session.get_inputs()}
+
+    def embed(self, text, memory_action):
+        np = self.np
+        prefix = "query: " if memory_action == "search" else "passage: "
+        tokens = self.tokenizer.encode(prefix + text)
+        ids = np.asarray([tokens.ids], dtype=np.int64)
+        attention = np.asarray([tokens.attention_mask], dtype=np.int64)
+        feed = {"input_ids": ids, "attention_mask": attention}
+        if "token_type_ids" in self.inputs:
+            feed["token_type_ids"] = np.asarray([tokens.type_ids], dtype=np.int64)
+        hidden = self.session.run(None, feed)[0]
+        pooled = (hidden * attention[:, :, None]).sum(axis=1) / attention.sum(axis=1, keepdims=True)
+        value = pooled[0]
+        norm = np.linalg.norm(value)
+        if value.shape != (self.dims,) or not np.isfinite(value).all() or not norm:
+            raise ValueError("invalid local embedding")
+        return (value / norm).tolist()
+
+
 def check_text(value, limit):
     if not isinstance(value, str) or not value.strip() or len(value) > limit or "\x00" in value:
         raise ValueError()
@@ -86,7 +135,7 @@ def check_text(value, limit):
     return value
 
 
-def recall(runtime, request):
+def recall(runtime, request, semantic=None):
     if not isinstance(request, dict) or request.keys() != {"owner", "query", "memories"}:
         raise ValueError()
     owner, rows = request["owner"], request["memories"]
@@ -99,9 +148,12 @@ def recall(runtime, request):
             raise ValueError()
         records[row["id"]] = check_text(row["text"], 180)
 
-    embedding = LocalEmbedding(records)
-    if embedding.vocab.isdisjoint(terms(query)):
+    if not records:
         return []
+    embedding = semantic or LocalEmbedding(records)
+    if semantic is None and embedding.vocab.isdisjoint(terms(query)):
+        return []
+    dims = semantic.dims if semantic else len(embedding.vocab)
     LocalMemory, QdrantClient = runtime
     # QdrantClient(path=":memory:") would create files. Pass a real in-memory
     # client, since the Mem0 Qdrant adapter normally interprets path literally.
@@ -111,14 +163,14 @@ def recall(runtime, request):
             "history_db_path": ":memory:",
             "vector_store": {
                 "provider": "qdrant",
-                "config": {"client": client, "path": ":memory:", "embedding_model_dims": len(embedding.vocab)},
+                "config": {"client": client, "path": ":memory:", "embedding_model_dims": dims},
             },
         })
         index.embedding_model = embedding
         for key, text in records.items():
             index.add(text, user_id=owner, metadata={"record_id": key}, infer=False)
         # Resolve score ties by stable PostgreSQL ID, not Mem0's random point ID.
-        hits = index.search(query, filters={"user_id": owner}, top_k=len(records), threshold=0.1, rerank=False)
+        hits = index.search(query, filters={"user_id": owner}, top_k=len(records), threshold=0.87 if semantic else 0.1, rerank=False)
         ids = []
         for hit in sorted(hits["results"], key=lambda row: (-round(row["score"], 6), row["metadata"]["record_id"])):
             key = hit["metadata"]["record_id"]
@@ -139,8 +191,11 @@ def serve():
         os.dup2(sink.fileno(), 2)
     try:
         runtime = load_runtime()
+        semantic_path = os.environ.get("ZM_ASSISTANT_EMBEDDING_DIR")
+        semantic = SemanticEmbedding(semantic_path) if semantic_path else None
     except Exception:
         runtime = None
+        semantic = None
     stream = sys.stdin.buffer
     while line := stream.readline(MAX_LINE + 1):
         try:
@@ -150,7 +205,7 @@ def serve():
                 raise ValueError()
             if runtime is None:
                 raise RuntimeError()
-            result = {"ids": recall(runtime, json.loads(line.decode("utf-8")))}
+            result = {"ids": recall(runtime, json.loads(line.decode("utf-8")), semantic)}
         except Exception:
             result = {"error": True}
         del line

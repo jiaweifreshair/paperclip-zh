@@ -202,9 +202,10 @@ export function createAssistant({
     if (input.action === "availability")
       return { enabled: true, accountKey: sessionKey };
     const list = input.action === "home" ? await projects(ctx) : undefined;
-    return store(owner, async (state) => {
+    return store(owner, async (state, journal) => {
       const log = (kind, info = {}) => {
         state.events.unshift({
+          eventId: randomUUID(),
           kind,
           createdAt: new Date(now()).toISOString(),
           ...info,
@@ -262,7 +263,8 @@ export function createAssistant({
             return { saved: true };
           }
           check(
-            !state.events.some((e) => e.memoryId === input.eventId),
+            !state.events.some((e) => e.memoryId === input.eventId) &&
+              !(await journal?.wasMemoryRetired(input.eventId)),
             "这条记忆已撤回。",
             409,
           );

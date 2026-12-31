@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
 import { UserError, check } from "../services/collaboration/errors.mjs";
+import { appendEvents, eventJournal } from "./assistant-event-journal.mjs";
 
 export const fingerprint = (data) =>
   createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -44,7 +45,10 @@ export function personalStore(sql) {
           [owner],
         );
         const before = JSON.stringify(row.snapshot);
-        const result = await fn(row.snapshot);
+        const previousIds = new Set(row.snapshot.events.map((event) => event.eventId).filter(Boolean));
+        const result = await fn(row.snapshot, eventJournal(tx, owner));
+        const newEvents = row.snapshot.events.filter((event) => event.eventId && !previousIds.has(event.eventId)).reverse();
+        await appendEvents(tx, owner, newEvents);
         const after = JSON.stringify(row.snapshot);
         // postgres.js already serializes a jsonb-typed parameter. Bind the
         // pre-serialized JSON as text to avoid wrapping it as a JSON string.
@@ -70,6 +74,9 @@ export function createMemoryIndex(python, options = {}) {
     typeof python === "string" && isAbsolute(python),
     "请配置独立的 Mem0 Python 环境。",
   );
+  if (options.embeddingDir !== undefined)
+    check(typeof options.embeddingDir === "string" && isAbsolute(options.embeddingDir),
+      "请配置本地语义模型绝对路径。");
   const worker =
     options.worker ??
     fileURLToPath(
@@ -91,6 +98,7 @@ export function createMemoryIndex(python, options = {}) {
       cwd: "/",
       stdio: ["pipe", "pipe", "ignore"],
       env: {
+        ...(options.embeddingDir ? {ZM_ASSISTANT_EMBEDDING_DIR:options.embeddingDir} : {}),
         PATH: "/usr/bin:/bin",
         MEM0_TELEMETRY: "False",
         OPENBLAS_NUM_THREADS: "1",

@@ -45,6 +45,7 @@ export function Workspace({
   taskId,
   companyId,
   groupView,
+  assistantRequested = false,
   edit,
   start,
 }) {
@@ -82,11 +83,20 @@ export function Workspace({
     (admin || employee) && !rehearsal && !s.rehearsal && !s.practice
     ? JSON.stringify([companyId, s.me.id, admin, taskSite()]) : null;
   const [access, allow] = useState(null);
+  const [assistantChecked, setAssistantChecked] = useState(false);
   const checkId = useRef(0);
   const assistantAvailable = assistantScope && access?.scope === assistantScope;
-  const menu = assistantAvailable ? [...sections, ["assistant", "个人 AI 总助", Sparkles]] : sections;
+  const openedAssistant = useRef(false);
+  useEffect(() => {
+    if (assistantRequested && assistantAvailable && !access.checking && !openedAssistant.current) {
+      openedAssistant.current = true;
+      go("assistant");
+    }
+  }, [assistantRequested, assistantAvailable, access?.checking]);
+  const menu = assistantAvailable ? [...sections, ["assistant", "星鳐", Sparkles]] : sections;
   const hideAssistant = () => {
     checkId.current++;
+    setAssistantChecked(true);
     allow(null);
     go((key) => key === "assistant" ? sections[0][0] : key);
   };
@@ -113,6 +123,7 @@ export function Workspace({
         if (actor.companyId !== companyId || actor.person !== s.me.id || actor.admin !== admin)
           return hideAssistant();
         allow({ scope: assistantScope, accountKey: result.accountKey });
+        setAssistantChecked(true);
       } catch {
         if (attempt === checkId.current) hideAssistant();
       }
@@ -360,6 +371,9 @@ export function Workspace({
                   {admin ? "组织管理" : "组织账号"} ↗
                 </a>
               </div>
+            )}
+            {assistantRequested && assistantChecked && !assistantAvailable && (
+              <p role="status" className="callout">{uiText("星鳐当前不可用，请联系管理员开通。其他业务功能仍可使用。")}</p>
             )}
             {nav === "assistant" ? (
               assistantAvailable && <div hidden={access.checking}>

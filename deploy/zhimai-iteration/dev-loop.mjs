@@ -1,3 +1,4 @@
+import { syncRdOntology } from "./rd-ontology.mjs";
 import { devSchemas, valid } from "./dev-schema.mjs";
 import { digestOf, requestFor } from "./import-client.mjs";
 import { projectSteps, team } from "./workflow.mjs";
@@ -424,6 +425,11 @@ export function createDevLoop({ env, transport, now }) {
             })),
         };
       }
+      if (command === "sync_ontology") {
+        check(writes, "宿主尚未启用协同写入。");
+        const fresh = await detail(args.caseId);
+        return { ...fresh, ontology: await syncRdOntology(env, fresh) };
+      }
       if (command === "status")
         return args.caseId
           ? detail(args.caseId).catch(() => ({
@@ -512,8 +518,11 @@ export function createDevLoop({ env, transport, now }) {
           fresh.test?.candidate === plan.tests.candidate &&
             fresh.test?.verdict === plan.tests.verdict,
         );
+      const ontology = plan.method === "deliver" && fresh.accepted
+        ? await syncRdOntology(env, fresh) : undefined;
       return {
         ...fresh,
+        ...(ontology ? { ontology } : {}),
         applied: true,
         replayed: response.idempotentReplay === true,
         receiptRev: receipt.rev,

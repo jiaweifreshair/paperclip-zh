@@ -33,7 +33,7 @@ function type(value: string) {
 }
 
 async function setup(reply: (action: string, data: Record<string, unknown>) => unknown, {
-  admin = false, practice = false, web = false, disabled = false,
+  admin = false, practice = false, web = false, disabled = false, direct = false,
   identity = { person: "person", accountKey: "" },
 } = {}) {
   vi.stubEnv("MODE", "organization");
@@ -59,19 +59,19 @@ async function setup(reply: (action: string, data: Record<string, unknown>) => u
     return result instanceof Response ? result : Response.json(result);
   }));
   root = createRoot(mount);
-  root.render(<Workspace companyId="company" edit={null} start={null} groupView={false}
+  root.render(<Workspace companyId="company" edit={null} start={null} groupView={false} assistantRequested={direct}
     onChanged={() => {}} taskId="open" inlineEmployee={!admin} embedded={!admin && !web}
     Editor={admin ? () => <></> : undefined}
     employeeNav={[["tasks", "我的任务", () => null]]} />);
   await vi.waitFor(() => expect(mount.querySelector("nav")).toBeTruthy());
-  expect(calls).toEqual([]);
-  expect(probes).toEqual(practice ? [] : [{
+  if (!direct) expect(calls).toEqual([]);
+  await vi.waitFor(() => expect(probes).toEqual(practice ? [] : [{
     action: "availability", view: admin ? "admin" : "client", companyId: "company",
     url: web ? "/nuphos-api/assistant" : "/api/assistant",
-  }]);
+  }]));
   if (!practice && !disabled) {
-    await until("个人 AI 总助");
-    click("个人 AI 总助");
+    await until("星鳐");
+    if (!direct) click("星鳐");
     await vi.waitFor(() => expect(mount.querySelector('[aria-busy="false"]')).toBeTruthy());
   }
   return calls;
@@ -154,7 +154,7 @@ it("blocks assignment on preview-only accounts and clears the draft on project c
 
 it("keeps tasks available without loading private data or advertising a disabled assistant", async () => {
   const calls = await setup(() => home, { disabled: true });
-  expect(button("个人 AI 总助")).toBeUndefined();
+  expect(button("星鳐")).toBeUndefined();
   expect(calls).toEqual([]);
   click("我的任务");
   expect(mount.textContent).toContain("暂无任务");
@@ -162,7 +162,7 @@ it("keeps tasks available without loading private data or advertising a disabled
 
 it("does not advertise a production assistant in rehearsal mode", async () => {
   await setup(() => home, { practice: true });
-  expect(button("个人 AI 总助")).toBeUndefined();
+  expect(button("星鳐")).toBeUndefined();
 });
 
 const space = { id: "personal", personal: true, name: "个人空间", documents: [] };
@@ -282,7 +282,7 @@ it("clears private drafts on a same-user session change, including late response
   expect(button("保存到我的待办")).toBeUndefined();
   identity.person = "someone-else";
   window.dispatchEvent(new Event("focus"));
-  await vi.waitFor(() => expect(button("个人 AI 总助")).toBeUndefined());
+  await vi.waitFor(() => expect(button("星鳐")).toBeUndefined());
   expect(mount.querySelector(".zhimai-assistant")).toBeNull();
 });
 
@@ -294,7 +294,7 @@ it.each(["denied", "changed"])("clears private content after an invalid home ref
   type("会话切换前的私密资料");
   invalid = true;
   click("刷新");
-  await vi.waitFor(() => expect(button("个人 AI 总助")).toBeUndefined());
+  await vi.waitFor(() => expect(button("星鳐")).toBeUndefined());
   expect(mount.querySelector("textarea")).toBeNull();
 });
 
@@ -330,4 +330,16 @@ it("never carries memory or an unsaved preference across a hidden page and a new
   } finally {
     visibility.mockRestore();
   }
+});
+
+it("deep-links into Xingyao only after the current account has been verified", async () => {
+  const calls = await setup(() => home, {admin: true, direct: true});
+  expect(calls.map(c => c.action)).toEqual(["home"]);
+  expect(mount.querySelector("textarea")).toBeTruthy();
+});
+it("deep-link stays usable without the assistant and explains unavailable access", async () => {
+  const calls = await setup(() => home, {admin: true, direct: true, disabled: true});
+  await vi.waitFor(() => expect(mount.textContent).toContain("星鳐当前不可用"));
+  expect(calls).toEqual([]);
+  expect(mount.querySelector("textarea")).toBeNull();
 });

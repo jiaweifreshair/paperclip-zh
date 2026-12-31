@@ -14,7 +14,7 @@ import { accounting } from "./execution.mjs";
 // response is synthetic. Do not accept a connection string from the environment.
 let temp, db, sql, lifecycle;
 before(async () => {
-  temp = await startEmbeddedPostgresTestDatabase("paperclip-organization-budget-", { localOnly: true });
+  temp = await startEmbeddedPostgresTestDatabase("paperclip-organization-budget-", { localOnly: true, tcpOnly: true });
   db = createDb(temp.connectionString);
   // Drive the same lifecycle transitions as createApp without launching any external adapter.
   lifecycle = configureAgentLifecycle(db, {
@@ -22,6 +22,9 @@ before(async () => {
   });
   const postgres = createRequire(new URL("../../../packages/db/package.json", import.meta.url))("postgres");
   sql = postgres(temp.connectionString);
+  const [transport] = await sql`SELECT current_setting('listen_addresses') AS listen, current_setting('unix_socket_directories') AS sockets`;
+  assert.equal(transport.listen, "127.0.0.1");
+  assert.equal(transport.sockets, "");
   const migrations = new URL("../../../packages/plugins/plugin-zhimai-org/migrations/", import.meta.url);
   await sql.unsafe("CREATE SCHEMA " + ns);
   for (const file of (await readdir(migrations)).filter((f) => f.endsWith(".sql")).sort()) {
