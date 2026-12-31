@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { XingyaoChat } from "./XingyaoChat";
 import { RefreshCw } from "lucide-react";
 import { displayLocale, uiText as t } from "@/i18n/workbench";
 import { trackPendingWrite } from "@/lib/reload-safety";
@@ -191,6 +192,32 @@ function Memories({ home, busy, save }) {
   );
 }
 
+function SkillPreview({ stages: preview }) {
+  if (!Array.isArray(preview)) return null;
+  const groups = preview.filter((entry) => Array.isArray(entry?.skills) && entry.skills.length);
+  if (!groups.length) return null;
+  return (
+    <details className="assistant-skill-preview">
+      <summary>{t("技能预览 · 按需选择")}</summary>
+      <small>{t("以下技能尚未执行。每一步开始时，星鳐会根据实际任务自动选择技能。")}</small>
+      {groups.map(({ step, role, skills }) => (
+        <section key={step}>
+          <strong><code>{step}</code> · {t(role)}</strong>
+          <ul>
+            {skills.map(({ name, family, title, reason }) => (
+              <li key={family + "/" + name}>
+                {title && title !== name && <strong>{t(title)} </strong>}
+                <code>{name}</code>
+                <p>{t(reason)}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </details>
+  );
+}
+
 function Preview({ plan, canDispatch, busy, dispatch, saveTask }) {
   const [checked, check] = useState(false);
   const assignable = canDispatch && plan.canDispatch && (!plan.scenario || plan.scenario === "development");
@@ -211,6 +238,7 @@ function Preview({ plan, canDispatch, busy, dispatch, saveTask }) {
           {plan.scenario ? " · " : ""}{t("建议步骤")}</h2>
         <Steps steps={plan.steps} />
       </div>
+      <SkillPreview stages={plan.skillPreview} />
       <section className="assistant-share">
         <h2>{t(assignable ? "派单时会分享以下三项" : "我的计划")}</h2>
         <p><strong>{t("任务标题")}</strong>　{plan.title}</p>
@@ -325,7 +353,7 @@ export function Assistant({ request, accountKey, onExpired, onUnavailable, onCha
   const [home, show] = useState(null);
   const [busy, wait] = useState(true);
   const [error, warn] = useState("");
-  const [tab, view] = useState("plan");
+  const [tab, view] = useState("chat");
   const [projectId, choose] = useState("");
   const active = useRef(false);
   const lock = useRef(false);
@@ -395,6 +423,7 @@ export function Assistant({ request, accountKey, onExpired, onUnavailable, onCha
     (projects.length === 1 ? projects[0] : null);
   const personalizable = !!home?.profile;
   const tabs = [
+    ...(home?.conversation && projects.length ? [["chat", "对话"]] : []),
     ...(projects.length ? [["plan", "安排任务"]] : []),
     ...(personalizable ? [["tasks", "我的待办"]] : []),
     ["memories", "我的记忆"],
@@ -402,10 +431,10 @@ export function Assistant({ request, accountKey, onExpired, onUnavailable, onCha
   ];
   const selected = tabs.some(([key]) => key === tab) ? tab : tabs[0][0];
   return (
-    <section className="panel zhimai-assistant" aria-label={t("个人 AI 总助")} aria-busy={busy}>
+    <section className="panel zhimai-assistant" aria-label={t("星鳐")} aria-busy={busy}>
       <div className="row spread wrap">
         <div>
-          <h2>{home?.profile?.name ?? t("智脉助理")}</h2>
+          <h2>{home?.profile?.name ?? t("星鳐")}</h2>
           {home?.memberName && <small>{home.memberName} · {t("个人空间")}</small>}
         </div>
         <button disabled={busy} onClick={refresh}><RefreshCw />{t("刷新")}</button>
@@ -426,19 +455,22 @@ export function Assistant({ request, accountKey, onExpired, onUnavailable, onCha
           {selected === "memories" && <Memories {...{ home, busy, save }} />}
           {selected === "profile" && <Settings key={JSON.stringify(home.profile)} profile={home.profile} {...{ busy, save }} />}
           {selected === "tasks" && <PersonalTasks tasks={home.tasks} {...{ busy, save }} />}
-          {selected === "plan" && (
+          {(selected === "plan" || selected === "chat") && (
             <>
-              <label>{t(personalizable ? "使用范围" : "选择项目")}
+              {(selected==="plan" || projects.length>1) && <label>{t(personalizable ? "使用范围" : "选择项目")}
                 <select value={project?.id ?? ""} onChange={(e) => choose(e.target.value)} disabled={busy}>
                   {!project && <option value="">{t("请选择项目")}</option>}
                   {projects.map(({ id, name, personal }) => (
                     <option key={id} value={id}>{personal ? t("个人空间") : name}</option>
                   ))}
                 </select>
-              </label>
+              </label>}
               {personalizable && projects.length > 1 &&
                 <small>{t("切换范围会清空草稿。选择有派单权限的项目后，可提交研发计划。")}</small>}
-              {project && <Requirement
+              {project && selected==="chat" && <XingyaoChat
+                key={JSON.stringify([project.id, project.documents,home.accountKey])}
+                {...{project,home,busy,run,Preview,onChanged}} reload={async()=>load(await send({action:"home"}))} />}
+              {project && selected==="plan" && <Requirement
                 key={JSON.stringify([project.id, project.documents, home.profile, home.memories.map((m) => m.id)])}
                 {...{ project, busy, run, onChanged, personalizable }}
                 saveTask={(digest) => save({ action: "saveTask", digest }, () => view("tasks"))}

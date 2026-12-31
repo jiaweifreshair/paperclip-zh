@@ -7,10 +7,34 @@ import {
   devSchemas,
   valid,
 } from "../../../deploy/zhimai-iteration/dev-schema.mjs";
+import { selectRdSkills } from "../../../packages/plugins/plugin-zhimai-org/src/flows/rd-skills.mjs";
 import { check, UserError } from "../services/collaboration/errors.mjs";
 
 const uuid = (id) => valid(devSchemas.status.properties.projectId, id);
 const version = team.templateVersion;
+
+// Show a read-only estimate, including for a draft in personal space.
+// Only the three reviewed fields below can enter the team case. The agent
+// recomputes its own selection from the current authorized step.
+export function previewRdSkills(projectId, text) {
+  const suffix = projectId.replaceAll("-", "");
+  return team.stages.map(({ role, step, skill }) => ({
+    step,
+    role: team.roleBindings.find((entry) => entry.role === role).displayName,
+    skills: selectRdSkills({
+      scene: "rd_" + suffix,
+      step,
+      role: role + "_" + suffix,
+      skill,
+      text,
+    }).map(({ family, name, title, reason }) => ({
+      family,
+      name,
+      title,
+      reason,
+    })),
+  }));
+}
 
 // call is bound by the host to this request's authenticated board session.
 // The host also enforces the Jeecg collaboration_rules exclusion on flow-start.

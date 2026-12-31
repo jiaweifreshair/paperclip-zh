@@ -92,6 +92,7 @@ it("previews only selected documents and dispatches only the confirmed digest", 
   expect(calls[1]).toEqual({ ...scope, action: "plan", projectId: "demo", sourceIds: [], text: "测试登录提示" });
   expect(mount.querySelector(".assistant-share")?.textContent).toContain("示例验收");
   expect(mount.querySelector(".assistant-share")?.textContent).not.toContain("本人私有示例");
+  expect(mount.querySelector(".assistant-skill-preview")).toBeNull();
   expect(button("确认派单")!.disabled).toBe(true);
   flushSync(() => mount.querySelector<HTMLInputElement>("details input")!.click());
   expect(button("确认派单")).toBeUndefined();
@@ -167,7 +168,7 @@ it("does not advertise a production assistant in rehearsal mode", async () => {
 
 const space = { id: "personal", personal: true, name: "个人空间", documents: [] };
 const personal = {
-  ...home, profile: { name: "我的 AI 总助", style: "standard" }, tasks: [], memberName: "演示成员",
+  ...home, profile: { name: "星鳐", style: "standard" }, tasks: [], memberName: "演示成员",
   projects: [space, project], accountKey: "session-1",
 };
 const session = { person: "person", accountKey: personal.accountKey };
@@ -342,4 +343,82 @@ it("deep-link stays usable without the assistant and explains unavailable access
   await vi.waitFor(() => expect(mount.textContent).toContain("星鳐当前不可用"));
   expect(calls).toEqual([]);
   expect(mount.querySelector("textarea")).toBeNull();
+});
+
+it("shows predicted skills separately from private references and the shared summary", async () => {
+  const skillPreview = [{
+    step: "D03", role: "测试工程师",
+    skills: [
+      { name: "mc-playwright", family: "Multica", title: "在浏览器中复现问题", reason: "涉及界面操作" },
+      { name: "gstack-qa-only", family: "gstack", reason: "独立复测改动" },
+    ],
+  }];
+  const calls = await setup((action) => action === "home" ? { ...personal, conversation: true } :
+    { reply: "计划就绪", tools: ["xingyao_plan"], plan: { ...plan, skillPreview } },
+    { admin: true, identity: session });
+  await until("发送");
+  select(0, project.id);
+  type("检查下载中心失败提示");
+  click("发送");
+  await until("确认派单");
+  const details = mount.querySelector<HTMLDetailsElement>(".xingyao-preview .assistant-skill-preview")!;
+  expect(details.open).toBe(false);
+  details.querySelector("summary")!.click();
+  expect(details.open).toBe(true);
+  for (const text of ["按需选择", "尚未执行", "D03", "测试工程师", "在浏览器中复现问题", "涉及界面操作", "独立复测改动"])
+    expect(details.textContent).toContain(text);
+  expect(Array.from(details.querySelectorAll("li code"), (el) => el.textContent))
+    .toEqual(["mc-playwright", "gstack-qa-only"]);
+  expect(details.textContent).not.toMatch(/Multica|gstack ·/);
+  expect(details.textContent).not.toContain("本人私有示例");
+  expect(mount.querySelector(".assistant-share")?.textContent).not.toContain("gstack-qa-only");
+  expect(button("确认派单")!.disabled).toBe(true);
+  expect(calls.map((item) => item.action)).toEqual(["home", "chat"]);
+});
+
+it("opens Xingyao in conversation, continues the current preview and asks for approval before dispatch",async()=>{
+  let turns=0;
+  const calls=await setup((action)=>{
+    if(action==="home")return {...personal,conversation:true};
+    if(action==="chat")return {reply:"计划就绪",tools:["xingyao_plan"],plan:{...plan,scenario:"development",canSave:true,digest:"digest-"+(++turns)}};
+    if(action==="dispatch")return {issueId:"ZM-TEST"};
+    throw Error(action);
+  },{admin:true,identity:session});
+  await until("发送");
+  expect(mount.querySelector('textarea')?.getAttribute("aria-label")).toBe("给星鳐发消息");
+  select(0, project.id);
+  type("修改下载中心失败提示");
+  click("发送");
+  await until("确认派单");
+  expect(button("确认派单")?.disabled).toBe(true);
+  const confirm=()=>mount.querySelector<HTMLInputElement>('.xingyao-preview input[type="checkbox"]')!;
+  flushSync(()=>confirm().click());
+  type("补充：检查深色主题");
+  expect(button("确认派单")).toBeUndefined();
+  click("发送");
+  await until("确认派单");
+  expect(calls[2]).toMatchObject({action:"chat",previousDigest:"digest-1",accountKey:session.accountKey});
+  expect(button("确认派单")?.disabled).toBe(true);
+  flushSync(()=>confirm().click());
+  click("确认派单");
+  await vi.waitFor(()=>expect(mount.textContent).toContain("ZM-TEST"));
+  expect(calls[3]).toMatchObject({action:"dispatch",confirmed:true,digest:"digest-2"});
+  expect(mount.textContent).toContain("MCP");
+  click("新对话");
+  expect(mount.textContent).not.toContain("ZM-TEST");
+});
+it("keeps model-only mode separate from selected documents and resets it after one request",async()=>{
+  const calls=await setup((action)=>action==="home"?{...personal,conversation:true,canAskModel:true}:
+    {reply:"添加待办：这是一条模型回答",tools:[],answered:true},{admin:true,identity:session});
+  await until("发送");
+  select(0,project.id);
+  const check=mount.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  flushSync(()=>check[0].click());
+  flushSync(()=>check[1].click());
+  type("帮我解释转化率");
+  click("发送");
+  await vi.waitFor(()=>expect(mount.textContent).toContain("这是一条模型回答"));
+  expect(calls).toHaveLength(2);
+  expect(calls[1]).toMatchObject({askModel:true,sourceIds:[],previousDigest:null});
+  expect(Array.from(mount.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).at(-1)?.checked).toBe(false);
 });

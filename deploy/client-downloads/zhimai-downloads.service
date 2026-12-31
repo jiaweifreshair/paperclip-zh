@@ -1,0 +1,25 @@
+[Unit]
+Description=Zhimai authenticated desktop downloads
+After=network.target zhimai-board-1228.service
+[Service]
+DynamicUser=yes
+SupplementaryGroups=www-data
+WorkingDirectory=/opt/zhimai-downloads
+ExecStart=/opt/zhimai-downloads/node /opt/zhimai-downloads/deploy/client-downloads/server.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+LimitNOFILE=2048
+UMask=0077
+[Install]
+WantedBy=multi-user.target

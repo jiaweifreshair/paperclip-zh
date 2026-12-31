@@ -1,9 +1,8 @@
 import { uiText } from "@/i18n/workbench";
-import { useState } from "react";
-import { Check } from "lucide-react";
+import { useMemo, useState } from "react";
+import { DutyPicker, type Duty, type MemberDirectory } from "./DutyPicker";
 import { roleNames, modes, IP } from "./Resources.jsx";
 
-type Duty = keyof typeof roleNames;
 type Policy = Record<Duty, string[]> & { mode: keyof typeof modes };
 type Group = {
   name: string;
@@ -27,10 +26,9 @@ type Change = {
   policy: Policy;
 };
 interface EditorProps {
-  s: {
+  s: MemberDirectory & {
     rehearsal?: boolean;
     agency?: unknown;
-    people: Array<{ id: string; name: string }>;
     neurons: Array<{ role: string; name: string }>;
   };
   r?: Resource;
@@ -54,20 +52,30 @@ const empty: Policy = {
 const toggle = (a: string[], id: string) =>
   a.includes(id) ? a.filter((k) => k !== id) : [...a, id];
 
+// Match policyFor in the collaboration service. A decision can skip review.
+function missingDuty(policy: Policy) {
+  if (!policy.owners.length) return "请选择负责人";
+  if (policy.mode === "review" && !policy.reviewers.length)
+    return "请选择复核人";
+  if (policy.mode === "decision" && !policy.deciders.length)
+    return "请选择决策人";
+  return null;
+}
+
 // This editor is owned by the Paperclip board. Employee clients receive no configuration component.
 export function GanglionEditor({ s, r, save, busy, personId }: EditorProps) {
   const isGroup = !r || !!r.version;
+  const memberIds = useMemo(
+    () => new Set(s.people.map((person) => person.id)),
+    [s.people],
+  );
   const unavailable = Object.keys(roleNames).some((k) =>
-    r?.policy?.[k as Duty].some(
-      (id) => !s.people.some((person) => person.id === id),
-    ),
+    r?.policy?.[k as Duty].some((id) => !memberIds.has(id)),
   );
   const [p, set] = useState<Policy>(() => {
     const policy = { ...(r?.policy || empty) };
     for (const key of Object.keys(roleNames) as Duty[])
-      policy[key] = policy[key].filter((id) =>
-        s.people.some((u) => u.id === id),
-      );
+      policy[key] = policy[key].filter((id) => memberIds.has(id));
     if (personId) policy.owners = [...new Set([...policy.owners, personId])];
     return policy;
   });
@@ -83,10 +91,17 @@ export function GanglionEditor({ s, r, save, busy, personId }: EditorProps) {
       (k !== "deciders" || p.mode === "decision") &&
       (k !== "reviewers" || ["review", "decision"].includes(p.mode)),
   );
+  const problem =
+    missingDuty(p) ??
+    (personId && !fields.some((key) => p[key].includes(personId))
+      ? "请为所选成员分配职责"
+      : null);
+  const canSave = !busy && !problem;
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (!canSave) return;
         save({
           scene: r?.scene,
           rev: r?.rev || 0,
@@ -193,7 +208,9 @@ export function GanglionEditor({ s, r, save, busy, personId }: EditorProps) {
       <div className="label">协同方式</div>
       <div className="row wrap">
         {Object.entries(modes)
-          .filter(([key]) => !s.rehearsal || Boolean(s.agency) || key === "decision")
+          .filter(
+            ([key]) => !s.rehearsal || Boolean(s.agency) || key === "decision",
+          )
           .map(([key, name]) => (
             <button
               key={key}
@@ -206,47 +223,24 @@ export function GanglionEditor({ s, r, save, busy, personId }: EditorProps) {
           ))}
       </div>
       <small className="hint">{uiText(summary[p.mode])}</small>
-      {fields.map((k) => (
-        <div key={k} className="row assign">
-          <span>{uiText(roleNames[k])}</span>
-          {s.people.map((person) => (
-            <button
-              key={person.id}
-              type="button"
-              aria-label={uiText(roleNames[k]) + " " + person.name}
-              aria-pressed={p[k].includes(person.id)}
-              className={p[k].includes(person.id) ? "active" : ""}
-              onClick={() => set({ ...p, [k]: toggle(p[k], person.id) })}
-            >
-              {p[k].includes(person.id) && <Check />}
-              {person.name}
-            </button>
-          ))}
-        </div>
-      ))}
+      <DutyPicker
+        directory={s}
+        duties={fields}
+        policy={p}
+        busy={busy}
+        onToggle={(key, id) =>
+          set((prev) => ({ ...prev, [key]: toggle(prev[key], id) }))
+        }
+      />
       {unavailable && (
         <small role="alert">
           已停用成员将从配置移除，请确认接替人并移交未完成的待办。
         </small>
       )}
       <footer>
-        <small>
-          {!p.owners.length
-            ? "请选择负责人"
-            : personId && !fields.some((k) => p[k].includes(personId))
-              ? "请为所选成员分配职责"
-              : "可为同一职责选择多人"}
-        </small>
-        <button
-          disabled={
-            busy ||
-            !p.owners.length ||
-            (!!personId && !fields.some((k) => p[k].includes(personId)))
-          }
-          className="dark"
-          type="submit"
-        >
-          保存协同配置
+        <small role="status">{uiText(problem ?? "可为同一职责选择多人")}</small>
+        <button disabled={!canSave} className="dark" type="submit">
+          {uiText("保存协同配置")}
         </button>
       </footer>
     </form>

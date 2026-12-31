@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 
 import { cn } from "../../lib/utils";
+import { uiText } from "../../i18n/workbench";
 import type { CredentialMode } from "./ModelSourceTiles";
 import { LINK_LABEL_FADE_IN, LINK_LABEL_FADE_OUT } from "./onboarding-motion";
 
@@ -46,7 +47,7 @@ function ModeLink({ destination, onClick, modes }: {
   return (
     <button
       type="button"
-      aria-label={LINK_LABEL[destination]}
+      aria-label={uiText(LINK_LABEL[destination])}
       onClick={onClick}
       className={cn(
         // A grid rather than a flow of text, so both labels can occupy one cell
@@ -69,7 +70,7 @@ function ModeLink({ destination, onClick, modes }: {
           aria-hidden
           className="invisible col-start-1 row-start-1 whitespace-nowrap"
         >
-          {LINK_LABEL[sizerMode]}
+          {uiText(LINK_LABEL[sizerMode])}
         </span>
       ))}
 
@@ -91,7 +92,7 @@ function ModeLink({ destination, onClick, modes }: {
           animate={{ opacity: 1, transition: LINK_LABEL_FADE_IN }}
           exit={{ opacity: 0, transition: LINK_LABEL_FADE_OUT }}
         >
-          {LINK_LABEL[destination]}
+          {uiText(LINK_LABEL[destination])}
         </motion.span>
       </AnimatePresence>
     </button>

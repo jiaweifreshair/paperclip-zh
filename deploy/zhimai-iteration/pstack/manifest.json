@@ -1,0 +1,369 @@
+{
+  "repository": "cursor/plugins",
+  "directory": "pstack",
+  "commit": "af458a9b16b38f5777f6961c27cd628910380dfa",
+  "license": "MIT",
+  "licenseSha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e",
+  "skills": [
+    {
+      "name": "setup-pstack",
+      "sha256": "9347e6a17d41c92fd9d57e689c63d81defbd63df18dbcd5e9858ab03de5994ea",
+      "blob": "7358536071ed21b257da26adc1aec452c3d46466",
+      "scope": "admin-only"
+    },
+    {
+      "name": "poteto-mode",
+      "sha256": "7aa026dc1fad7db0ea1ff39171e6b768ee99d03a7f46d0b9cd38973511251d81",
+      "blob": "82a1941713eb18905b93f7c5b2004664f6722898",
+      "scope": "manual"
+    },
+    {
+      "name": "poteto-help",
+      "sha256": "6fe8944414549949da1f4ae23935c7b238a24c54a35b77314ce30d1a40614412",
+      "blob": "62d7b73db5306800761025fd969cac52354ac6b6",
+      "scope": "manual"
+    },
+    {
+      "name": "in-your-own-words",
+      "sha256": "fa8ba74e27d7be371dc270ec78bbf816411477d0dfab185356c861ac8dd413ad",
+      "blob": "4b2a476a9017863032c8dba9d12f0a2026943292",
+      "scope": "manual"
+    },
+    {
+      "name": "sharpen",
+      "sha256": "aac4f8e6a1ffd70e3763314db37d3c2eb0cfea08bc63e98907aca6dae0343031",
+      "blob": "2a03402b704012a626e9351b4db9c05cfd3afd20",
+      "scope": "manual"
+    },
+    {
+      "name": "reframe",
+      "sha256": "1e2e8a11da838c9169dae6fb71257041cf4e91d58862d1629354648b9bd458f3",
+      "blob": "57a219851a939cfb1ee46ed74b20a5196a983539",
+      "scope": "manual"
+    },
+    {
+      "name": "how",
+      "sha256": "23d5cc79a449b9838242e7af5563aa8a4f0417bab136bbcc054b4bebc7284680",
+      "blob": "dbddbecf2a911a5216c3a611f20bf95db809a938",
+      "scope": "manual"
+    },
+    {
+      "name": "why",
+      "sha256": "6b65b3180f1f1bd3b696d7933daf900747410c82931d220a3f57a98addb1c0fd",
+      "blob": "99397830ddc11c8d7118272a4a3b2e59c8803891",
+      "scope": "manual"
+    },
+    {
+      "name": "recall",
+      "sha256": "1f4eda450650a7bd3948f44489a94f6c692f6a14ab9ce56ab9ed6f60c50e2258",
+      "blob": "a4ce69d2516715d7205867072d3e00d399fb3419",
+      "scope": "manual"
+    },
+    {
+      "name": "ketchup",
+      "sha256": "f2923ffd14f6fc778f75a47aaed1f317fb5fd00b5701ca769d6446c74106dead",
+      "blob": "9eef27f92f8029137a7bfa7378305b075df9dc4f",
+      "scope": "manual"
+    },
+    {
+      "name": "ketchup-video",
+      "sha256": "027aed9a01adf208aeac3a134f47d12f7c1e42d6fea03095aedc2bae58cdcfd1",
+      "blob": "c0c614288dea9f413a418064d7e7d37791dd9e5e",
+      "scope": "manual"
+    },
+    {
+      "name": "blast-radius",
+      "sha256": "4248d03e22365207d2e5f90c9542720f80a88a6b42fd542ef88dde3cf9f9223f",
+      "blob": "1f5c95140597b8aa42fadf165e1aa0bca01639ff",
+      "scope": "manual"
+    },
+    {
+      "name": "architect",
+      "sha256": "aea83d7aa109eb73402182701b14c289844663ad9c8f959fedbef2df66787ce0",
+      "blob": "0c1a1338ff46497bf9086abab9dd9c44d244cd66",
+      "scope": "manual"
+    },
+    {
+      "name": "arena",
+      "sha256": "24366948a9546dcb7dfc15a5cf7a4571edd917a8c1efef060b458a0fad608053",
+      "blob": "e908a7c6221cdb06d381b4621e265745955d4b2d",
+      "scope": "manual"
+    },
+    {
+      "name": "swarm",
+      "sha256": "8558089df5320e4ddf61126ca3d638404341584c8307dd6d20f8984e5ae3bbd1",
+      "blob": "cf1deb77e2c7b83f9bda0551430ea166bf062977",
+      "scope": "manual"
+    },
+    {
+      "name": "interrogate",
+      "sha256": "3f3c2e9b8cf6b180dba9f32a4aff85e5691b09805232468e37a0ba45437a9984",
+      "blob": "169f5b478f4cb53a4c5ab6046576034b4b07cfe8",
+      "scope": "manual"
+    },
+    {
+      "name": "automate-me",
+      "sha256": "ffdb2db6d56b29518f50837d4e5d9194034bb3a767d77eb76efe82351ab1489c",
+      "blob": "d22dd320f0638ea7adc90cee58a3a0fa6e07201f",
+      "scope": "manual"
+    },
+    {
+      "name": "make-bot-ui",
+      "sha256": "ad19d0bc6764287ec08c2521701974e7dac941f72e4d0fe81a24f4614494586f",
+      "blob": "446342ca35a46af771271e0cd901354a61997589",
+      "scope": "manual"
+    },
+    {
+      "name": "reflect",
+      "sha256": "6f6952f91514dc86257830da93a446c732a1af906f6acd5e5783dc587a29031e",
+      "blob": "e7bcc3aa18174a4103fdafdf947c8098cc0d8e16",
+      "scope": "manual"
+    },
+    {
+      "name": "correct",
+      "sha256": "e347045d00c967a0b831ef883cc6ac79d21329aa10b5968637df95de7febf0ba",
+      "blob": "c45e06f48a0982ae19f92c6e83a8cd05988097a3",
+      "scope": "manual"
+    },
+    {
+      "name": "no-prose",
+      "sha256": "95434ab1187858c5f8025a2186d8dbef1b0791d3ea184e246fc1e6b8bbb8d070",
+      "blob": "fb8360ac759260d643a7e66bfb97d9ed2b7d07b4",
+      "scope": "manual"
+    },
+    {
+      "name": "teach",
+      "sha256": "2c17f3c0a79536ca2fa3c20983def027ffd8abb4063d9bb3c97778b77557600d",
+      "blob": "6146b65c4543af52c2693e844fc0ac4e4c010fae",
+      "scope": "manual"
+    },
+    {
+      "name": "tdd",
+      "sha256": "eeb868e2dfebee528d730a67d7b17498fac4bb85dec2e38bc5c5176aca4d5d2f",
+      "blob": "ca6f24c963001d9d518db2936dfe3d12f29b4e94",
+      "scope": "manual"
+    },
+    {
+      "name": "benchmark-checklist",
+      "sha256": "5efd79495e3eebf3b53814861330fe812458212958f8f009492e866c329161f6",
+      "blob": "88546fa684c003625a13d61b975ced97b8fcb90e",
+      "scope": "manual"
+    },
+    {
+      "name": "no-comments",
+      "sha256": "054a46f2662c725add02d9e0440d8dcb4351f3bd0afcf797acc22a501b527b54",
+      "blob": "1789564454c627cb8d4ee8580822d7e368cef122",
+      "scope": "manual"
+    },
+    {
+      "name": "typescript-best-practices",
+      "sha256": "ec1dac086d3708e5940d45d250c30a37dd953b4e3cb2ca0692f5851d7a039e27",
+      "blob": "e1e5aa7c97ed39c425d60d933a96424a3f14539e",
+      "scope": "manual"
+    },
+    {
+      "name": "figure-it-out",
+      "sha256": "30693f2510b111128a6bae0d0ac35f97d972a30c0b84364dc87290b9fdc3b699",
+      "blob": "625a53c4d8be54dcca071952859aeaa1e0ccff9c",
+      "scope": "manual"
+    },
+    {
+      "name": "show-me-your-work",
+      "sha256": "ec29326ac20515f2941198205bec615320a55b21659692e19650530dbf217bde",
+      "blob": "bf64d5de06efce56152c4a6030a084213c69b228",
+      "scope": "manual"
+    },
+    {
+      "name": "create-verification-skill",
+      "sha256": "d353973547bf8ad8977eca645f4cd4feaed0d32f4b43d1448f906b0a76c4d694",
+      "blob": "140d033a001e8d27acd14b06004506c43053b199",
+      "scope": "manual"
+    },
+    {
+      "name": "maintain-verification-skill",
+      "sha256": "515c0eaa054b3f6be1b1fb06f2c2f173c80fddb58bbcac57576f89c479bc68e8",
+      "blob": "a2680b91fead45a0b4963d8c367a854956bea59d",
+      "scope": "manual"
+    },
+    {
+      "name": "create-formal-verification-skill",
+      "sha256": "30ef0ac27612ecd16fdc081112113221d673053cef3f8603db11932193861211",
+      "blob": "92f7aa4fa966b857dd7fcc994b3c59650767c878",
+      "scope": "manual"
+    },
+    {
+      "name": "maintain-formal-verification-skill",
+      "sha256": "0c96f54293542d3818b68754562b338073958781a9684454611dca37592e2d2c",
+      "blob": "5d2f7f2228a3b771ca5b03124fc265ddfc53c5fc",
+      "scope": "manual"
+    },
+    {
+      "name": "statechart",
+      "sha256": "2797da48cd8378b4667fca315d535f21340872763934db950b120ebb578f9e47",
+      "blob": "700c456cc9d63e5dc29dcf25a9f1dfc4f9bccbd3",
+      "scope": "manual"
+    },
+    {
+      "name": "unslop",
+      "sha256": "2b823fd069e031c1420180be8e0d4f5e2fd25bf2c428049e5c835c59a489b5e0",
+      "blob": "583fe48499c8f8f71bd2deef4228d1f0129c03c7",
+      "scope": "manual"
+    },
+    {
+      "name": "bro",
+      "sha256": "aa329d0ceeeecb6822a7174ad76bb07a7826a3c52ceb6a588dec4138815084bb",
+      "blob": "b1701b778639c08bfc306291d70170c525c66a68",
+      "scope": "manual"
+    },
+    {
+      "name": "technical-writing",
+      "sha256": "0a620885599cdde5a0a31fa39878144c10f61c894b56bf4a9ff779496e718b14",
+      "blob": "6f53776d935064370738bebe79f9fc8f39987ade",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-laziness-protocol",
+      "sha256": "1be6e7a435f26a75a76eb848b9c3d611b9977d0f5822361753244da25ca3ca45",
+      "blob": "016c3c7c8dfffd995c1a02135a62248e6625879b",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-foundational-thinking",
+      "sha256": "5c63eecf4b83ea5a99eda7a95a96cac0929d2dce7393d7089c83917bc12cf820",
+      "blob": "4571b23e34a5037d44c152d966e37650450c9724",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-redesign-from-first-principles",
+      "sha256": "170e0a658783e43fee8ec5a8c2422a4abb8f69cef621dd1819a95910b8207034",
+      "blob": "5ca5246cbb0fa08884ce17b0d22c117ae1ad67b8",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-attack-the-premise",
+      "sha256": "831e916c540f4b6b720b7472aeea6e6ef93996655e36cc2517221f6f2081b480",
+      "blob": "5ee25b02e701ca3e304122248a412d2372ab097c",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-subtract-before-you-add",
+      "sha256": "8c93bb9d1a7f38e2ef37655d93f0e790fa59903105af3d500cc8a663ebe45f3f",
+      "blob": "b8740ba6f06922d8e7ef3b23f9fb16e0fc4a876f",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-minimize-reader-load",
+      "sha256": "22d27deffb0a3726858d0d4b02d71acd4a3eb4d44e218bc89b66e49dc9823937",
+      "blob": "19dd4876d6e92c04caa2729d37ac87ac126d20ed",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-outcome-oriented-execution",
+      "sha256": "10eb91633aa570355ba4bb37088fcade2b22e498df7a58edc749e65bc5a78e2d",
+      "blob": "c49be0bc74783f0dee013101365ae09b2abb48a2",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-experience-first",
+      "sha256": "58903529d733b1c1a7c9ccf127d45ef3c7d0d9f0b81164a4dc6b80efe6f2912b",
+      "blob": "5ea51741302cf3af4cc0b90ec70815bd3208dbf2",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-exhaust-the-design-space",
+      "sha256": "2de83d99f93f60ec6313455b0bc9aa9f0bfb93dd59f414f403691322db00d4db",
+      "blob": "395a0839126bb231430a9c9da02ebab5422557d5",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-build-the-lever",
+      "sha256": "753d81cf9ca2a4e9d1f057429f0c63c9c622e6022dd877ec97ec15f442076aac",
+      "blob": "8f9b5a931b10839ad5ef71ce43d5411c2c7a1f6b",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-model-the-domain",
+      "sha256": "97c6214dc6a18b93177dda6429185a8640878b36ddee6ec9400c23a0eb9be2d8",
+      "blob": "88ba012f47bd51b2db0758c657610d56f871e1ba",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-boundary-discipline",
+      "sha256": "c02c26cca3906bfd57829535f8fa7ee9e00df037b4dbb24e5f85ec9e12710b48",
+      "blob": "95b2209ce7d15ddbca7c2bf6ef3626ffdc8d595e",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-type-system-discipline",
+      "sha256": "9cd1ce345bc9d666c73c64c89c89164217b659aa4c4dde5600cbbe6f6e775461",
+      "blob": "852aab0340246c0d0dfd59ea6be962ce40a31272",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-make-operations-idempotent",
+      "sha256": "76ad0a99b6ff2a05a159accfeee48412d62f62774eb8d05bbff26a1f3aa3eab5",
+      "blob": "7c61fe4b203bfae1de7db570af4c57fd0ba0a3d3",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-migrate-callers-then-delete-legacy-apis",
+      "sha256": "580ad9bb1a0994ecb924321ba49efc38a2f85c64e22c76fb133f57a78272a2e6",
+      "blob": "57ddd7b27d06ba4ee9e2d3811880476a18b88df6",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-separate-before-serializing-shared-state",
+      "sha256": "2e5625d686b657e0b607c329fd8043bf50261b808239308fe4c6776e2817e95a",
+      "blob": "6a4c3b876b694097a12003996588f557d2b55d0e",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-prove-it-works",
+      "sha256": "3d6c482e341974cfcb8d19ebf66fb1d4274d8673af35e36d3c231a6aa9e03f25",
+      "blob": "1c293b3c3ad0f7cb021858b17e7588d30a0a1acb",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-fix-root-causes",
+      "sha256": "79afd7e67d8951203231f6f1ccfc7b4a1f30d8d6cdb68e92755c80012414dbeb",
+      "blob": "b5e41168eb5944f583cf1d225e39552a48473dfe",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-sequence-verifiable-units",
+      "sha256": "ab0cc331cf317c07bb0ed6dd13ee9f618338b36e4e851521977bc5c4a8d429e1",
+      "blob": "3998185a29f287f6f30f0909c98ac4e2af5ddb97",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-test-behavior-not-implementation",
+      "sha256": "42afc1a2c7176363b6410cfde06a9fd3e96f5022ba86bdb8de4838ad65c2442d",
+      "blob": "094b9427aa64294afd64d83e9495a5ee303631e0",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-explain-the-number",
+      "sha256": "e6a3f00991f4949cf18a0b5c77dd3126ca4402b8553f88c9c7905e577512676e",
+      "blob": "7ff00fcf8805872cfb500308ed2bdf5fdd5d6b8b",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-guard-the-context-window",
+      "sha256": "af0b9dd70b43628ce4a59a4d332e9d9ad055084e460f430e7a757495c627e81a",
+      "blob": "0a1d3cfcf4539fe048887174000fecbf2fa40e81",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-never-block-on-the-human",
+      "sha256": "05030a7a083c337676f793881b4e93cd218e8f1dd676529f56e6ac1d3efb8d1f",
+      "blob": "4f59bdc69f79d536b30b0014a563ed3be05b8b62",
+      "scope": "manual"
+    },
+    {
+      "name": "principle-encode-lessons-in-structure",
+      "sha256": "228963799189f481827d6f28065f278bc2008ffa37030b1234cbd5814d36b9e9",
+      "blob": "4a96f77fe70e36cb030f9c5efa142f66877bf58a",
+      "scope": "manual"
+    }
+  ]
+}

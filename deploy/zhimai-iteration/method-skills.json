@@ -1,0 +1,65 @@
+[
+  {
+    "skill": "customer-research",
+    "title": "核实用户反馈",
+    "source": "Marketing Skills",
+    "assignment": "team",
+    "sha256": "0dca8479c3a1be838264739f1719d6aad8558fc0c792123631b4499a0f966c94"
+  },
+  {
+    "skill": "product-marketing",
+    "title": "界定目标人群和受阻环节",
+    "source": "Marketing Skills",
+    "assignment": "team",
+    "sha256": "e8b1f134ec3094d7348f344f0cb58ec8cfd8f6a504ab56f4378bb18a05a873df"
+  },
+  {
+    "skill": "analytics",
+    "title": "核对指标口径与效果",
+    "source": "Marketing Skills",
+    "assignment": "team",
+    "sha256": "c72fe1b3aa873f43fbd732e76fe2fd191367ee5ca262afae25089425fde3a472"
+  },
+  {
+    "skill": "marketing-plan",
+    "title": "制定上线回访计划",
+    "source": "Marketing Skills",
+    "assignment": "team",
+    "sha256": "0e42b98f7d3cec94fcd329839797fbcb34bca00cf456c8f3176f493f299510db"
+  },
+  {
+    "skill": "gstack-spec",
+    "title": "编写需求和验收用例",
+    "source": "gstack",
+    "assignment": "team",
+    "sha256": "0cd3eead0c419113eb3ea923d0d0ddcdf506bff7317d6d478d603bfd671de1a4"
+  },
+  {
+    "skill": "gstack-review",
+    "title": "审查代码变更",
+    "source": "gstack",
+    "assignment": "team",
+    "sha256": "12e45c44adec7e31b7d95730d659b43523783bea3943df94408491b4a4ed1467"
+  },
+  {
+    "skill": "gstack-qa-only",
+    "title": "独立回归测试",
+    "source": "gstack",
+    "assignment": "team",
+    "sha256": "ce95585e2355b4134939b3f2ab31ef4d3ba09684b135247e09886f677c9a0f36"
+  },
+  {
+    "skill": "gstack-canary",
+    "title": "核对灰度指标与回滚条件",
+    "source": "gstack",
+    "assignment": "team",
+    "sha256": "71eab3afccf96cb4bba525ef2ce9668dd740526feb7b09e826241e299a4129c0"
+  },
+  {
+    "skill": "gstack-careful",
+    "title": "检查高风险操作",
+    "source": "gstack",
+    "assignment": "team",
+    "sha256": "bd5ae05d1918b5dbd801521b5bde8edc24c53b543ff912d1a5d1f24b1edb251a"
+  }
+]

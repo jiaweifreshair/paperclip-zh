@@ -91,8 +91,24 @@ export async function enableModelChat(sql, env) {
     return rows.slice(1).reverse().map(({role,content}) => ({role,content}));
   }
   await waitForExternalAdapters();
-  registerServerAdapter(modelChatAdapter(getServerAdapter("process"), {
+  const options = {
     company: env.ZM_COMPANY_ID, agent: env.ZM_CHAT_AGENT, target, token: env[target.keyEnv],
     sensitive: detectSensitiveLeak, history,
-  }));
+  };
+  registerServerAdapter(modelChatAdapter(getServerAdapter("process"), options));
+  return registeredChatInfo(options);
+}
+
+// Publish only identifiers of the adapter actually registered at startup. Never
+// expose the catalog entry, its credential reference, or arbitrary env values.
+export function registeredChatInfo({ company, agent, target, token, sensitive }) {
+  const { provider, model } = target;
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+  if (!uuid.test(company) || !uuid.test(agent) || !target.keyEnv || !token?.trim()) return null;
+  for (const label of [provider, model]) {
+    if (!label || !/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}$/.test(label) ||
+        label.includes("//") || label.includes(target.keyEnv) || label.includes(token.trim()) ||
+        sensitive(label)) return null;
+  }
+  return { companyId: company, agentId: agent, provider, model };
 }

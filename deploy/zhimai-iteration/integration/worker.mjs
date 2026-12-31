@@ -154,13 +154,18 @@ export async function fixture(t) {
   const actions = registry(),
     data = registry();
   const unused = { register() {} };
+  const registered = new Map();
   await worker.definition.setup({
     manifest: { id: "zhimai.plugin-org" },
     db,
     issues: handlers,
     actions,
     data,
-    tools: unused,
+    tools: {
+      register(key, _description, handler) {
+        registered.set(key, handler);
+      },
+    },
     jobs: unused,
     activity: { async log() {} },
   });
@@ -226,6 +231,14 @@ export async function fixture(t) {
     issues,
     cards,
     wakeups,
+    async readAsAgent(caseId, issueId, agentId) {
+      const result = await registered.get("zhimai_flow_read")(
+        { caseId },
+        { companyId, issueId, agentId, runId: randomUUID() },
+      );
+      assert(!result.error, result.error);
+      return result.data;
+    },
     saveDocument: (params) => setup("source-save", params),
     events: async () =>
       (await data.events({ companyId, afterSeq: 0, limit: 200 })).events,

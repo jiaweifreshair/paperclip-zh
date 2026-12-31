@@ -32,7 +32,9 @@ import { LanguagePicker } from "@/i18n/LanguagePicker";
 import { useDialogActions } from "@/context/DialogContext";
 import { useCompany } from "../../context/CompanyContext";
 import { Workspace } from "./Workspace.jsx";
+import { useBoardAssistant } from "./BoardAssistantAccess";
 import { GanglionEditor } from "./GanglionEditor";
+import { OrganizationModelMenu } from "./OrganizationModelMenu";
 import css from "./style.css?inline";
 
 export const managed = import.meta.env.MODE === "organization";
@@ -52,6 +54,7 @@ export function ManagedBoardSidebar() {
   const { openNewIssue } = useDialogActions();
   const locationState = useLocation();
   const icons = { dashboard: PanelsTopLeft, assistant: Sparkles, chat: MessagesSquare, tasks: ListChecks, inbox: Inbox, workflow: Workflow, projects: FolderOpen, goals: Target, routines: Repeat, artifacts: Package, agents: Bot, skills: Boxes, plugins: Unplug, model: BrainCircuit, organization: Building2, activity: History, costs: Wallet };
+  const assistant = useBoardAssistant(selectedCompany?.id, selectedCompany?.issuePrefix);
   return (
     <aside className="zhimai-sidebar w-full h-full min-h-0 border-r border-border bg-background flex flex-col">
       <SidebarBrand />
@@ -68,11 +71,27 @@ export function ManagedBoardSidebar() {
         {menu.map(group => (
           <section key={group.title} aria-label={uiText(group.title)} className="mt-3">
             <h2 className="px-4 py-1 text-xs font-semibold text-muted-foreground">{uiText(group.title)}</h2>
-            {group.items.map(item => item.route === "/organization" ? (
+            {group.items.map(item => {
+              if (item.icon === "assistant") {
+                return assistant?.accountKey ? (
+                  <SidebarNavItem
+                    key={item.route}
+                    to="/assistant"
+                    label={uiText(item.label)}
+                    active={menuActive(item.route, locationState.pathname, locationState.search)}
+                    iconNode={<img className="size-4" alt="" src="/favicon.svg?v=xingyao2" draggable={false} />}
+                  />
+                ) : null;
+              }
+              if (item.icon === "model" && selectedCompany?.id) {
+                return <OrganizationModelMenu key={selectedCompany.id} companyId={selectedCompany.id} />;
+              }
+              return item.route === "/organization" ? (
               <a key={item.route} href={item.route} className="zhimai-sidebar-row flex items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 text-sm"><Building2 className="size-4" />{uiText(item.label)}</a>
             ) : (
               <SidebarNavItem key={item.route} to={item.route} label={uiText(item.label)} icon={icons[item.icon as keyof typeof icons]} end={item.route === "/activity"} active={menuActive(item.route,locationState.pathname,locationState.search)} />
-            ))}
+              );
+            })}
             {group.title === "AI 能力" && (import.meta.env.VITE_ZHIMAI_STUDIO_ORIGIN === "https://ontology.humguard.com" || window.location.hostname === "org.humguard.com") && (
               <a href="https://ontology.humguard.com" className="zhimai-sidebar-row flex items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 text-sm"><Boxes className="size-4" />{uiText("本体工作台")}</a>
             )}

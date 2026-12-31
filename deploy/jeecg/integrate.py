@@ -29,11 +29,14 @@ if args.backend:
     controller.mkdir(exist_ok=True,parents=True)
     copyfile(here/'CollaborationDirectoryController.java', controller/'CollaborationDirectoryController.java')
 if args.frontend:
-    # Both builds use the same mark. Keep the native sign-in flow in minimal builds.
-    icon = here.parent.parent / 'ui/public/android-chrome-192x192.png'
-    for dest in ('public/logo.png', 'public/resource/img/logo.png', 'src/assets/images/logo.png',
-                 'src/assets/loginmini/icon/jeecg_logo.png'):
-        copyfile(icon, args.frontend / dest)
+    # The organization portal owns its Studio mark and localized sign-in flow.
+    # Keep the collaboration app artwork only as a fallback for older exports.
+    portal_theme = (args.frontend / 'public/organization.svg').is_file()
+    if not portal_theme:
+        icon = here.parent.parent / 'ui/public/android-chrome-192x192.png'
+        for dest in ('public/logo.png', 'public/resource/img/logo.png', 'src/assets/images/logo.png',
+                     'src/assets/loginmini/icon/jeecg_logo.png'):
+            copyfile(icon, args.frontend / dest)
     view=args.frontend/'src/layouts/default/header'
     header=view/'index.vue'
     text=header.read_text()
@@ -88,7 +91,7 @@ if args.minimal and args.frontend:
             text = text.replace('<img :src="logoImg" alt="jeecg" />',
                                 '<img :src="logoImg" width="52" height="52" alt="智脉" />')
         login.write_text(text)
-if args.frontend and not args.minimal:
+if args.frontend and not args.minimal and not portal_theme:
     import re
     locale=args.frontend/'src/settings/localeSetting.ts'
     locale.write_text(locale.read_text().replace('locale: LOCALE.EN_US,','locale: LOCALE.ZH_CN,'))

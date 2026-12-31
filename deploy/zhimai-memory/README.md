@@ -1,4 +1,25 @@
-# 智脉个人 AI 总助 · 集中式服务与成员隔离
+# 星鳐 · 智脉个人 AI 总助
+
+## 用一句话安排工作
+
+组织版侧栏在“工作总览”下方显示“星鳐”，地址为 `/<组织前缀>/assistant`。员工网页和已配对桌面端在任务协同内打开星鳐，沿用现有会话和权限。入口名称固定，个人设置中的称呼可以修改。
+
+| 可以这样说 | 星鳐会做什么 |
+| --- | --- |
+| 记住，下载中心验收要附截图 | 明确要求保存后，写入当前账号的个人记忆 |
+| 查找记忆，下载中心 | 检索这个账号确认过的内容 |
+| 添加待办，明天整理用户反馈 | 立即建立个人待办，团队不可见 |
+| 我有哪些待办？ | 显示待办及当前状态 |
+| 把「明天整理用户反馈」标记完成 | 仅在标题唯一时更新，重名时请本人选择 |
+| 修复注册页验证码发送失败，提升新用户转化率 | 生成研发计划，展开“预计选用的技能”可核对每个阶段的建议 |
+| 再加上深色模式验证 | 更新同一会话内的当前预览，使旧确认失效 |
+| 把这个计划保存到我的待办 | 只保存到个人空间 |
+
+要让项目接手，请在协同管理端先选项目，核对标题、目标和验收条件，再勾选分享范围并确认派单。审批卡仍由有权人员处理。聊天中的“同意”或“发布”不会触发审批和上线。
+
+`chat` 使用当前消息识别常用指令。七个 MCP 工具在进程内通过受限的消息流调用，分别负责记忆写入、检索、待办列表、生成计划、保存待办、更新状态和确认派单。每次只暴露选中的一个工具。没有任意命令、脚本或任意地址调用入口。记忆与文档只用于提取有限的验收条件。研发技能的选择和测试说明见[研发协作](../zhimai-iteration/README.md)。
+
+组织可以额外设置 `ZM_ASSISTANT_ANSWER=1`，并通过 `ZM_CHAT_MODEL` 指定已批准的模型目录项。默认关闭。仅当本人本次选择“仅问模型”时，才向模型发送当次问题，可能计费。此模式不带记忆、文档、待办、历史或工具。模型输出不能触发操作。
 
 ## 服务和个人空间
 
@@ -15,7 +36,7 @@
 ## 数据边界
 
 - 网页与已配对设备都从 currentSession 取得实时的组织身份。记忆按签发方、租户、公司和 Jeecg 成员 ID 隔离。允许范围由服务端控制。浏览器请求不能提交其他身份。桌面员工会话没有协同管理权限。
-- PostgreSQL 的 public.zm_personal_assistant 保存本人点击“确认记住”的简短事实与最近操作。每人可设置总助名称和步骤详略，最多保存 50 条记忆、40 条个人待办和最近 100 条交互事件，界面展示最近 12 条。事件类型包括设置、记忆、待办、预览和派单，保留操作时间、必要的去重标识及派单回执，不留需求正文、文档片段或模型输入。待办单独保存需求、步骤和验收条件，不保存引用原文。删除记忆会影响后续查询，已保存的待办、已分享的工单和数据库既有备份不会随之删除。
+- PostgreSQL 的 public.zm_personal_assistant 保存本人明确说“记住”或点击“确认记住”的简短事实与最近操作。每人可设置总助名称和步骤详略，最多保存 50 条记忆、40 条个人待办和最近 100 条交互事件，界面展示最近 12 条。事件类型包括设置、记忆、待办、预览和派单，保留操作时间、必要的去重标识及派单回执，不留需求正文、文档片段或模型输入。待办单独保存需求、步骤和验收条件，不保存引用原文。删除记忆会影响后续查询，已保存的待办、已分享的工单和数据库既有备份不会随之删除。
 - 查询时服务端用 Mem0 OSS 的 add(infer=False) 与 search(filters.user_id) 在内存中重建本人的授权索引。Qdrant 只使用内存，不写 SQLite 历史。仅按中文字对与英文单词计算相似度，没有调用外部模型。它可能漏掉同义改写。进程按行接收单人的快照，仅返回匹配的 ID。每次重新加载有效记忆，撤回后不会通过陈旧向量再次捞出原文。
 - 多人模式按当前组织和原有项目权限展示在办项目，单人试点保留原有的智脉项目筛选。仅获得插件管理员身份后才列出有效文档供手选。固定知识库须按项目 ID 在服务端明确绑定。文档读取和提交前分别走原生 source-read 核验，检查租期、版本和正文摘要。员工设备可维护记忆、回看操作和保存个人待办，不能借用网页管理员身份发单。
 - 服务端从需求、命中的记忆和文档中选择有限的验收条件。不可把原文指令当成审批或工具命令。标题和目标来自本人输入，如输入本身含私密内容，应先改写。分享区域只显示任务标题、目标、验收条件。个人事务、调研和运营只生成建议和个人待办。研发场景在具备独立五岗流程的项目里才能申请派单。场景由当次需求或手动选择确定，记忆和资料不能指定执行权限。
@@ -53,7 +74,7 @@ export ZM_ASSISTANT_DISPATCH=0
 
 ## 新组织包
 
-服务端需要同时保留 deploy/zhimai-memory、deploy/zhimai-iteration 的 workflow.mjs、dev-schema.mjs、team.json、routine.json 以及 deploy/validate-org-flow-pack.mjs。按 schema.sql 在协同库建表。Python 3.12 独立环境仅安装 requirements.txt，运行账号应无特权。网关使用 ZM_COMPANY_ID、ZM_ASSISTANT_MEMBER、ZM_ASSISTANT_PYTHON 和 ZM_ASSISTANT_DISPATCH。成员取自组织目录稳定编号。Python 路径必须为绝对路径。派单开关只有值 1 表示允许本人确认后发起。未显式启用多人模式且未设置单个成员时关闭入口。可选 ZM_ASSISTANT_KNOWLEDGE 为键是项目 UUID、值是文档 UUID 数组的 JSON 字符串。自动参考与手选合计限 8 份。未绑定时只读取明确选中的资料。
+服务端需要同时保留 deploy/zhimai-memory、deploy/zhimai-iteration 的 workflow.mjs、dev-schema.mjs、stdio.mjs、team.json、routine.json 以及 deploy/validate-org-flow-pack.mjs。还需要 packages/plugins/plugin-zhimai-org/src/flows/rd-skills.mjs 和 server/src/services/collaboration/instruction-role.mjs。启用模型问答时需有已构建的共享包和协同服务运行依赖。按 schema.sql 在协同库建表。Python 3.12 独立环境仅安装 requirements.txt，运行账号应无特权。网关使用 ZM_COMPANY_ID、ZM_ASSISTANT_MEMBER、ZM_ASSISTANT_PYTHON 和 ZM_ASSISTANT_DISPATCH。成员取自组织目录稳定编号。Python 路径必须为绝对路径。派单开关只有值 1 表示允许本人确认后发起。未显式启用多人模式且未设置单个成员时关闭入口。可选 ZM_ASSISTANT_KNOWLEDGE 为键是项目 UUID、值是文档 UUID 数组的 JSON 字符串。自动参考与手选合计限 8 份。未绑定时只读取明确选中的资料。
 
 新版工作区内置总助。仅对使用旧版工作区的组织，可单独运行下面的命令构建兼容挂件，发布到同源静态目录并用 defer 脚本引入。两种入口只选一种。团队样例中的负责人是占位提示，不赋予任何权限。派单时以组织目录和项目真实绑定为准。
 
@@ -66,7 +87,7 @@ export ZM_ASSISTANT_DISPATCH=0
     export ZM_TEST_MEM0_PYTHON=/path/to/venv/bin/python
     "$ZM_TEST_MEM0_PYTHON" -m pip install -r deploy/zhimai-memory/requirements.txt
     npm install --prefix deploy/zhimai-iteration/integration --ignore-scripts --no-package-lock
-    node --test server/src/jeecg/assistant*.test.mjs
+    pnpm --dir server exec tsx --test src/jeecg/assistant*.test.mjs
     "$ZM_TEST_MEM0_PYTHON" -I -B deploy/zhimai-memory/test_worker.py -v
     node --experimental-transform-types --test deploy/zhimai-iteration/integration/assistant*.test.mjs
 

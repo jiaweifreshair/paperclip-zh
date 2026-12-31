@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { createAssistant } from "../../../server/src/jeecg/assistant.mjs";
 import { createAssistantFlow } from "../../../server/src/jeecg/assistant-flow.mjs";
 import { createDevLoop } from "../dev-loop.mjs";
 import { requestFor } from "../import-client.mjs";
 import { projectSteps } from "../workflow.mjs";
 import { fixture } from "./worker.mjs";
 
-test("assistant starts one native case, hands off D00 and D01, then waits for G01", async (t) => {
+test("Xingyao chat starts one confirmed native case, hands off D00 and D01, then waits for G01", async (t) => {
   const f = await fixture(t);
   const { env, memberId, scope, transport } = f;
   const { companyId, projectId } = scope;
@@ -27,15 +28,67 @@ test("assistant starts one native case, hands off D00 and D01, then waits for G0
   };
   const assistant = () =>
     createAssistantFlow({ ...scope, userId: memberId, call });
-  const requirement = {
-    requestId: randomUUID(),
-    title: "改进登录提示",
-    objective: "区分验证码过期和输入错误",
-    acceptance: "刷新验证码后保留账号并清空旧验证码",
+  const state = { revision: 0, memories: [], events: [], tasks: [] };
+  let requirement;
+  const service = createAssistant({
+    memberId,
+    companyId,
+    store: async (_, fn) => fn(state),
+    index: { search: async () => [] },
+    projects: async () => [{ id: projectId, name: "智脉测试", documents: [] }],
+    flow: (context) => {
+      const live = createAssistantFlow(context);
+      return {
+        ...live,
+        start(args) {
+          requirement = args;
+          return live.start(args);
+        },
+      };
+    },
+  });
+  const web = {
+    memberId,
+    companyId,
+    sessionId: randomUUID(),
+    issuer: "https://issuer.invalid",
+    tenant: 1001,
+    userId: memberId,
+    call,
+    dispatch: true,
   };
   assert.equal(await assistant().ready(), true);
+  const { accountKey } = await service(web, { action: "availability" });
+  const chat = await service(
+    web,
+    {
+      action: "chat",
+      turnId: randomUUID(),
+      projectId,
+      sourceIds: [],
+      previousDigest: null,
+      askModel: false,
+      text: "修复注册页面发送验证码失败的问题，提升新用户转化率",
+    },
+    accountKey,
+  );
+  assert.equal(chat.plan.canDispatch, true);
+  assert.deepEqual(chat.tools, ["xingyao_plan"]);
+  assert.equal(chat.plan.skillPreview.length, 7);
+  const estimate = (step) =>
+    chat.plan.skillPreview.find((s) => s.step === step).skills;
+  assert(estimate("D00").some((s) => s.name === "product-marketing"));
+  assert(estimate("D02").some((s) => s.name === "tdd"));
+  assert(!JSON.stringify(chat.plan.skillPreview).includes("instruction"));
   assert.equal(f.issues.size, 0);
-  const started = await assistant().start(requirement);
+  assert.equal(f.wakeups.length, 0);
+  const submit = {
+    action: "dispatch",
+    digest: chat.plan.digest,
+    confirmed: true,
+  };
+  const started = await service(web, submit, accountKey);
+  assert.deepEqual(await service(web, submit, accountKey), started);
   assert.equal(started.step, "D00");
   assert.deepEqual(await assistant().start(requirement), started);
   assert.equal(f.issues.size, 1);
@@ -52,12 +105,31 @@ test("assistant starts one native case, hands off D00 and D01, then waits for G0
   const status = () =>
     invoke("zhimai_dev_status", { ...scope, caseId: started.caseId });
   for (const [step, evidence] of [
-    ["D00", "运营复现了验证码过期时仍提示账号错误的问题。"],
-    ["D01", "产品验收要求区分过期与输入错误，刷新时保留账号并清空验证码。"],
+    ["D00", "运营复现了注册页验证码发送失败，转化效果待核实。"],
+    ["D01", "产品验收要求验证重试及原有正常注册路径。"],
   ]) {
     const view = await status();
     assert.equal(view.step, step);
     assert.equal(view.state, "draft_pending");
+    const actor = step === "D00" ? agent("rd_biz") : agent("rd_pm");
+    const current = await f.readAsAgent(started.caseId, started.issueId, actor);
+    const chosen = current.draftContext.selectedSkills;
+    assert(chosen.every((s) => s.instruction.length > 10));
+    assert.deepEqual(
+      chosen.map(({ name, family, title, reason }) => ({
+        name,
+        family,
+        title,
+        reason,
+      })),
+      estimate(step),
+    );
+    const other = await f.readAsAgent(
+      started.caseId,
+      started.issueId,
+      agent("rd_ops"),
+    );
+    assert.equal(other.draftContext?.selectedSkills, undefined);
     const change = {
       action: "draft",
       step,
@@ -80,6 +152,12 @@ test("assistant starts one native case, hands off D00 and D01, then waits for G0
   const pending = await status();
   assert.equal(pending.state, "review");
   assert.equal(pending.step, "G01");
+  const gate = await f.readAsAgent(
+    started.caseId,
+    started.issueId,
+    agent("rd_pm"),
+  );
+  assert.equal(gate.draftContext, null);
   // A replay after handoff must return the live gate, not the old D00 receipt.
   assert.deepEqual(await assistant().start(requirement), {
     ...started,

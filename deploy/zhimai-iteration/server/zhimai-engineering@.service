@@ -1,0 +1,35 @@
+[Unit]
+Description=Zhimai supervised 97API engineering job %i
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/zhimai-engineering/jobs/%i.json
+
+[Service]
+Type=oneshot
+User=zhimai-engineering
+Group=zhimai-engineering
+WorkingDirectory=/opt/zhimai-engineering
+StateDirectory=zhimai-engineering zhimai-engineering/jobs
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/zhimai-engineering
+EnvironmentFile=/etc/zhimai-engineering/engineering.env
+LoadCredential=board-token:/etc/zhimai-engineering/board-token
+LoadCredential=97api-key:/etc/zhimai-engineering/97api-key
+ExecStart=/usr/bin/node scripts/engineering-job.mjs %i
+StandardOutput=null
+StandardError=journal
+Restart=no
+TimeoutStartSec=8min
+KillMode=control-group
+UMask=0077
+LimitCORE=0
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=

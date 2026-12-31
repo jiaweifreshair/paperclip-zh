@@ -59,7 +59,44 @@ export function catalog(env = process.env) {
   };
 }
 
+// The collaboration runner can only render text or statistics. Do not use
+// either path for project roles reserved for a separate engineering runner.
+const engineeringSteps = { dev: "D02", qa: "D03", ops: "D04" };
+function selectedProject(env, key, project) {
+  const projectIds = env[key];
+  if (projectIds === undefined) return false;
+  const ids = typeof projectIds === "string" ? projectIds.split(",") : [];
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  // Never silently drop an invalid entry and send that project's work to the default model.
+  if (!ids.length || ids.some((id) => !uuid.test(id)))
+    throw Error("请检查服务端 " + key + " 配置，项目开发、测试和运维岗位已暂停协同执行。");
+  return ids.some((id) => project === id.replaceAll("-", ""));
+}
+
+function guardEngineeringRole(role, env) {
+  const match = /^rd_(dev|qa|ops)_([a-f0-9]{32})$/.exec(role);
+  if (!match) return;
+  const [, duty, project] = match;
+  // An explicitly migrated project takes precedence over its old Codex route.
+  let provider;
+  if (selectedProject(env, "ZM_ENGINEERING_PROJECT_IDS", project)) {
+    if (env.ZM_ENGINEERING_PROVIDER !== "97api")
+      throw Error("请检查服务端 ZM_ENGINEERING_PROVIDER 配置，该项目的研发执行已暂停。");
+    provider = "97API";
+  } else if (selectedProject(env, "ZM_CODEX_PROJECT_IDS", project)) {
+    provider = "Codex";
+  } else if (
+    env.ZM_ENGINEERING_PROVIDER !== undefined &&
+    env.ZM_ENGINEERING_PROJECT_IDS === undefined
+  ) {
+    throw Error("请检查服务端 ZM_ENGINEERING_PROJECT_IDS 配置，缺少项目清单。");
+  } else return;
+  const hint = "请在智脉研发流程 " + engineeringSteps[duty] + " 使用独立 " + provider + " 执行端。";
+  throw Error(duty === "ops" ? hint + "仅限发布预检，" + provider + " 无上线权限。" : hint);
+}
+
 export function resolveExecution(member, lead, env) {
+  guardEngineeringRole(member.role, env);
   if (member.budget > 0 && Number(member.spent) >= member.budget)
     throw Error("当前岗位已达到月度预算。");
   const defaults =

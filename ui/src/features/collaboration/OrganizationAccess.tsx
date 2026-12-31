@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { taskPanelLanguage } from "@/i18n/workbench";
+import { BoardAssistantAccess } from "./BoardAssistantAccess";
 import { ZhimaiBrand } from "../../components/ZhimaiBrand";
 import { ManagedCollaboration, managed, rehearsalBoard } from "./ManagedBoard";
 
@@ -91,7 +92,18 @@ export function OrganizationAccess({ children }: { children: ReactNode }) {
       window.removeEventListener("focus", refresh);
     };
   }, [enabled, trial, taskLocale, nuphos]);
-  if (!enabled || identity?.admin) return <>{children}</>;
+  if (!enabled) return <>{children}</>;
+  if (identity?.admin) {
+    if (trial || !managed) return <>{children}</>;
+    return (
+      <BoardAssistantAccess
+        key={JSON.stringify([identity.companyId, identity.person, identity.prefix])}
+        identity={identity}
+      >
+        {children}
+      </BoardAssistantAccess>
+    );
+  }
   if (!identity)
     return (
       <main className="grid h-dvh place-items-center bg-background p-8">

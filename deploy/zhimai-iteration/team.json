@@ -6,7 +6,7 @@
     {
       "role": "rd_biz",
       "displayName": "产品运营",
-      "requestedOwner": "项目负责人",
+      "requestedOwner": "Justin",
       "skills": [
         "rd-biz-feedback",
         "rd-biz-accept",
@@ -14,13 +14,17 @@
         "mc-verification-before-completion",
         "mc-project-handoff",
         "mc-qa",
-        "mc-playwright"
+        "mc-playwright",
+        "customer-research",
+        "product-marketing",
+        "analytics",
+        "marketing-plan"
       ]
     },
     {
       "role": "rd_pm",
       "displayName": "产品经理",
-      "requestedOwner": "项目负责人",
+      "requestedOwner": "Justin",
       "skills": [
         "rd-pm-spec",
         "mc-skill-usage-router",
@@ -28,13 +32,14 @@
         "mc-project-handoff",
         "mc-explore-codebase",
         "mc-codebase-design",
-        "mc-requesting-code-review"
+        "mc-requesting-code-review",
+        "gstack-spec"
       ]
     },
     {
       "role": "rd_dev",
       "displayName": "开发工程师",
-      "requestedOwner": "项目负责人",
+      "requestedOwner": "Justin",
       "skills": [
         "rd-dev-implement",
         "mc-skill-usage-router",
@@ -53,13 +58,14 @@
         "mc-receiving-code-review",
         "mc-gstack",
         "mc-qa",
-        "mc-playwright"
+        "mc-playwright",
+        "gstack-review"
       ]
     },
     {
       "role": "rd_qa",
       "displayName": "测试工程师",
-      "requestedOwner": "项目负责人",
+      "requestedOwner": "Justin",
       "skills": [
         "rd-qa-test",
         "mc-skill-usage-router",
@@ -70,20 +76,23 @@
         "mc-qa",
         "mc-playwright",
         "mc-test-guard",
-        "mc-systematic-debugging"
+        "mc-systematic-debugging",
+        "gstack-qa-only"
       ]
     },
     {
       "role": "rd_ops",
       "displayName": "运维工程师",
-      "requestedOwner": "项目负责人",
+      "requestedOwner": "Justin",
       "skills": [
         "rd-ops-rehearse",
         "rd-ops-release",
         "mc-skill-usage-router",
         "mc-verification-before-completion",
         "mc-project-handoff",
-        "mc-review"
+        "mc-review",
+        "gstack-canary",
+        "gstack-careful"
       ]
     }
   ],
@@ -171,5 +180,66 @@
     "mc-gemini-api-dev",
     "mc-gemini-live-api-dev",
     "mc-tencent-cloud-release"
+  ],
+  "sharedSkills": [
+    "poteto-mode",
+    "poteto-help",
+    "in-your-own-words",
+    "sharpen",
+    "reframe",
+    "how",
+    "why",
+    "recall",
+    "ketchup",
+    "ketchup-video",
+    "blast-radius",
+    "architect",
+    "arena",
+    "swarm",
+    "interrogate",
+    "automate-me",
+    "make-bot-ui",
+    "reflect",
+    "correct",
+    "no-prose",
+    "teach",
+    "tdd",
+    "benchmark-checklist",
+    "no-comments",
+    "typescript-best-practices",
+    "figure-it-out",
+    "show-me-your-work",
+    "create-verification-skill",
+    "maintain-verification-skill",
+    "create-formal-verification-skill",
+    "maintain-formal-verification-skill",
+    "statechart",
+    "unslop",
+    "bro",
+    "technical-writing",
+    "principle-laziness-protocol",
+    "principle-foundational-thinking",
+    "principle-redesign-from-first-principles",
+    "principle-attack-the-premise",
+    "principle-subtract-before-you-add",
+    "principle-minimize-reader-load",
+    "principle-outcome-oriented-execution",
+    "principle-experience-first",
+    "principle-exhaust-the-design-space",
+    "principle-build-the-lever",
+    "principle-model-the-domain",
+    "principle-boundary-discipline",
+    "principle-type-system-discipline",
+    "principle-make-operations-idempotent",
+    "principle-migrate-callers-then-delete-legacy-apis",
+    "principle-separate-before-serializing-shared-state",
+    "principle-prove-it-works",
+    "principle-fix-root-causes",
+    "principle-sequence-verifiable-units",
+    "principle-test-behavior-not-implementation",
+    "principle-explain-the-number",
+    "principle-guard-the-context-window",
+    "principle-never-block-on-the-human",
+    "principle-encode-lessons-in-structure"
   ]
 }

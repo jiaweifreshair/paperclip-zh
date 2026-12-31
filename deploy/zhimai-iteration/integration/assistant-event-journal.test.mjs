@@ -62,9 +62,10 @@ test("personal plan, saving and edit produce different event evidence, never cla
 test("failed transactional journal insert cannot commit a mutated personal snapshot",async t=>{
   const {ctx,run,events,pg}=await fixture(t);
   const a=ctx("A");
-  await run(a,{action:"home"});
+  const before = await run(a,{action:"home"});
+  assert.equal(before.profile.name, "星鳐");
   await pg.exec("alter table public.zm_assistant_event add constraint reject_test_event check (kind <> 'profile')");
   await assert.rejects(run(a,{action:"profile",name:"不应保存",style:"standard"}));
-  assert.equal((await run(a,{action:"home"})).profile.name,"我的 AI 总助");
+  assert.equal((await run(a,{action:"home"})).profile.name,before.profile.name);
   assert.deepEqual(await events(a),[]);
 });

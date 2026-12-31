@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID, createHash } from 'node:crypto';
-import { cp, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, cp, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -14,6 +14,8 @@ import { fingerprint, runLocalTests } from '../dev-test.mjs';
 import { fixture } from './worker.mjs';
 const digest=b=>createHash('sha256').update(b).digest('hex');
 test('configured coding fixture: native workflow rejects failed candidate and verifies isolated deployment and acceptance', {skip:!process.env.ZM_RD_CASE_ASSETS}, async t=>{
+  const inProcess = process.env.ZM_RD_TRANSPORT === 'in-process';
+  const environment = inProcess ? 'isolated-in-process' : 'isolated-loopback';
   const archive=process.env.ZM_RD_CASE_ASSETS;
   assert(archive, 'set ZM_RD_CASE_ASSETS to a compatible test fixture');
   const work=await mkdtemp(join(tmpdir(),'rd-closure-'));
@@ -24,7 +26,7 @@ test('configured coding fixture: native workflow rejects failed candidate and ve
   const native=requestFor(env.PAPERCLIP_URL,env.PAPERCLIP_TOKEN,transport);
   const call=(path,body)=>path==='projects/'+scope.projectId&&body===undefined?
     {id:scope.projectId,companyId:scope.companyId,status:'in_progress',archivedAt:null,pausedAt:null}:native.call(path,body);
-  const req={requestId:randomUUID(),title:'验收示例：任务预览字段检查',objective:'预览需保留需求目标并能区分同名任务',acceptance:'目标变化或有序验收条件变化后，预览不同；原有六项回归全部通过。'};
+  const req={requestId:randomUUID(),title:'验收示例：任务预览字段检查',objective:'预览需保留需求目标并能区分同名任务',acceptance:'目标变化或有序验收条件变化后，预览不同；完整回归全部通过。'};
   const start=await createAssistantFlow({...scope,userId:memberId,call}).start(req);
   const invoke=createDevLoop({env,transport,now:Date.now});
   const status=()=>invoke('zhimai_dev_status',{...scope,caseId:start.caseId});
@@ -51,35 +53,44 @@ test('configured coding fixture: native workflow rejects failed candidate and ve
   await writeFile(blueprint,original);
   const good=await fingerprint(root);assert.notEqual(good,bad);
   await step({action:'develop',candidate:good,evidence:'恢复历史通过版本的真实代码，目标和验收字段不再丢失。'});
-  const passed=await step({action:'test',candidate:good});assert.equal(passed.test.passed,6);assert.equal(passed.test.failed,0);
+  const passed=await step({action:'test',candidate:good});assert.equal(passed.test.passed,failed.test.passed+failed.test.failed);assert(passed.test.passed>=7);assert.equal(passed.test.failed,0);
   await confirm('G03','通过');
   const file=join(work,'rd-candidate.tar.gz');
   execFileSync('tar',['-czf',file,'-C',root,'.']);
   const artifact=digest(await readFile(file));
-  await step({action:'preflight',candidate:good,artifact,environment:'isolated-loopback',rollback:'停用隔离监听并恢复原制品；生产环境不变。',evidence:'真实制品文件已构建，使用独立目录和监听端口。'});
+  await step({action:'preflight',candidate:good,artifact,environment,rollback:'停止隔离服务并恢复原制品；生产环境不变。',evidence:'真实制品文件已构建，解包至独立目录验收。'});
   await confirm('G04','批准发布');
-  const deployed=join(work,'deployed');await cp(root,deployed,{recursive:true});execFileSync('tar',['-xzf',file,'-C',deployed]);
+  const deployed=join(work,'deployed');await mkdir(deployed);execFileSync('tar',['-xzf',file,'-C',deployed]);
   const suite=await runLocalTests(deployed);assert.equal(suite.candidate,good);assert.equal(suite.verdict,'pass');
   const {createService}=await import(pathToFileURL(join(deployed,'deploy/zhimai-iteration/mcp.mjs')).href);
   const svc=createService({env:{}}), example=JSON.parse(await readFile(join(deployed,'skills/paperclip-zh-configure/references/example.json'),'utf8'));
-  const http=createServer(async(req,res)=>{try{
-    if(req.url==='/health')res.end(JSON.stringify({candidate:await fingerprint(deployed),artifact:digest(await readFile(file)),ok:true}));
-    else if(req.url==='/plan')res.end(JSON.stringify(await svc.invoke('zhimai_plan',{request:example})));
-    else{res.statusCode=404;res.end();}
-  }catch{res.statusCode=500;res.end();}});
-  await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));t.after(()=>http.close());
-  const origin='http://127.0.0.1:'+http.address().port;
-  const health=await (await fetch(origin+'/health')).json();assert.deepEqual(health,{candidate:good,artifact,ok:true});
-  await step({action:'release',artifact,deployed:health.artifact,health:'pass',receipt:'隔离HTTP健康检查 '+artifact.slice(0,16),evidence:'已从独立部署目录实测健康状态和制品摘要。'});
+  const inspect = async path => {
+    if (path === '/health') return {candidate:await fingerprint(deployed),artifact:digest(await readFile(file)),ok:true};
+    if (path === '/plan') return svc.invoke('zhimai_plan',{request:example});
+    throw new Error('Unknown route');
+  };
+  let request = inspect;
+  if (!inProcess) {
+    const http=createServer(async(req,res)=>{
+      try {res.end(JSON.stringify(await inspect(req.url)));}
+      catch {res.statusCode=500;res.end();}
+    });
+    await new Promise((resolve,reject)=>{http.once('error',reject);http.listen(0,'127.0.0.1',resolve);});
+    t.after(()=>http.close());
+    const origin='http://127.0.0.1:'+http.address().port;
+    request=async path=>(await fetch(origin+path)).json();
+  }
+  const health=await request('/health');assert.deepEqual(health,{candidate:good,artifact,ok:true});
+  await step({action:'release',artifact,deployed:health.artifact,health:'pass',receipt:environment+' 健康检查 '+artifact.slice(0,16),evidence:'已从独立部署目录实测健康状态和制品摘要。'});
   await confirm('G_RELEASE','已上线');
-  const plan=await (await fetch(origin+'/plan')).json();assert.equal(plan.plan.task.objective,example.objective);assert.deepEqual(plan.plan.task.acceptance,example.acceptance);
-  await step({action:'verify',artifact,evidence:'独立部署的HTTP接口返回正确目标和有序验收条件，六项实测全部通过。'});
+  const plan=await request('/plan');assert.equal(plan.plan.task.objective,example.objective);assert.deepEqual(plan.plan.task.acceptance,example.acceptance);
+  await step({action:'verify',artifact,evidence:'独立部署的计划接口返回正确目标和有序验收条件，完整回归全部通过。'});
   await confirm('G05','通过');
   const final=await step({action:'deliver',decision:'accept',evidence:'隔离验收签收：实际版本一致、复验通过。'});
   assert(final.accepted);assert.equal(final.state,'done');assert.equal(final.step,null);
   assert.equal(f.issues.get(start.issueId).status,'done');
   const events=await f.events();
-  const record={...scope,caseId:start.caseId,issueId:start.issueId,definitionVersion:'rd-iteration-v1',requirement:req,history:log,final,events,environment:'isolated-loopback',approvalMode:'fixture'};
+  const record={...scope,caseId:start.caseId,issueId:start.issueId,definitionVersion:'rd-iteration-v1',requirement:req,history:log,final,events,environment,approvalMode:'fixture'};
   if(process.env.ZM_RD_EVIDENCE)await writeFile(process.env.ZM_RD_EVIDENCE,JSON.stringify(record,null,2));
   console.log('RD_CLOSURE',JSON.stringify({caseId:start.caseId,transitions:log.length,cards:f.cards.length,wakeups:f.wakeups.length,bad,good,artifact,accepted:final.accepted}));
 });

@@ -1,6 +1,7 @@
 // Jeecg-managed deployment entry point. Never mounts Better Auth, board bypass or local registration.
 import { accounting, checkExecution, executionOverview } from "./execution.mjs";
 import { isAgentBudgetWrite } from "./agent-budget-access.mjs";
+import { organizationChatAccess } from "./model-chat-access.mjs";
 import { nativeBoard, bindBoard, organizationScope } from "./paperclip.mjs";
 import { registerOrganizationLogin } from "./organization-login.mjs";
 import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.ts";
@@ -68,7 +69,10 @@ check(
 app.get("/organization/sign-in.js", (_req, res) =>
   res.sendFile(fileURLToPath(new URL("./sign-in.mjs", import.meta.url))));
 const port = Number(env.ZM_PORT || origin.port || 46375);
-if (env.ZM_CHAT_AGENT) await (await import("./model-chat.mjs")).enableModelChat(sql, env);
+const registeredChat = env.ZM_CHAT_AGENT
+  ? await (await import("./model-chat.mjs")).enableModelChat(sql, env)
+  : null;
+const chatAccess = organizationChatAccess(sql, ns, registeredChat);
 const native = await nativeBoard(port, origin);
 const assistant = (await import("./assistant-gateway.mjs")).setupAssistant({
   env, sql, issuer, tenant, origin, port,
@@ -115,6 +119,7 @@ app.post(["/api/:op", "/nuphos-api/:op"], async (req, res, next) => {
       ![
         "assistant",
         "organization-profile",
+        "organization-model-chat",
         "logout",
         "state",
         "configure",
@@ -133,6 +138,8 @@ app.post(["/api/:op", "/nuphos-api/:op"], async (req, res, next) => {
     if (op === "logout") return await logout(req, res);
     const { session, directory: d } = await currentSession(req);
     const { company, prefix } = session.scope;
+    if (op === "organization-model-chat")
+      return res.json(await chatAccess.status(req, { session, directory: d }));
     if (op === "organization-profile") {
       return res.json({
         admin: d.admin,
@@ -303,7 +310,8 @@ app.use(async (req, res, next) => {
         check(
           /^\/api\/(?:companies\/[0-9a-f-]+\/)?(?:agents|agent-hires|issues|projects|goals|routines|inbox|user-preferences|workspace-preferences\/me|preferences)(\/|$)/.test(
             req.path,
-          ) || (await isAgentBudgetWrite(sql, board.company, req)),
+          ) || (await isAgentBudgetWrite(sql, board.company, req)) ||
+          (await chatAccess.isEnsure(req, auth)),
           "此操作不在组织版授权范围内",
         );
     }

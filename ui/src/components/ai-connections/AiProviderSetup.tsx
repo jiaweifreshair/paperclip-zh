@@ -78,6 +78,7 @@ export function AiProviderSetup({
   environmentId,
   initialProvider,
   initialProtocol,
+  gatewayProtocols,
   providerLabel,
   advancedOnly = false,
   providerGrid = false,
@@ -93,6 +94,7 @@ export function AiProviderSetup({
   environmentId?: string;
   initialProvider?: ProviderChoice;
   initialProtocol?: AiProviderRouting["protocol"];
+  gatewayProtocols?: readonly AiProviderRouting["protocol"][];
   providerLabel?: string;
   advancedOnly?: boolean;
   providerGrid?: boolean;
@@ -121,7 +123,7 @@ export function AiProviderSetup({
   const [allAgentsChoice, setAllAgents] = useState<boolean>();
   const [agentIds, setAgentIds] = useState(new Set(agentId ? [agentId] : []));
   const [protocol, setProtocol] = useState<AiProviderRouting["protocol"]>(
-    reconnect?.routing?.protocol ?? initialProtocol ?? "responses",
+    reconnect?.routing?.protocol ?? initialProtocol ?? gatewayProtocols?.[0] ?? "responses",
   );
   const [auth, setAuth] = useState<AiProviderRouting["auth"]>(
     reconnect?.routing?.auth ?? "bearer",
@@ -187,6 +189,9 @@ export function AiProviderSetup({
   };
   const save = useMutation({
     mutationFn: () => {
+      if (gatewayProtocols && !gatewayProtocols.includes(protocol)) {
+        throw new Error("Check the URL, API format, and authentication fields.");
+      }
       const routing =
         reconnect?.routing ??
         aiProviderRoutingSchema.parse({
@@ -291,7 +296,7 @@ export function AiProviderSetup({
   if (!reconnect && accountsView.kind === "error") return <QueryErrorState error={accounts.error} action="load connection permissions" onRetry={accountsView.retry} retrying={accountsView.isFetching} />;
   return (
     <div className="mx-auto w-full max-w-2xl space-y-6" onSubmit={(event) => event.stopPropagation()}>
-      {!(hideProviderHeading && (providerGrid || step === "provider")) && (
+      {!(hideProviderHeading && (providerGrid || step === "provider" || initialProvider === "gateway")) && (
         <div className="space-y-2">
           <h2 className="text-xl font-semibold">
             {step === "provider"
@@ -372,21 +377,21 @@ export function AiProviderSetup({
                     if (v !== "messages" && auth === "api_key")
                       setAuth("bearer");
                   }}
-                  disabled={Boolean(reconnect) || Boolean(initialProtocol)}
+                  disabled={Boolean(reconnect) || Boolean(initialProtocol) || gatewayProtocols?.length === 1 || save.isPending}
                 >
                   <SelectTrigger aria-label="API format" className={cn("w-full", ANALYTICS_MASK_CLASS)}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className={ANALYTICS_MASK_CLASS}>
-                    <SelectItem value="responses">
+                    {(!gatewayProtocols || gatewayProtocols.includes("responses")) && <SelectItem value="responses">
                       OpenAI Responses · Codex
-                    </SelectItem>
-                    <SelectItem value="messages">
+                    </SelectItem>}
+                    {(!gatewayProtocols || gatewayProtocols.includes("messages")) && <SelectItem value="messages">
                       Anthropic Messages · Claude
-                    </SelectItem>
-                    <SelectItem value="chat">
+                    </SelectItem>}
+                    {(!gatewayProtocols || gatewayProtocols.includes("chat")) && <SelectItem value="chat">
                       Chat Completions · OpenCode, Hermes
-                    </SelectItem>
+                    </SelectItem>}
                   </SelectContent>
                 </Select>
               </label>

@@ -7,6 +7,8 @@ test("auto selects a work plan from the request alone", () => {
     ["整理下周的会议纪要和我的待办", "personal", /待办/],
     ["调研三家竞品的登录体验", "research", /来源/],
     ["复盘上周广告投放，计算单条线索成本", "operations", /成本/],
+    ["优化注册流程，提升新用户转化率", "development", /本人审批/],
+    ["复盘注册转化，不要改进注册页面", "operations", /指标/],
     ["策划开发客户的营销活动", "operations", /指标/],
     ["优化下载中心失败后的重试流程", "development", /本人审批/],
     ["登录验证码过期后允许用户刷新", "development", /刷新保留账号/],

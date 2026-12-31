@@ -2,12 +2,13 @@
 
 import { useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CompanyProvider } from "../context/CompanyContext";
 import { DialogProvider, useDialog } from "../context/DialogContext";
 import { onboardingDraftStorage } from "../lib/onboarding-state";
+import { hasClaimedOnboardingOffer, resetOnboardingOffers } from "../lib/onboarding-auto-open";
 import { OnboardingWizard } from "./OnboardingWizard";
 
 
@@ -72,10 +73,11 @@ function button(label: string) {
 
 function OpenOnConnectStep() {
   const { openOnboarding } = useDialog();
+  const location = useLocation();
   useEffect(() => {
     openOnboarding({ initialStep: 4, companyId: COMPANY.id });
   }, [openOnboarding]);
-  return null;
+  return <output data-path={location.pathname} />;
 }
 
 beforeEach(() => {
@@ -91,6 +93,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetOnboardingOffers();
   root?.unmount();
   root = null;
   container?.remove();
@@ -103,8 +106,8 @@ afterEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = originalActEnvironment;
 });
 
-describe("OnboardingWizard connect step typing", () => {
-  it("accepts a long API key typed one character at a time without exceeding React's update depth", async () => {
+describe("OnboardingWizard connect step", () => {
+  function renderWizard() {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -120,7 +123,25 @@ describe("OnboardingWizard connect step typing", () => {
         </QueryClientProvider>
       </MemoryRouter>,
     );
+  }
 
+  it("can defer connection without losing the draft or reopening on the dashboard", async () => {
+    renderWizard();
+    await waitFor(
+      () => [...document.querySelectorAll("button")].find(item => item.textContent?.includes("Third-party API Key") && !item.disabled),
+      "the third-party gateway entry",
+    );
+    await waitFor(() => JSON.parse(onboardingDraftStorage.read()!).setupAgentId === SETUP_AGENT.id, "saved setup draft");
+    (await waitFor(() => button("Skip for now"), "skip")).click();
+    await waitFor(() => container?.querySelector('[data-path="/INI/dashboard"]'), "the company dashboard");
+    expect(hasClaimedOnboardingOffer(COMPANY.id)).toBe(true);
+    expect(JSON.parse(onboardingDraftStorage.read()!)).toMatchObject({
+      createdCompanyId: COMPANY.id, step: 4, setupAgentId: SETUP_AGENT.id, createdAgentId: null,
+    });
+  });
+
+  it("accepts a long API key typed one character at a time without exceeding React's update depth", async () => {
+    renderWizard();
     (await waitFor(() => button("Use API key instead"), "the API key link")).click();
     (await waitFor(() => button("ClaudeAPI key"), "the Claude API key tile")).click();
     const field = await waitFor(

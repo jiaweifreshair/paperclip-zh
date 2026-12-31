@@ -89,6 +89,7 @@ const ProjectDetail = lazy(() => import("./pages/ProjectDetail").then((module) =
 const ProjectWorkspaceDetail = lazy(() => import("./pages/ProjectWorkspaceDetail").then((module) => ({ default: module.ProjectWorkspaceDetail })));
 const Workspaces = lazy(() => import("./pages/Workspaces").then((module) => ({ default: module.Workspaces })));
 const Search = lazy(() => import("./pages/Search").then((module) => ({ default: module.Search })));
+const PersonalAssistant = lazy(() => import("./pages/PersonalAssistant"));
 const BusinessFlows = lazy(() => import("./pages/BusinessFlows").then((module) => ({ default: module.BusinessFlows })));
 const Routines = lazy(() => import("./pages/Routines").then((module) => ({ default: module.Routines })));
 const StatusCards = lazy(() => import("./pages/StatusCards").then((module) => ({ default: module.StatusCards })));
@@ -351,6 +352,7 @@ function boardRoutes(streamlinedUiEnabled: boolean, combinedInboxTasksEnabled: b
       {import.meta.env.DEV ? (
         <Route path="tests/perf/long-thread" element={<IssueChatLongThreadPerf />} />
       ) : null}
+      {import.meta.env.MODE === "organization" && <Route path="assistant" element={<PersonalAssistant />} />}
       <Route path="business-flows" element={<BusinessFlows />} />
       <Route path="routines" element={streamlinedUiEnabled ? <Routines /> : <ProductionSurface><ProductionRoutines /></ProductionSurface>} />
       <Route
@@ -835,6 +837,7 @@ export function App() {
           <Route path="tasks" element={<UnprefixedBoardRedirect />} />
           <Route path="issues/:issueId" element={<UnprefixedBoardRedirect />} />
           <Route path="approvals/:approvalId" element={<UnprefixedBoardRedirect />} />
+          {import.meta.env.MODE === "organization" && <Route path="assistant" element={<UnprefixedBoardRedirect />} />}
           <Route path="business-flows" element={<UnprefixedBoardRedirect />} />
           <Route path="routines" element={<UnprefixedBoardRedirect />} />
           <Route path="routines/:routineId" element={<UnprefixedBoardRedirect />} />

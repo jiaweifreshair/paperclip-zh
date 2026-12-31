@@ -1,0 +1,226 @@
+[
+  {
+    "source": "aidlc-deploy",
+    "scope": "workspace",
+    "skill": "mc-aidlc-deploy",
+    "contentSha256": "4c9db81d8d4fad87d552c8a6905e2b30039fb951bc721b9862f23e820dbeef46",
+    "filesVerified": 1,
+    "assignment": "on-request"
+  },
+  {
+    "source": "clean-code-guard",
+    "scope": "workspace",
+    "skill": "mc-clean-code-guard",
+    "contentSha256": "8c299e79ca88e73e240c01d5fd700613c4a732511931e14a5ea85dc64c9a530f",
+    "filesVerified": 8,
+    "assignment": "team"
+  },
+  {
+    "source": "codebase-design",
+    "scope": "workspace",
+    "skill": "mc-codebase-design",
+    "contentSha256": "2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2",
+    "filesVerified": 3,
+    "assignment": "team"
+  },
+  {
+    "source": "commit-message-guard",
+    "scope": "workspace",
+    "skill": "mc-commit-message-guard",
+    "contentSha256": "201c57d3140691fc3b864f5de3aab3b38fb7110889f071e15763bc106ff2a086",
+    "filesVerified": 2,
+    "assignment": "on-request"
+  },
+  {
+    "source": "debug-issue",
+    "scope": "workspace",
+    "skill": "mc-debug-issue",
+    "contentSha256": "37ecbb6d4dc3bab02a4f5e9827b828321f36c651c4f5c667e66277acf926a660",
+    "filesVerified": 0,
+    "assignment": "team"
+  },
+  {
+    "source": "diagnosing-bugs",
+    "scope": "workspace",
+    "skill": "mc-diagnosing-bugs",
+    "contentSha256": "849198df88cdb65fd0d97236604c1fca7ff2f22d2f705f9724a800d0266b118d",
+    "filesVerified": 2,
+    "assignment": "team"
+  },
+  {
+    "source": "executing-plans",
+    "scope": "workspace",
+    "skill": "mc-executing-plans",
+    "contentSha256": "f23cc2f54dd59a19cbad654d41ddc2476b311ad9645eb0e386623e8dd6082603",
+    "filesVerified": 1,
+    "assignment": "team"
+  },
+  {
+    "source": "explore-codebase",
+    "scope": "workspace",
+    "skill": "mc-explore-codebase",
+    "contentSha256": "f24cf745268e4e30484cb3c434ab262013ad3edf45c2b3f182c360bc4c4ba355",
+    "filesVerified": 0,
+    "assignment": "team"
+  },
+  {
+    "source": "firebase-auth-basics",
+    "scope": "workspace",
+    "skill": "mc-firebase-auth-basics",
+    "contentSha256": "fa67241e37840a67a85c44f8d031fe22a8574033f9b1ad78359ecf8eb3ab3d32",
+    "filesVerified": 5,
+    "assignment": "on-request"
+  },
+  {
+    "source": "firebase-basics",
+    "scope": "workspace",
+    "skill": "mc-firebase-basics",
+    "contentSha256": "a80bfcc76a21d11ae332a534148dc53cb3274c18cc81f292f15d0ba985c9ed88",
+    "filesVerified": 19,
+    "assignment": "on-request"
+  },
+  {
+    "source": "firebase-firestore",
+    "scope": "workspace",
+    "skill": "mc-firebase-firestore",
+    "contentSha256": "ffe5b5357f9b12a8b2edae36667cbfb71b751e6688859b9a05a8a8440536b5d3",
+    "filesVerified": 14,
+    "assignment": "on-request"
+  },
+  {
+    "source": "firestore-rules-creation",
+    "scope": "workspace",
+    "skill": "mc-firestore-rules-creation",
+    "contentSha256": "4277c9b390ef3f94db398db9d6f19e67726bdeb7e99e2e9583faaa21224e1576",
+    "filesVerified": 0,
+    "assignment": "on-request"
+  },
+  {
+    "source": "gemini-api-dev",
+    "scope": "workspace",
+    "skill": "mc-gemini-api-dev",
+    "contentSha256": "3ad6a3d895c4c9f657567816c798711dc7d9445ac60f58d4e9cba1fdd605c71e",
+    "filesVerified": 1,
+    "assignment": "on-request"
+  },
+  {
+    "source": "gemini-live-api-dev",
+    "scope": "workspace",
+    "skill": "mc-gemini-live-api-dev",
+    "contentSha256": "b7fce3aa79461be830374c3f7a354db4a2e790af022218534421a061556441c8",
+    "filesVerified": 1,
+    "assignment": "on-request"
+  },
+  {
+    "source": "gstack",
+    "scope": "workspace",
+    "skill": "mc-gstack",
+    "contentSha256": "1f3561d53f3ba3f215155308a7985f823f308f92e5b462a521f88668a7167ee0",
+    "filesVerified": 1,
+    "assignment": "team"
+  },
+  {
+    "source": "multica-platform",
+    "scope": "builtin",
+    "skill": "mc-project-handoff",
+    "contentSha256": "5447c08bbaea32248beab6592da85595184f6019c5554b7bd8d6b565f67c70a4",
+    "filesVerified": 15,
+    "assignment": "team"
+  },
+  {
+    "source": "playwright",
+    "scope": "workspace",
+    "skill": "mc-playwright",
+    "contentSha256": "eefcfb0a2f95b1b93c5c762391e1e0413ea51dabcae6f84e347c7916021d633a",
+    "filesVerified": 7,
+    "assignment": "team"
+  },
+  {
+    "source": "qa",
+    "scope": "workspace",
+    "skill": "mc-qa",
+    "contentSha256": "8911301aa9711210a1935a2d92f1fd9c00560fa1108a4f83fb29ff9c2faee633",
+    "filesVerified": 0,
+    "assignment": "team"
+  },
+  {
+    "source": "receiving-code-review",
+    "scope": "workspace",
+    "skill": "mc-receiving-code-review",
+    "contentSha256": "4cb08fad1896444a9056754ec4bce7e1e212d0a5a5e948316e0522ac21c09887",
+    "filesVerified": 1,
+    "assignment": "team"
+  },
+  {
+    "source": "requesting-code-review",
+    "scope": "workspace",
+    "skill": "mc-requesting-code-review",
+    "contentSha256": "0db64f2caeaf69a95b1d1bdb3126396000a8ab6ff531e02c718176573c74f735",
+    "filesVerified": 2,
+    "assignment": "team"
+  },
+  {
+    "source": "review",
+    "scope": "workspace",
+    "skill": "mc-review",
+    "contentSha256": "a083c45929f72a3e37660cdf26df38c3062c2d750714478e59d131238ee26e1b",
+    "filesVerified": 2,
+    "assignment": "team"
+  },
+  {
+    "source": "skill-usage-router",
+    "scope": "workspace",
+    "skill": "mc-skill-usage-router",
+    "contentSha256": "e51c17e774ae59e7aefdfdbe29ef8b225f341a2bf0a98d1f558c224efa14f2a6",
+    "filesVerified": 0,
+    "assignment": "team"
+  },
+  {
+    "source": "systematic-debugging",
+    "scope": "workspace",
+    "skill": "mc-systematic-debugging",
+    "contentSha256": "8050fdf96c6b74c2c6f55578892c3a2b2d6fdc3cc43ca552b0d51674d85100da",
+    "filesVerified": 11,
+    "assignment": "team"
+  },
+  {
+    "source": "tencent-cloud-release",
+    "scope": "workspace",
+    "skill": "mc-tencent-cloud-release",
+    "contentSha256": "79e0c88e1ab1db6a6b809b010435ad42db58735061ebda5e76abed3c035073dc",
+    "filesVerified": 2,
+    "assignment": "on-request"
+  },
+  {
+    "source": "test-driven-development",
+    "scope": "workspace",
+    "skill": "mc-test-driven-development",
+    "contentSha256": "a59943fa5d534a66f6c01cc55d0ff767bbf65bd922dcd3a2e855ab711ad1f6a9",
+    "filesVerified": 2,
+    "assignment": "team"
+  },
+  {
+    "source": "test-guard",
+    "scope": "workspace",
+    "skill": "mc-test-guard",
+    "contentSha256": "d104272094e9742ab1059fa42e90b34178c502fe2e349a82a81463844d6e6703",
+    "filesVerified": 5,
+    "assignment": "team"
+  },
+  {
+    "source": "using-git-worktrees",
+    "scope": "workspace",
+    "skill": "mc-using-git-worktrees",
+    "contentSha256": "8229ecf52aaf85ff0245d63c724d3c0732a513db61b9c4d28b785113d45aa94c",
+    "filesVerified": 1,
+    "assignment": "team"
+  },
+  {
+    "source": "verification-before-completion",
+    "scope": "workspace",
+    "skill": "mc-verification-before-completion",
+    "contentSha256": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3",
+    "filesVerified": 0,
+    "assignment": "team"
+  }
+]

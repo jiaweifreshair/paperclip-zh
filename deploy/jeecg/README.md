@@ -2,6 +2,20 @@
 
 Paperclip、Ontology Studio 和 Nuphos 各自提供登录表单。用户输入同一个组织账号、密码和四位图形验证码，由应用后台调用 JeecgBoot 校验。人员、部门和角色在 JeecgBoot 的「人员与组织」管理。正式部署和验收步骤见[三项目接入与验收](SHARED-LOGIN.md)。下文的演示账号和准备脚本只适用于隔离测试。
 
+## 项目三岗使用 97API
+
+研发 MCP v2.3.0 将开发、测试和运维预检放在独立执行机上。协同服务只负责阻止这些岗位误用普通协同模型。两个服务要分别配置。
+
+1. 在受信执行机按 [97API 工程执行说明](../../skills/paperclip-zh-configure/references/engineering.md) 配置 `PAPERCLIP_ENGINEERING_PROVIDER=97api`、项目、模型、密钥和用量限制。管理接口要求本人在原生管理端获得授权。JeecgBoot 的浏览器会话不能代替该授权，不要放开公网管理接口。
+2. 先在测试环境部署含三岗保护的协同服务。经审批后，在协同服务环境设置 `ZM_ENGINEERING_PROVIDER=97api` 和 `ZM_ENGINEERING_PROJECT_IDS`。名单填写带连字符的小写项目 UUID，多个项目以英文逗号隔开，不含空格。重载配置后分别检查目标项目和一个未选项目。
+3. 在目标项目核对岗位键。`rd_dev_`、`rd_qa_`、`rd_ops_` 后接去掉连字符的小写项目 UUID，分别对应 D02 开发、D03 测试、D04 运维预检。包含这些岗位的协同运行会在调用模型或执行统计前停止，并提示负责人到相应步骤使用独立 97API 执行端。未选项目、产品经理、产品运营和通用岗位沿用原配置。
+4. 保护开关不会转发请求、启动后台作业或改变普通聊天。各步骤由负责人通过 MCP 分别发起，D04 只做预检，发布须另行审批。不要为同一岗位另配绕过流程的模型或定时作业。
+5. 暂停执行时将执行机的 `PAPERCLIP_ENGINEERING_ENABLED` 设为 `0`（旧版配置使用 `PAPERCLIP_CODEX_ENABLED`），保留协同服务的保护。要恢复原路线，先核对旧名单，再移除目标项目并重载。移除最后一个项目时同时取消 `ZM_ENGINEERING_PROJECT_IDS` 和 `ZM_ENGINEERING_PROVIDER`。名单留空或格式错误会阻止依赖该名单的三岗执行。名单命中但提供方缺失或写错时，该项目三岗也会暂停。
+
+### 旧版 Codex 项目
+
+原有项目仍可按 [Codex 编码说明](../../skills/paperclip-zh-configure/references/codex.md) 在执行机确认登录并预览 D02、D03、D04。协同服务沿用 `ZM_CODEX_PROJECT_IDS`，格式与新名单一致。两份名单同时包含某项目时，优先使用新名单的规则。旧名单的其他项目仍显示 Codex 提示。移除最后一个旧项目时取消旧变量。两套配置均未设置时保持原行为。
+
 ## 登录和任务办理
 
 - 协同管理员直接打开 Paperclip，登录后进入当前公司的「工作总览」，再从「业务流程」配置人员、岗位和神经节。侧栏的「组织管理」通往 JeecgBoot 门户。

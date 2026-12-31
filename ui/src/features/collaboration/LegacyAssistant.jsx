@@ -2,7 +2,7 @@
 // Assistant from Workspace, so builds with the new navigation omit this script.
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Sparkles, X } from "lucide-react";
+import { X } from "lucide-react";
 import { initializeLanguage, uiText as t } from "@/i18n/workbench";
 import { Assistant, assistantAccess } from "./Assistant";
 import css from "./style.css?inline";
@@ -35,12 +35,12 @@ function Launcher({ request, accountKey, onExpired }) {
     <>
       <style>{css.replaceAll(":root", ":host") + widget}</style>
       <button className="assistant-trigger" ref={button} aria-haspopup="dialog" aria-expanded={open}
-        onClick={() => show(true)}><Sparkles />{t("个人 AI 总助")}</button>
+        onClick={() => show(true)}><img src="/favicon.svg?v=xingyao2" width="20" height="20" alt="" draggable={false} />{t("星鳐")}</button>
       {open && (
-        <dialog ref={panel} className="assistant-dialog" aria-label={t("个人 AI 总助")}
+        <dialog ref={panel} className="assistant-dialog" aria-label={t("星鳐")}
           onClose={() => { show(false); button.current?.focus(); }}>
           <div className="row spread">
-            <h2>{t("个人 AI 总助")}</h2>
+            <h2>{t("星鳐")}</h2>
             <button aria-label={t("关闭")} onClick={() => panel.current.close()}><X /></button>
           </div>
           <Assistant {...{ request, accountKey, onExpired }} onUnavailable={onExpired} />

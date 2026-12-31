@@ -85,11 +85,32 @@ test(
       ],
     });
     const id = randomUUID();
-    await invoke(device, {
-      action: "remember",
-      eventId: id,
-      text: "下载中心验收要附截图，私人代号春笋。",
-    });
+    const say = async (ctx, text, fields = {}) => {
+      const { accountKey } = await invoke(ctx, { action: "availability" });
+      return invoke(
+        ctx,
+        {
+          action: "chat",
+          turnId: randomUUID(),
+          previousDigest: null,
+          askModel: false,
+          text,
+          projectId,
+          sourceIds: [],
+          ...fields,
+        },
+        accountKey,
+      );
+    };
+    const remembered = await say(
+      device,
+      "星鳐，记住：下载中心验收要附截图，私人代号春笋。",
+      { turnId: id },
+    );
+    assert.deepEqual(remembered.tools, ["xingyao_remember"]);
+    const recalled = await say(web, "查找记忆：下载中心");
+    assert.deepEqual(recalled.tools, ["xingyao_recall"]);
+    assert.match(recalled.memories[0], /春笋/);
     assert.equal((await invoke(web, { action: "home" })).memories.length, 1);
     const plan = {
       action: "plan",
@@ -117,7 +138,21 @@ test(
     });
     await assert.rejects(invoke(web, submit));
     assert.equal(f.issues.size, 0);
-    submit.digest = (await invoke(web, plan)).digest;
+    const prepared = await say(web, plan.text, { sourceIds: [sourceId] });
+    assert.deepEqual(prepared.tools, ["xingyao_plan"]);
+    assert.equal(prepared.plan.references.length, 2);
+    const revision = await say(web, "再加上深色模式验证", {
+      sourceIds: [sourceId],
+      previousDigest: prepared.plan.digest,
+    });
+    assert.match(revision.plan.acceptance, /对比度/);
+    await assert.rejects(
+      invoke(web, { ...submit, digest: prepared.plan.digest }),
+      { status: 409 },
+    );
+    assert.equal(f.issues.size, 0);
+    assert.equal(f.wakeups.length, 0);
+    submit.digest = revision.plan.digest;
     const started = await invoke(web, submit);
     assert.equal(started.step, "D00");
     assert.deepEqual(await invoke(web, submit), started);

@@ -7,6 +7,12 @@ import {
 } from "./company-routes";
 
 describe("company routes", () => {
+  it("keeps the personal assistant company-scoped and the consent route global", () => {
+    expect(applyCompanyPrefix("/assistant", "acme")).toBe("/ACME/assistant");
+    expect(toCompanyRelativePath("/ACME/assistant")).toBe("/assistant");
+    expect(extractCompanyPrefixFromPath("/assistant")).toBeNull();
+    expect(applyCompanyPrefix("/assistant-connections", "ACME")).toBe("/assistant-connections");
+  });
   it("keeps public Dot consent outside company-prefixed routes", () => {
     const path = `/dot-connect/pcmcp_request_${"a".repeat(43)}`;
     expect(extractCompanyPrefixFromPath(path)).toBeNull();

@@ -80,6 +80,9 @@ export async function fingerprint(root, profile) {
         "package.json",
         "ui/package.json",
         "packages/shared/package.json",
+        "packages/plugins/plugin-zhimai-org/src/flows/rd-skills.mjs",
+        directory + "/pstack/manifest.json",
+        directory + "/pstack/LICENSE",
       ]) {
         if (existsSync(join(base, file))) inputs.add(file);
       }
@@ -90,7 +93,8 @@ export async function fingerprint(root, profile) {
           inputs.add(directory + "/" + name);
       }
       for (const name of await readdir(join(base, "skills"))) {
-        if (/^(mc|rd)-[a-z0-9-]+$/.test(name))
+        if (/^[a-z0-9][a-z0-9-]*$/.test(name) &&
+            existsSync(join(base, "skills", name, "SKILL.md")))
           inputs.add("skills/" + name + "/SKILL.md");
       }
     }

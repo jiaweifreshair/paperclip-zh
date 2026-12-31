@@ -2,7 +2,7 @@ import { check } from "../services/collaboration/errors.mjs";
 
 // A saved task contains only the user's request and the reviewed template.
 // Never copy reference excerpts, document metadata or any session identifiers.
-export const defaultProfile = { name: "我的 AI 总助", style: "standard" };
+export const defaultProfile = { name: "星鳐", style: "standard" };
 
 export function saveTask(state, id, plan, log, timestamp) {
   const tasks = (state.tasks ??= []);

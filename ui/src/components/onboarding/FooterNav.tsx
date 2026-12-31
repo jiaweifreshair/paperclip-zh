@@ -2,6 +2,7 @@ import { motion } from "motion/react";
 import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
 
 import { Button } from "../ui/button";
+import { uiText } from "../../i18n/workbench";
 import { CTA_LABEL_IN, CTA_WIDTH } from "./onboarding-motion";
 
 /** What sits after the primary label. */
@@ -24,6 +25,7 @@ export type FooterPrimaryIcon = "arrow" | "spinner" | "none";
 export function FooterNav({
   compact = false,
   onBack,
+  onSkip,
   primaryLabel,
   primaryDisabled,
   loading,
@@ -33,6 +35,7 @@ export function FooterNav({
 }: {
   compact?: boolean;
   onBack?: () => void;
+  onSkip?: () => void;
   primaryLabel: string;
   primaryDisabled?: boolean;
   loading?: boolean;
@@ -51,7 +54,7 @@ export function FooterNav({
   const icon: FooterPrimaryIcon = primaryIcon ?? (loading ? "spinner" : "arrow");
 
   return (
-    <div className={`flex items-center justify-between motion-safe:transition-[padding-top] motion-safe:duration-200 ${compact ? "pt-4.5" : "pt-9"}`}>
+    <div className={`flex flex-wrap items-center justify-between gap-y-2 motion-safe:transition-[padding-top] motion-safe:duration-200 ${compact ? "pt-4.5" : "pt-9"}`}>
       {onBack ? (
         // Same size as the primary, not a tier down. Back is ghost until you
         // point at it, and a shorter pill made the hover surface read as a
@@ -70,8 +73,13 @@ export function FooterNav({
           <ArrowLeft className="mr-1 size-3.5" />
           Back
         </Button>
-      ) : (
+      ) : onSkip ? null : (
         <span />
+      )}
+      {onSkip && (
+        <Button type="button" variant="ghost" className="rounded-full px-3 text-muted-foreground" onClick={onSkip} disabled={loading}>
+          {uiText("Skip for now")}
+        </Button>
       )}
       {/*
         `layout` on the button and `popLayout` on its contents are what make the

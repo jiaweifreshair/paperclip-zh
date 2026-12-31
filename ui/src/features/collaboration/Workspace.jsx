@@ -4,11 +4,15 @@ import { Center, tabs, historyTab, pendingCount } from "./agency/Center";
 import { AgencyEdit } from "./agency/Edit";
 import { useState, useEffect, useRef } from "react";
 
-import { RefreshCw, X, CheckCircle2, Sparkles } from "lucide-react";
+import { RefreshCw, X, CheckCircle2 } from "lucide-react";
 import { Assistant, assistantAccess } from "./Assistant";
 import { People } from "./People";
 import { adminNav, Resources } from "./Resources";
 import { Tasks, NewTask, pending } from "./Tasks";
+
+function XingyaoIcon() {
+  return <img src="/favicon.svg?v=xingyao2" width="18" height="18" alt="" draggable={false} />;
+}
 
 function taskSite() {
   return import.meta.env.MODE === "organization" && location.pathname === "/nuphos.html";
@@ -93,7 +97,7 @@ export function Workspace({
       go("assistant");
     }
   }, [assistantRequested, assistantAvailable, access?.checking]);
-  const menu = assistantAvailable ? [...sections, ["assistant", "星鳐", Sparkles]] : sections;
+  const menu = assistantAvailable ? [...sections, ["assistant", "星鳐", XingyaoIcon]] : sections;
   const hideAssistant = () => {
     checkId.current++;
     setAssistantChecked(true);

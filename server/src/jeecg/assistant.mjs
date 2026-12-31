@@ -6,8 +6,10 @@ import {
 import { check, UserError } from "../services/collaboration/errors.mjs";
 import { fingerprint, principal } from "./assistant-memory.mjs";
 import { readDocuments } from "./assistant-docs.mjs";
-import { createAssistantFlow } from "./assistant-flow.mjs";
+import { createAssistantFlow, previewRdSkills } from "./assistant-flow.mjs";
 
+import { converse } from "./assistant-conversation.mjs";
+import { callAssistantTool } from "./assistant-mcp.mjs";
 import { decompose } from "./assistant-planning.mjs";
 import { defaultProfile, saveTask, editTask } from "./assistant-personal.mjs";
 
@@ -25,6 +27,16 @@ const safe = (s, minLength, maxLength) =>
 const shapes = {
   home: [],
   availability: [],
+  listTasks: [],
+  recall: ["text"],
+  chat: [
+    "text",
+    "projectId",
+    "sourceIds",
+    "turnId",
+    "previousDigest",
+    "askModel",
+  ],
   profile: ["name", "style"],
   saveTask: ["digest"],
   setTask: ["id", "revision", "status"],
@@ -48,6 +60,25 @@ function validate(input) {
     "请检查助理操作参数。",
     422,
   );
+  if (input.action === "chat") {
+    check(
+      uuid(input.turnId) &&
+        typeof input.askModel === "boolean" &&
+        (input.previousDigest === null ||
+          (typeof input.previousDigest === "string" &&
+            /^[0-9a-f]{64}$/.test(input.previousDigest))) &&
+        uuid(input.projectId) &&
+        Array.isArray(input.sourceIds) &&
+        input.sourceIds.length <= 8 &&
+        input.sourceIds.every(uuid) &&
+        new Set(input.sourceIds).size === input.sourceIds.length &&
+        safe(input.text, 1, input.askModel ? 800 : 180),
+      "请检查问题长度和所选资料，并移除敏感信息。",
+      422,
+    );
+  }
+  if (input.action === "recall")
+    check(safe(input.text, 1, 180), "请检查查询内容。", 422);
   if (input.action === "profile")
     check(
       safe(input.name, 1, 20) && ["standard", "concise"].includes(input.style),
@@ -109,6 +140,7 @@ export function createAssistant({
   index,
   projects,
   flow = createAssistantFlow,
+  answer = null,
   now = Date.now,
 }) {
   const sessions = new Map();
@@ -151,6 +183,9 @@ export function createAssistant({
       scenario: input.scenario ?? "auto",
       style: state.profile?.style ?? defaultProfile.style,
     });
+    if (plan.scenario === "development") {
+      plan.skillPreview = previewRdSkills(project.id, plan.objective);
+    }
     const refs = [
       ...hits.map((m) => ({
         kind: "memory",
@@ -182,11 +217,11 @@ export function createAssistant({
     return { scope, version, plan, refs, canDispatch };
   }
 
-  return async function handle(ctx, input, accountKey) {
+  return async function handle(ctx, input, accountKey, internal = null) {
     const probe = ["home", "availability"].includes(input?.action);
     if (!allowed(ctx.memberId) || !companyId || ctx.companyId !== companyId) {
       if (probe) return { enabled: false };
-      throw new UserError(403, "当前账号未开通智脉助理。");
+      throw new UserError(403, "当前账号暂时无法使用星鳐。");
     }
     validate(input);
     const owner = principal(ctx);
@@ -201,6 +236,35 @@ export function createAssistant({
       );
     if (input.action === "availability")
       return { enabled: true, accountKey: sessionKey };
+    // The UI never chooses a tool, an actor or a destination. The in-process
+    // MCP client is bound to this exact account and reruns business validation.
+    if (input.action === "chat") {
+      check(
+        accountKey === sessionKey,
+        "登录账号或会话已变化，请刷新后再试。",
+        401,
+      );
+      return converse({
+        input,
+        answer,
+        now,
+        pending: sessions.get(sessionKey),
+        execute: (body, privateSave) =>
+          handle(ctx, body, accountKey, {
+            privateTurn: privateSave ? input.turnId : null,
+          }),
+      });
+    }
+    if (
+      !internal &&
+      ["saveTask", "setTask", "dispatch"].includes(input.action)
+    ) {
+      const { action, ...args } = input;
+      const { result } = await callAssistantTool(action, args, (body) =>
+        handle(ctx, body, accountKey, {}),
+      );
+      return result;
+    }
     const list = input.action === "home" ? await projects(ctx) : undefined;
     return store(owner, async (state, journal) => {
       const log = (kind, info = {}) => {
@@ -213,10 +277,30 @@ export function createAssistant({
         state.events.length = Math.min(state.events.length, 100);
       };
       switch (input.action) {
+        case "listTasks":
+          return {
+            tasks: (state.tasks ?? []).map(
+              ({ id, revision, title, status }) => ({
+                id,
+                revision,
+                title,
+                status,
+              }),
+            ),
+          };
+        case "recall": {
+          const hits =
+            input.text === "我的记忆"
+              ? state.memories
+              : await index.search(owner, state.memories, input.text);
+          return { memories: hits.map(({ text }) => text) };
+        }
         case "home": {
           return {
             enabled: true,
             accountKey: sessionKey,
+            conversation: true,
+            canAskModel: !!answer,
             memberName: ctx.memberName ?? "",
             profile: state.profile ?? defaultProfile,
             tasks: state.tasks ?? [],
@@ -299,7 +383,20 @@ export function createAssistant({
             state,
             input,
           );
-          const requestId = randomUUID(),
+          // A repeated private "add todo" message may arrive after a lost reply.
+          // Bind retries to the actor and turn, separate from dispatch IDs.
+          const hash = internal?.privateTurn
+            ? fingerprint([owner, "private-task", internal.privateTurn])
+            : null;
+          const requestId = hash
+              ? [
+                  hash.slice(0, 8),
+                  hash.slice(8, 12),
+                  "4" + hash.slice(13, 16),
+                  "a" + hash.slice(17, 20),
+                  hash.slice(20, 32),
+                ].join("-")
+              : randomUUID(),
             digest = fingerprint([requestId, sessionKey, version]);
           check(
             sessions.has(sessionKey) || sessions.size < 1024,
@@ -319,7 +416,7 @@ export function createAssistant({
             digest,
             requestId,
             version,
-            canDispatch,
+            canDispatch: canDispatch && !internal?.privateTurn,
             input: structuredClone(input),
             expires: now() + ttl,
           });
@@ -343,7 +440,18 @@ export function createAssistant({
           const saving = input.action === "saveTask";
           if (saving) {
             const task = state.tasks?.find((t) => t.id === pending.requestId);
-            if (task) return { task };
+            if (task) {
+              check(task.objective === pending.input.text, stale, 409);
+              return { task };
+            }
+            check(
+              !state.events.some(
+                (e) =>
+                  e.kind === "removeTask" && e.taskId === pending.requestId,
+              ),
+              stale,
+              409,
+            );
           } else {
             check(
               pending.canDispatch && ctx.dispatch && ctx.userId,

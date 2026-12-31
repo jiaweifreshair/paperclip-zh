@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PluginContext, PluginDatabaseWrite } from "@paperclipai/plugin-sdk";
 import { CalculatorRegistry, parseStructuredText } from "./calculators.js";
+import { selectRdSkills, type RdSkill } from "./rd-skills.mjs";
 import type { BusinessEntityStore, EntityAuthContext, EntityRefs } from "../entities/store.js";
 import type { DecisionMemoryStore } from "../memory/decisions.js";
 import type { CompanyEventStream } from "../events/stream.js";
@@ -156,6 +157,7 @@ export type SanitizedCaseView = {
   latestHandoff: HandoffEnvelope | null;
   draftContext: {
     allowedMaterials: Record<string, string>;
+    selectedSkills?: RdSkill[];
     priorSummaries: Array<{ stepCode: string; kind: string; summary: string }>;
     incomingHandoff: HandoffEnvelope | null;
   } | null;
@@ -462,6 +464,21 @@ export function buildSanitizedDraftContext(
   const incomingHandoff = (last?.structuredOutput.handoff as HandoffEnvelope | undefined) ?? null;
 
   return { allowedMaterials, priorSummaries, incomingHandoff };
+}
+
+function selectDraftSkills(
+  row: Pick<FlowCaseRecord, "scene" | "state">,
+  step: FlowStepSpec,
+  safeCtx: ReturnType<typeof buildSanitizedDraftContext>,
+) {
+  if (row.state !== "draft_pending" || step.mode !== "draft") return [];
+  return selectRdSkills({
+    scene: row.scene,
+    step: step.code,
+    role: step.role,
+    skill: step.skill,
+    text: safeCtx.allowedMaterials["需求"],
+  });
 }
 
 function findRewindIndex(spec: FlowDefinitionSpec, currentIndex: number): number {
@@ -1136,7 +1153,18 @@ export class FlowEngine {
         }
       }
     }
-    return { ...this.caseView(safeRow, spec, steps, { stripDraftMaterials }), ganglion, revisionNote };
+    const view = this.caseView(safeRow, spec, steps, { stripDraftMaterials });
+    // Resolve only after the current read's access checks, never in a replay snapshot.
+    const step = spec.steps[row.nextIndex];
+    if (
+      !stripDraftMaterials && step && view.draftContext &&
+      (!caller || (caller.roleKeys?.includes(step.role) &&
+        (caller.issueId == null || caller.issueId === row.linkedIssueId)))
+    ) {
+      const selected = selectDraftSkills(row, step, view.draftContext);
+      if (selected.length) view.draftContext.selectedSkills = selected;
+    }
+    return { ...view, ganglion, revisionNote };
   }
 
   private caseView(
@@ -1148,7 +1176,7 @@ export class FlowEngine {
     const currentStep =
       row.state === "done" || row.state === "stopped" ? null : spec.steps[row.nextIndex] ?? null;
 
-    const draftContext =
+    const draftContext: SanitizedCaseView["draftContext"] =
       currentStep && currentStep.mode === "draft"
         ? buildSanitizedDraftContext(currentStep, opts.stripDraftMaterials ? {} : row.materials, steps)
         : null;
@@ -2157,6 +2185,9 @@ export class FlowEngine {
         const comment = [
           `[自动派发] 案例 \`${row.id}\`（rev=${row.rev}）已进入起草节点 **${step.code} ${step.name}**（责任岗位：${step.roleName} / \`${step.role}\`）。`,
           ...(step.skill ? [`指定技能：\`${step.skill}\``] : []),
+          ...(selectDraftSkills(row, step, safeCtx).length
+            ? ["仅按本轮 `zhimai_flow_read` 返回的 `draftContext.selectedSkills` 使用辅助方法，不沿用历史选择。"]
+            : []),
           ...(step.output ? [`预期交付物：${step.output.slice(0, 240)}`] : []),
           ...(step.check ? [`验收标准：${step.check.slice(0, 240)}`] : []),
           ...(step.fail ? [`失败/退回条件：${step.fail.slice(0, 240)}`] : []),

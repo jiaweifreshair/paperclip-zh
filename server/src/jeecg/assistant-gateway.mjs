@@ -1,3 +1,4 @@
+import { createAssistantAnswer } from "./assistant-answer.mjs";
 import { assistantAccess } from "./assistant-access.mjs";
 import { request } from "node:http";
 import { createAssistant, draft } from "./assistant.mjs";
@@ -180,6 +181,7 @@ export function setupAssistant({ env, sql, issuer, tenant, origin, port }) {
   );
   const index = createMemoryIndex(env.ZM_ASSISTANT_PYTHON, {embeddingDir: env.ZM_ASSISTANT_EMBEDDING_DIR || undefined});
   const invoke = createAssistant({
+    answer: createAssistantAnswer(env),
     allowed: policy.allowed,
     requireAccountKey: policy.mode !== "pilot",
     companyId,
@@ -236,7 +238,7 @@ export function setupAssistant({ env, sql, issuer, tenant, origin, port }) {
           : undefined,
       };
       const nested =
-        board && ["plan", "saveTask", "dispatch"].includes(body.action);
+        board && ["plan", "saveTask", "dispatch", "chat"].includes(body.action);
       if (nested) {
         check(compiling < 4, "当前请求较多，请稍后再试。", 503);
         compiling++;

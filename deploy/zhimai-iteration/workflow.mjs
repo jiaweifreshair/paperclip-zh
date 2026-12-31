@@ -4,7 +4,16 @@ import { validatePack } from "../validate-org-flow-pack.mjs";
 
 const read = (name) =>
   JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
-export const team = read("team.json");
+const rawTeam = read("team.json");
+// Keep a single shared catalog on disk and resolve it for *every* consumer,
+// including scans, portable packages and the live flow compiler.
+export const team = {
+  ...rawTeam,
+  roleBindings: rawTeam.roleBindings.map((binding) => ({
+    ...binding,
+    skills: [...binding.skills, ...rawTeam.sharedSkills],
+  })),
+};
 const assignment = read("routine.json");
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
