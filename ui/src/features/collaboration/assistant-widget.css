@@ -1,0 +1,37 @@
+:host {
+  --tint: var(--secondary, var(--paper));
+  --widget-gap: calc(var(--spacing) * 3);
+  background: transparent;
+}
+.assistant-trigger {
+  position: fixed;
+  z-index: 30;
+  inset-inline-end: var(--widget-gap);
+  bottom: max(var(--widget-gap), env(safe-area-inset-bottom));
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+}
+.assistant-trigger:hover,
+.assistant-dialog button[aria-label]:hover {
+  color: var(--ink);
+  background: var(--tint);
+}
+.assistant-dialog {
+  width: min(var(--container-3xl), 94vw);
+  max-height: 90dvh;
+  color: var(--ink);
+  background: var(--paper);
+  border: none;
+  padding: var(--widget-gap);
+  border-radius: var(--radius-xl);
+  overscroll-behavior: contain;
+}
+.assistant-dialog::backdrop {
+  background: color-mix(in srgb, var(--foreground) 22%, transparent);
+}
+.assistant-dialog .panel {
+  box-shadow: none;
+  border: none;
+  padding: var(--widget-gap) 0;
+}

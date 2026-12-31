@@ -4,7 +4,8 @@ import { Center, tabs, historyTab, pendingCount } from "./agency/Center";
 import { AgencyEdit } from "./agency/Edit";
 import { useState, useEffect, useRef } from "react";
 
-import { RefreshCw, X, CheckCircle2 } from "lucide-react";
+import { RefreshCw, X, CheckCircle2, Sparkles } from "lucide-react";
+import { Assistant, assistantAccess } from "./Assistant";
 import { People } from "./People";
 import { adminNav, Resources } from "./Resources";
 import { Tasks, NewTask, pending } from "./Tasks";
@@ -20,7 +21,13 @@ async function request(op, data = {}, view = "client", rehearsal = false) {
     credentials: rehearsal ? "include" : "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ view, ...data }),
+    ...(["assistant", "organization-profile"].includes(op) &&
+      { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30000) }),
   });
+  if (op === "assistant" && ["home", "availability"].includes(data.action) && res.status === 404)
+    return { enabled: false };
+  if (op === "assistant" && (res.status === 401 || res.status === 403))
+    throw Object.assign(new Error(), { status: res.status });
   const j = await res.json();
   if (!res.ok)
     throw Object.assign(new Error(j.error || "请重新加载"), {
@@ -64,13 +71,65 @@ export function Workspace({
   const [busy, setBusy] = useState(false),
     [selected, choose] = useState(taskId || null);
   const [merchantFilter, setMerchantFilter] = useState("");
-  const menu = s?.agency
+  const sections = s?.agency
     ? [
         ...tabs,
         ...navs.filter(([key]) => ["people", "groups", "units"].includes(key)),
         historyTab,
       ]
     : admin && s?.merchants ? [...navs, ...operationsNav] : navs;
+  const assistantScope = import.meta.env.MODE === "organization" && s?.me?.id &&
+    (admin || employee) && !rehearsal && !s.rehearsal && !s.practice
+    ? JSON.stringify([companyId, s.me.id, admin, taskSite()]) : null;
+  const [access, allow] = useState(null);
+  const checkId = useRef(0);
+  const assistantAvailable = assistantScope && access?.scope === assistantScope;
+  const menu = assistantAvailable ? [...sections, ["assistant", "个人 AI 总助", Sparkles]] : sections;
+  const hideAssistant = () => {
+    checkId.current++;
+    allow(null);
+    go((key) => key === "assistant" ? sections[0][0] : key);
+  };
+  useEffect(() => {
+    if (!assistantScope) {
+      hideAssistant();
+      return;
+    }
+    const clear = () => {
+      checkId.current++;
+      allow(null);
+    };
+    const verify = async () => {
+      if (document.visibilityState === "hidden") return clear();
+      const attempt = ++checkId.current;
+      allow((previous) => previous && { ...previous, checking: true });
+      try {
+        const result = await assistantAccess((data) => call("assistant", data));
+        if (attempt !== checkId.current) return;
+        if (!result.enabled) return hideAssistant();
+        // A different tab can change the cookie while this board still shows the old member.
+        const actor = await call("organization-profile");
+        if (attempt !== checkId.current) return;
+        if (actor.companyId !== companyId || actor.person !== s.me.id || actor.admin !== admin)
+          return hideAssistant();
+        allow({ scope: assistantScope, accountKey: result.accountKey });
+      } catch {
+        if (attempt === checkId.current) hideAssistant();
+      }
+    };
+    void verify();
+    window.addEventListener("focus", verify);
+    window.addEventListener("pageshow", verify);
+    window.addEventListener("pagehide", clear);
+    document.addEventListener("visibilitychange", verify);
+    return () => {
+      checkId.current++;
+      window.removeEventListener("focus", verify);
+      window.removeEventListener("pageshow", verify);
+      window.removeEventListener("pagehide", clear);
+      document.removeEventListener("visibilitychange", verify);
+    };
+  }, [assistantScope]);
   const [error, setError] = useState("");
   const generation = useRef(0),
     timer = useRef();
@@ -275,7 +334,7 @@ export function Workspace({
                   <small className="employee-compact-member">{s.organization} · {s.me.name}</small>
                 </div>
               ) : navigation}
-              <button
+              {nav !== "assistant" && <button
                 onClick={() =>
                   perform(async () => {
                     await refresh();
@@ -286,7 +345,7 @@ export function Workspace({
               >
                 <RefreshCw />
                 刷新
-              </button>
+              </button>}
             </header>
             {employee && (s.practice || s.rehearsal) && (
               <p className="employee-practice">
@@ -302,7 +361,18 @@ export function Workspace({
                 </a>
               </div>
             )}
-            {s.agency && tabs.some(([k]) => k === nav) ? (
+            {nav === "assistant" ? (
+              assistantAvailable && <div hidden={access.checking}>
+                <Assistant
+                  key={JSON.stringify([assistantScope, access.accountKey])}
+                  accountKey={access.accountKey}
+                  request={(data) => call("assistant", data)}
+                  onExpired={reset}
+                  onUnavailable={hideAssistant}
+                  onChanged={onChanged}
+                />
+              </div>
+            ) : s.agency && tabs.some(([k]) => k === nav) ? (
               <Center {...{ s, nav, open, act, selected, choose, busy, go, employee }} />
             ) : admin && s.merchants && operationsNav.some(([key]) => key === nav) ? (
               <Operations key={nav} {...{s, nav, act, busy}} initialMerchant={merchantFilter}

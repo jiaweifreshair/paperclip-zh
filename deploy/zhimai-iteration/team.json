@@ -1,0 +1,175 @@
+{
+  "project": "智脉自迭代",
+  "templateVersion": "rd-iteration-v1",
+  "trigger": "manual",
+  "roleBindings": [
+    {
+      "role": "rd_biz",
+      "displayName": "产品运营",
+      "requestedOwner": "项目负责人",
+      "skills": [
+        "rd-biz-feedback",
+        "rd-biz-accept",
+        "mc-skill-usage-router",
+        "mc-verification-before-completion",
+        "mc-project-handoff",
+        "mc-qa",
+        "mc-playwright"
+      ]
+    },
+    {
+      "role": "rd_pm",
+      "displayName": "产品经理",
+      "requestedOwner": "项目负责人",
+      "skills": [
+        "rd-pm-spec",
+        "mc-skill-usage-router",
+        "mc-verification-before-completion",
+        "mc-project-handoff",
+        "mc-explore-codebase",
+        "mc-codebase-design",
+        "mc-requesting-code-review"
+      ]
+    },
+    {
+      "role": "rd_dev",
+      "displayName": "开发工程师",
+      "requestedOwner": "项目负责人",
+      "skills": [
+        "rd-dev-implement",
+        "mc-skill-usage-router",
+        "mc-verification-before-completion",
+        "mc-project-handoff",
+        "mc-explore-codebase",
+        "mc-codebase-design",
+        "mc-using-git-worktrees",
+        "mc-executing-plans",
+        "mc-test-driven-development",
+        "mc-clean-code-guard",
+        "mc-systematic-debugging",
+        "mc-diagnosing-bugs",
+        "mc-debug-issue",
+        "mc-requesting-code-review",
+        "mc-receiving-code-review",
+        "mc-gstack",
+        "mc-qa",
+        "mc-playwright"
+      ]
+    },
+    {
+      "role": "rd_qa",
+      "displayName": "测试工程师",
+      "requestedOwner": "项目负责人",
+      "skills": [
+        "rd-qa-test",
+        "mc-skill-usage-router",
+        "mc-verification-before-completion",
+        "mc-project-handoff",
+        "mc-gstack",
+        "mc-review",
+        "mc-qa",
+        "mc-playwright",
+        "mc-test-guard",
+        "mc-systematic-debugging"
+      ]
+    },
+    {
+      "role": "rd_ops",
+      "displayName": "运维工程师",
+      "requestedOwner": "项目负责人",
+      "skills": [
+        "rd-ops-rehearse",
+        "rd-ops-release",
+        "mc-skill-usage-router",
+        "mc-verification-before-completion",
+        "mc-project-handoff",
+        "mc-review"
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "step": "D00",
+      "role": "rd_biz",
+      "skill": "rd-biz-feedback",
+      "methods": [
+        "customer-research",
+        "product-marketing"
+      ]
+    },
+    {
+      "step": "D01",
+      "role": "rd_pm",
+      "skill": "rd-pm-spec",
+      "methods": [
+        "gstack-spec",
+        "sharpen"
+      ]
+    },
+    {
+      "step": "D02",
+      "role": "rd_dev",
+      "skill": "rd-dev-implement",
+      "methods": [
+        "architect",
+        "tdd",
+        "gstack-review"
+      ]
+    },
+    {
+      "step": "D03",
+      "role": "rd_qa",
+      "skill": "rd-qa-test",
+      "methods": [
+        "gstack-qa-only",
+        "blast-radius",
+        "tdd"
+      ]
+    },
+    {
+      "step": "D04",
+      "role": "rd_ops",
+      "skill": "rd-ops-rehearse",
+      "methods": [
+        "gstack-canary",
+        "gstack-careful",
+        "blast-radius"
+      ]
+    },
+    {
+      "step": "RELEASE",
+      "role": "rd_ops",
+      "skill": "rd-ops-release",
+      "methods": [
+        "gstack-canary",
+        "gstack-careful"
+      ]
+    },
+    {
+      "step": "D05",
+      "role": "rd_biz",
+      "skill": "rd-biz-accept",
+      "methods": [
+        "analytics",
+        "marketing-plan"
+      ]
+    }
+  ],
+  "approvalBefore": [
+    "RELEASE"
+  ],
+  "onTestFailure": "D02",
+  "onProductionFailure": "halt-and-assess-rollback",
+  "onRecheckFailure": "D01",
+  "optionalSkills": [
+    "mc-aidlc-deploy",
+    "mc-commit-message-guard",
+    "mc-firebase-auth-basics",
+    "mc-firebase-basics",
+    "mc-firebase-firestore",
+    "mc-firestore-rules-creation",
+    "mc-gemini-api-dev",
+    "mc-gemini-live-api-dev",
+    "mc-tencent-cloud-release"
+  ]
+}

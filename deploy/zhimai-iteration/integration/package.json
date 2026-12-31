@@ -1,0 +1,10 @@
+{
+  "name": "zhimai-iteration-integration",
+  "private": true,
+  "scripts": {
+    "test": "node --experimental-transform-types --test *.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.4.3"
+  }
+}

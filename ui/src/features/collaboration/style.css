@@ -1130,3 +1130,81 @@ footer {
   .employee-heading h1 { font-size: 17px; }
   .employee-workspace .detail .row { flex-wrap: wrap; }
 }
+
+/* The same shadow-root panel is served to web and paired desktop users. */
+.zhimai-assistant {
+  --tint: var(--secondary, var(--paper));
+  --assistant-gap: calc(var(--spacing) * 3);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--assistant-gap);
+  max-width: var(--container-3xl);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.zhimai-assistant :is(label, ol, input, select) {
+  margin: 0;
+}
+.zhimai-assistant .assistant-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--container-3xs)), 1fr));
+  gap: var(--assistant-gap);
+}
+.zhimai-assistant .assistant-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--assistant-gap);
+  padding-top: var(--assistant-gap);
+  border-top: thin solid var(--line);
+}
+.zhimai-assistant .assistant-task details[open] > * + *,
+.zhimai-assistant label > input:not([type="checkbox"]) {
+  margin-block-start: calc(var(--spacing) * 2);
+}
+.zhimai-assistant button {
+  white-space: normal;
+}
+.zhimai-assistant ol {
+  padding-inline-start: calc(var(--spacing) * 6);
+}
+.zhimai-assistant :is(li, .assistant-item, details label, select) {
+  margin-block-start: calc(var(--spacing) * 2);
+}
+.zhimai-assistant summary {
+  cursor: pointer;
+  font-weight: var(--font-weight-medium);
+}
+.zhimai-assistant input[type="checkbox"] {
+  flex: none;
+  width: auto;
+  accent-color: var(--accent);
+}
+.zhimai-assistant :is(button:hover, button.active) {
+  background: var(--tint);
+  color: var(--ink);
+}
+.zhimai-assistant button.dark {
+  color: var(--primary-foreground);
+  background: var(--accent);
+}
+.zhimai-assistant button.dark:hover {
+  background: var(--deep);
+}
+.zhimai-assistant .assistant-share {
+  display: grid;
+  gap: var(--assistant-gap);
+  background: var(--tint);
+  border-radius: var(--radius-lg);
+  padding: var(--assistant-gap);
+}
+.zhimai-assistant p {
+  white-space: pre-line;
+}
+.zhimai-assistant [role="alert"] {
+  color: var(--destructive);
+}
+@media (pointer: coarse) {
+  .zhimai-assistant :is(input, select, textarea) {
+    font-size: var(--text-base);
+  }
+}

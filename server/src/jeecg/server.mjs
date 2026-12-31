@@ -70,6 +70,9 @@ app.get("/organization/sign-in.js", (_req, res) =>
 const port = Number(env.ZM_PORT || origin.port || 46375);
 if (env.ZM_CHAT_AGENT) await (await import("./model-chat.mjs")).enableModelChat(sql, env);
 const native = await nativeBoard(port, origin);
+const assistant = (await import("./assistant-gateway.mjs")).setupAssistant({
+  env, sql, issuer, tenant, origin, port,
+});
 const boardRoot =
   env.ZM_BOARD_ROOT ||
   fileURLToPath(new URL("../../../ui/dist-organization/", import.meta.url));
@@ -110,6 +113,7 @@ app.post(["/api/:op", "/nuphos-api/:op"], async (req, res, next) => {
       b = req.body || {};
     if (
       ![
+        "assistant",
         "organization-profile",
         "logout",
         "state",
@@ -142,6 +146,8 @@ app.post(["/api/:op", "/nuphos-api/:op"], async (req, res, next) => {
       check(d.admin && session.board, "仅协同管理员可操作");
     if (b.companyId !== undefined)
       check(company === b.companyId, "工作区已切换，请刷新后重试");
+    if (op === "assistant")
+      return res.json(await assistant.handle({ req, session, directory: d, input: b }));
     const result = await collaborate(sql, d, issuer, op, {
       ...b,
       companyId: company,
@@ -353,6 +359,7 @@ setupLiveEventsWebSocketServer(server, native.locals.paperclipDb, {
 for (const sig of ["SIGTERM", "SIGINT"])
   process.once(sig, () => {
     server.close(async () => {
+      assistant.close();
       await sql.end();
       process.exit(0);
     });
