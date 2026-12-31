@@ -71,7 +71,9 @@ link="""
         sub_filter '</body>' '<script defer src="/client-downloads/entry.js"></script></body>';
 """
 s=s[:a.start()]+Path('deploy/client-downloads/download-locations.conf').read_text()+a.group(0)+link+s[a.end():]
-Path('candidate.conf').write_text(s)
+sys.path.insert(0, 'deploy/client-downloads')
+from asset_encoding import enable_asset_encoding
+Path('candidate.conf').write_text(enable_asset_encoding(s))
 PY
 cmp -s "$ng" before.conf
 changed=1
