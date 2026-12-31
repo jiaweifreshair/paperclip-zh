@@ -29,6 +29,11 @@ if args.backend:
     controller.mkdir(exist_ok=True,parents=True)
     copyfile(here/'CollaborationDirectoryController.java', controller/'CollaborationDirectoryController.java')
 if args.frontend:
+    # Both builds use the same mark. Keep the native sign-in flow in minimal builds.
+    icon = here.parent.parent / 'ui/public/android-chrome-192x192.png'
+    for dest in ('public/logo.png', 'public/resource/img/logo.png', 'src/assets/images/logo.png',
+                 'src/assets/loginmini/icon/jeecg_logo.png'):
+        copyfile(icon, args.frontend / dest)
     view=args.frontend/'src/layouts/default/header'
     header=view/'index.vue'
     text=header.read_text()
@@ -79,6 +84,9 @@ if args.minimal and args.frontend:
         login = args.frontend / rel
         text = login.read_text()
         text = re.sub(r"(?m)^(\s*(?:username|password): )'[^']*',", r"\1'',", text)
+        if rel.endswith('/MiniLogin.vue'):
+            text = text.replace('<img :src="logoImg" alt="jeecg" />',
+                                '<img :src="logoImg" width="52" height="52" alt="智脉" />')
         login.write_text(text)
 if args.frontend and not args.minimal:
     import re
@@ -99,8 +107,6 @@ if args.frontend and not args.minimal:
         text=text.rstrip()+'\n'+style+'\n'
     copyfile(here/'OrganizationLogin.css',login.parent/'OrganizationLogin.css')
     login.write_text(text)
-    icon=here.parent.parent.parent/'nuphos/apps/desktop/build/icon.png'
-    if icon.exists(): copyfile(icon,args.frontend/'public/logo.png')
 
     # The short name is a storage namespace (for example zhimai_directory).
     # Display a localized product name without changing that namespace.

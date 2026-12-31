@@ -168,7 +168,10 @@ test("the Paperclip and Nuphos forms post only to the active application", () =>
   const html = read("board-entry.html");
   assert.match(html, /<form method="post">/);
   for (const field of ["username", "password", "captcha"]) assert.ok(html.includes('name="' + field + '"'));
-  assert.doesNotMatch(html, /JeecgBoot|统一登录|href=|<small/i);
+  const icon = '<link rel="icon" type="image/png" href="/favicon-32x32.png">';
+  assert.ok(html.includes(icon));
+  assert.match(html, /<header>\s*<img [^>]*src="\/favicon-32x32\.png"/);
+  assert.doesNotMatch(html.replace(icon, ""), /JeecgBoot|统一登录|href=|<small/i);
   assert.doesNotMatch(read("sign-in.mjs"), /https?:|localStorage|sessionStorage|X-Access-Token/);
 });
 test("collaboration button opens the authorized board without a credential in the URL", async () => {

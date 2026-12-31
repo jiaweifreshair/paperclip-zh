@@ -12,7 +12,7 @@ export function ZhimaiBrand({ sidebar = false }: { sidebar?: boolean }) {
       aria-description={uiText(description)}
       title={uiText(description)}
     >
-      <img src="/favicon.svg?v=starray" className={sidebar ? "size-7.5" : "size-6.5"} alt="" draggable={false} />
+      <img src="/favicon.svg?v=xingyao2" className={sidebar ? "size-7.5" : "size-6.5"} alt="" draggable={false} />
       <span className="inline-flex items-end gap-1.5 leading-none">
         <span className="text-xl leading-none font-bold tracking-tight">智脉</span>
         <span className="text-xs leading-none font-medium text-muted-foreground">智能协同</span>

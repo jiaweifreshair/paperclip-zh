@@ -249,7 +249,7 @@ export function Workspace({
           {employee && (
             <aside className="employee-sidebar">
               <div className="employee-brand">
-                <img width="30" height="30" src="/favicon.svg?v=starray" alt="" draggable="false" />
+                <img width="30" height="30" src="/favicon.svg?v=xingyao2" alt="" draggable="false" />
                 <strong>{taskSite() ? "Nuphos" : uiText("智脉")}</strong>
                 <small>{uiText("智能协同")}</small>
               </div>

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>智脉客户端 · 下载中心</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=xingyao2" />
+    <link rel="stylesheet" href="/client-downloads/client.css" />
+    <script src="/client-downloads/client.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"
+        ><img
+          src="/favicon.svg?v=xingyao2"
+          width="36"
+          height="36"
+          alt=""
+        />智脉协同</a
+      ><span>下载中心</span
+      ><a class="back" href="/">返回协同 <span aria-hidden="true">↗</span></a>
+    </header>
+    <main>
+      <section class="intro">
+        <div>
+          <div class="tag">桌面应用 <span>·</span> macOS</div>
+          <h1>智脉客户端</h1>
+          <p>
+            在 Mac 上查看分配给你的任务，和 AI
+            同事一起工作，把处理结果带回团队。
+          </p>
+        </div>
+        <div class="crew" aria-hidden="true">
+          <img src="/assets/ip/creative.svg#idle" alt="" /><img
+            src="/assets/ip/product.svg#idle"
+            alt=""
+          /><img src="/assets/ip/ops.svg#idle" alt="" />
+        </div>
+      </section>
+      <section class="panel" aria-label="下载客户端">
+        <div id="status" role="status">正在核对登录状态…</div>
+        <div id="signin" hidden>
+          <h2>用组织账号登录后下载</h2>
+          <p>在新窗口登录后，回到这里就能查看可用版本。</p>
+          <div class="actions">
+            <a
+              href="/nuphos.html"
+              target="_blank"
+              rel="noopener"
+              class="primary"
+              >员工登录 <span aria-hidden="true">↗</span></a
+            ><a class="secondary" href="/" target="_blank" rel="noopener"
+              >管理员登录 <span aria-hidden="true">↗</span></a
+            >
+          </div>
+        </div>
+        <div id="current" hidden></div>
+        <button class="link" id="retry" hidden>重新检查登录状态</button>
+        <noscript>请打开浏览器的 JavaScript 功能后重新加载。</noscript>
+      </section>
+      <section id="history" hidden>
+        <h2>历史版本</h2>
+        <div id="list"></div>
+      </section>
+      <section class="help">
+        <h2>安装前请确认</h2>
+        <details open>
+          <summary>我的 Mac 能用吗？</summary>
+          <p>
+            本次内测支持配备 Apple 芯片、系统为 macOS 13 或更高版本的
+            Mac。点开苹果菜单，选择「关于本机」，查看芯片和系统版本。
+          </p>
+        </details>
+        <details open>
+          <summary>如何安装或升级？</summary>
+          <p>
+            先保存工作并退出旧版。解压下载的
+            ZIP，将「智脉协同云端版」拖到「应用程序」，再用组织账号登录。内测版仅有本机临时签名，未经
+            Apple 公证。如果系统阻止打开，请联系管理员，保留系统安全设置。
+          </p>
+        </details>
+        <details>
+          <summary>需要另外安装 Grok Bot 吗？</summary>
+          <p>
+            查看和处理协同任务不需要安装 Grok Bot。使用「打开 Grok
+            Bot」时，需要先在本机安装并登录该应用。
+          </p>
+        </details>
+      </section>
+    </main>
+  </body>
+</html>

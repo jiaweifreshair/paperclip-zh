@@ -3,10 +3,7 @@
     <main v-show="type === 'login'" class="zm-signin">
       <section class="zm-front">
         <div class="zm-brand">
-          <svg aria-hidden="true" width="36" height="36" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="3">
-            <path d="M7 12v7q0 8 13 11 13-3 13-11v-7M20 10v20M7 13l13 7 13-7"/>
-            <circle v-for="[x,y] in [[7,10],[20,7],[33,10],[20,32]]" :key="y+x" :cx="x" :cy="y" r="4" fill="currentColor" stroke="none"/>
-          </svg>
+          <img src="/logo.png" alt="" width="36" height="36" />
           {{ localeStore.getLocale === 'en' ? 'Zhimai' : '智脉' }}
         </div>
         <div class="zm-caption">

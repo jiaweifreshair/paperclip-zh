@@ -65,10 +65,6 @@ check(
     !new URL(issuer).password && !new URL(issuer).search && !new URL(issuer).hash,
   "需要有效且独立的组织管理端地址",
 );
-const entry = readFileSync(new URL("./board-entry.html", import.meta.url), "utf8");
-const taskEntry = entry.replaceAll("Paperclip", "Nuphos").replaceAll("智脉协同", "我的任务")
-  .replace("登录后进入工作总览", "登录后查看并处理分配给你的任务")
-  .replace('data-app="board"', 'data-app="tasks"');
 app.get("/organization/sign-in.js", (_req, res) =>
   res.sendFile(fileURLToPath(new URL("./sign-in.mjs", import.meta.url))));
 const port = Number(env.ZM_PORT || origin.port || 46375);
@@ -77,6 +73,13 @@ const native = await nativeBoard(port, origin);
 const boardRoot =
   env.ZM_BOARD_ROOT ||
   fileURLToPath(new URL("../../../ui/dist-organization/", import.meta.url));
+// Keep the signed-out pages' data-only image policy, including the tab icon.
+const signInMark = readFileSync(boardRoot + "/favicon-32x32.png", "base64");
+const entry = readFileSync(new URL("./board-entry.html", import.meta.url), "utf8")
+  .replaceAll("/favicon-32x32.png", "data:image/png;base64," + signInMark);
+const taskEntry = entry.replaceAll("Paperclip", "Nuphos").replaceAll("智脉协同", "我的任务")
+  .replace("登录后进入工作总览", "登录后查看并处理分配给你的任务")
+  .replace('data-app="board"', 'data-app="tasks"');
 const hashes = Array.from(
   readFileSync(boardRoot + "/index.html", "utf8").matchAll(
     /<script(?:\s[^>]*)?>([^]*?)<\/script>/gi,
