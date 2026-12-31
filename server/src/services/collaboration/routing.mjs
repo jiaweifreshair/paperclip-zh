@@ -1,3 +1,4 @@
+import { assignedRdTasks } from "./rd-assignments.mjs";
 import { merchantDirectory } from "./merchants.mjs";
 import { randomUUID } from "node:crypto";
 import {
@@ -349,6 +350,7 @@ export async function collaborate(sql, auth, issuer, op, input = {}, accounting 
           participants: admin ? t.participants : undefined,
         };
       });
+      if (!admin) tasks.push(...await assignedRdTasks(q, ns, c, me.id));
       return {
         admin,
         me,

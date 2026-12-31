@@ -4,6 +4,7 @@ import { isAgentBudgetWrite } from "./agent-budget-access.mjs";
 import { organizationChatAccess } from "./model-chat-access.mjs";
 import { nativeBoard, bindBoard, organizationScope } from "./paperclip.mjs";
 import { registerOrganizationLogin } from "./organization-login.mjs";
+import { boardAssets } from "./board-assets.mjs";
 import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.ts";
 import { existsSync, readFileSync } from "node:fs";
 import express from "express";
@@ -190,7 +191,7 @@ app.use((req, res, next) => {
   );
   next();
 });
-app.use(express.static(boardRoot, { index: false, dotfiles: "deny" }));
+app.use(boardAssets(boardRoot));
 app.use(async (req, res, next) => {
   try {
     req.nuphosWeb = req.path === "/nuphos.html";
