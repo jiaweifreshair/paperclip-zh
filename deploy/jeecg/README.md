@@ -11,11 +11,11 @@ Paperclip、Ontology Studio 和 Nuphos 各自提供登录表单。用户输入�
 
 ### 门户兼容和桌面版
 
-JeecgBoot 顶栏仍提供「智能协同」「本体工作台」和「连接 Nuphos」。从顶栏进入的应用可复用现有门户登录。注销门户令牌会影响使用该令牌的会话。门户旧书签由 `render.py` 生成的代理配置转到各应用登录页。
+JeecgBoot 顶栏仍提供「智能协同」「本体工作台」和「连接 Velaris」。从顶栏进入的应用可复用现有门户登录。注销门户令牌会影响使用该令牌的会话。门户旧书签由 `render.py` 生成的代理配置转到各应用登录页。
 
 公司版桌面端设置 `ZM_LOGIN_POLICY=jeecg`，由主进程调用 `/organization/device/captcha` 和 `/organization/device/login`，无需浏览器配对。普通版保留个人登录和原工作区。桌面端的 `ZM_ORG_URL` 和 `ZM_ORIGIN` 分别指向 JeecgBoot 门户和 Paperclip 站点。
 
-普通版可选的「任务协同」入口和旧客户端仍支持配对。`server/src/jeecg/device-login.mjs` 在 `/organization/device/` 下处理连接。客户端用 `start` 申请连接，在门户用「连接 Nuphos」确认本人电脑上的 10 位连接码，对应 `approve`。客户端用 `claim` 领取会话。每个连接码有效 3 分钟、仅可用一次，可在授权前用 `cancel` 取消。断开后门户保留原登录状态。
+普通版可选的「任务协同」入口和旧客户端仍支持配对。`server/src/jeecg/device-login.mjs` 在 `/organization/device/` 下处理连接。客户端用 `start` 申请连接，在门户用「连接 Velaris」确认本人电脑上的 10 位连接码，对应 `approve`。客户端用 `claim` 领取会话。每个连接码有效 3 分钟、仅可用一次，可在授权前用 `cancel` 取消。断开后门户保留原登录状态。
 
 ## 入口和数据
 

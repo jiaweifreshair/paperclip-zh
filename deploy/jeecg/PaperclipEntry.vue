@@ -1,8 +1,8 @@
 <template>
   <a-button v-if="studioTarget && (administrator || employee)" :loading="openingStudio" @click="openStudio()">{{ tr('本体工作台', 'Ontology Studio') }}</a-button>
   <a-button v-if="administrator" type="primary" :loading="pending" @click="openBoard()">{{ tr('智能协同', 'Collaboration') }}</a-button>
-  <a-button v-if="employee" type="primary" @click="showDevice">{{ tr('连接 Nuphos', 'Connect Nuphos') }}</a-button>
-  <Modal v-model:open="connecting" :title="tr('连接 Nuphos 客户端', 'Connect Nuphos')" :ok-text="tr('确认连接', 'Connect')" :cancel-text="tr('取消', 'Cancel')"
+  <a-button v-if="employee" type="primary" @click="showDevice">{{ tr('连接 Velaris', 'Connect Velaris') }}</a-button>
+  <Modal v-model:open="connecting" :title="tr('连接 Velaris', 'Connect Velaris')" :ok-text="tr('确认连接', 'Connect')" :cancel-text="tr('取消', 'Cancel')"
     :confirm-loading="authorizing" :ok-button-props="{ disabled: !validCode }" @ok="approve">
     <div style="padding: 18px 24px 24px;">
       <p>{{ tr('当前身份为「' + employee + '」。请只输入自己电脑上显示的连接码。', 'Signed in as ' + employee + '. Enter only the code shown on your computer.') }}</p>
@@ -102,7 +102,7 @@
       }
       code.value = ''
       connecting.value = false
-      message.success(tr('已授权，请返回 Nuphos 办理任务。', 'Connected. Return to Nuphos to manage your tasks.'))
+      message.success(tr('已连接 Velaris，请返回客户端查看任务。', 'Velaris connected. Return to the desktop app to view your tasks.'))
     } catch {
       failure.value = tr('暂时无法连接协同服务，请稍后重试。', 'Connection unavailable. Try again later.')
     } finally { authorizing.value = false }

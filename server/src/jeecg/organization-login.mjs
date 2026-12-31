@@ -168,7 +168,7 @@ export function registerOrganizationLogin(
       );
       forget(sessionId(req));
       const d = await directory(token);
-      check(d.admin, "请在组织网页连接 Nuphos 客户端办理任务。");
+      check(d.admin, "请在组织门户点击「连接 Velaris」，然后返回客户端办理任务。");
       const scope = await bind(d);
       return openSession(req, res, token, d, scope);
     } catch (e) {

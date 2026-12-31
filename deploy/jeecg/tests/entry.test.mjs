@@ -50,7 +50,8 @@ async function setup(name, intent = {}) {
   const user = { getTenant: 71, getToken: "test-" + name };
   const locations = [],
     calls = [],
-    errors = [];
+    errors = [],
+    successes = [];
   const routes = new Map(),
     mount = routes.set.bind(routes);
   const company = () => ({ company: "company", prefix: "ZM" });
@@ -80,7 +81,7 @@ async function setup(name, intent = {}) {
       },
     },
     "ant-design-vue": {
-      message: { error: (e) => errors.push(e), success() {} },
+      message: { error: (e) => errors.push(e), success: (message) => successes.push(message) },
     },
     "/@/store/modules/locale": { useLocaleStore: () => ({ getLocale: "en" }) },
     "/@/store/modules/user": { useUserStore: () => user },
@@ -139,7 +140,7 @@ async function setup(name, intent = {}) {
   );
   runInNewContext(code, world);
   await ready;
-  return { ui: world.entry, user, locations, calls, errors, world, routes };
+  return { ui: world.entry, user, locations, calls, errors, successes, world, routes };
 }
 test("only a fresh Paperclip entry returns to the board once", async () => {
   const intent = startBoardEntry();
@@ -184,8 +185,14 @@ test("collaboration button opens the authorized board without a credential in th
   assert.equal(calls[0].init.credentials, "include");
   assert.deepEqual(JSON.parse(calls[0].init.body), { tenant: 71 });
 });
+test("the employee button and confirmation dialog use the same Velaris label", () => {
+  const controls = template.split("<script setup")[0];
+  assert.match(controls, /@click="showDevice"[^>]*>.*连接 Velaris.*Connect Velaris/);
+  assert.match(controls, /:title="tr\('连接 Velaris', 'Connect Velaris'\)"/);
+  assert.doesNotMatch(controls, /JeecgBoot|Nuphos/);
+});
 test("employee confirmation can be claimed through the same device endpoint", async () => {
-  const { ui, locations, errors, calls, routes } = await setup("staff");
+  const { ui, locations, errors, successes, calls, routes } = await setup("staff");
   assert.equal(ui.administrator.value, false);
   assert.equal(ui.employee.value, read("staff").result.me.name);
   async function device(operation, body = {}) {
@@ -214,6 +221,8 @@ test("employee confirmation can be claimed through the same device endpoint", as
   ui.code.value = pending.code;
   await ui.approve();
   assert.deepEqual(errors, []);
+  assert.equal(successes.length, 1);
+  assert.match(successes[0], /Velaris/);
   assert.deepEqual(locations, []);
   assert.equal(calls[0].init.credentials, "omit");
   assert.equal((await device("claim", { key: pending.key })).prefix, "ZM");

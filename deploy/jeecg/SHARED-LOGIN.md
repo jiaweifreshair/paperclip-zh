@@ -52,7 +52,7 @@ Paperclip、Ontology Studio、Nuphos 网页和公司版桌面端各自显示登�
 
 - `organization.conf` 在门户站点保留旧书签。`/paperclip.html` 和 `/studio.html` 分别通过 HTTP 302 转到对应应用首页，`/nuphos.html` 转到协同站点的 `/nuphos.html`。这些精确匹配规则优先于门户静态页。升级旧站时需同步更新代理规则。
 - 从 JeecgBoot 顶栏进入协同或本体仍可使用原有 `/organization/session` 交换门户会话。退出门户会使通过该令牌建立的会话在下次校验时失效。从这个入口进入 Paperclip 后退出协同也会注销所用门户令牌。通过门户进入 Studio 后退出工作台只清除 Studio 会话。
-- 普通版 Nuphos 不设置 `ZHIMAI_JEECG_API`，保留个人登录。公司版通过「我的协同任务」发起配对，在门户顶栏「连接 Nuphos」确认本机显示的连接码。断开配对后返回工作台，退出工作台需单独操作。普通工单由网页版核验本人权限。旧版设备接口保留用于兼容性测试。
+- 普通版 Nuphos 不设置 `ZHIMAI_JEECG_API`，保留个人登录。公司版通过「我的协同任务」发起配对，在门户顶栏「连接 Velaris」确认本机显示的连接码。断开配对后返回工作台，退出工作台需单独操作。普通工单由网页版核验本人权限。旧版设备接口保留用于兼容性测试。
 
 ## 构建副本
 
